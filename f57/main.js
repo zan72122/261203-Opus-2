@@ -335,7 +335,7 @@
     rrect(L.panel, L.cx - L.phw, L.cy - L.phh, 2 * L.phw, 2 * L.phh, L.panelR);
     L.outsidePanel = new Path2D();
     L.outsidePanel.rect(-10, -10, W + 20, H + 20);
-    L.outsidePanel.addPath(L.panel);
+    rrect(L.outsidePanel, L.cx - L.phw, L.cy - L.phh, 2 * L.phw, 2 * L.phh, L.panelR);
     var g = ctx.createRadialGradient(L.cx, L.cy, R * 0.6, L.cx, L.cy, Math.hypot(L.phw, L.phh) * 1.05);
     g.addColorStop(0, 'rgba(0,0,0,0)');
     g.addColorStop(1, 'rgba(0,0,0,0.07)');
@@ -496,7 +496,7 @@
     g.translate(L.cx, L.cy); g.scale(L.R, L.R);
     g.lineJoin = 'round';
     g.lineWidth = 1.0 / L.R;
-    g.strokeStyle = 'rgba(90,100,110,0.045)';
+    g.strokeStyle = 'rgba(90,100,110,0.035)';
     g.stroke(art.edges);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = L.vignette;
@@ -888,31 +888,41 @@
     if (st.mode === 'placed' && !st.burstDone) return st.idle > 2.8;
     return false;
   }
-  function drawHand(g, x, y, u, alpha, press) {
-    g.save();
-    g.translate(x, y);
+  var handCache = { u: 0, dpr: 0, c: null };
+  function handSprite(u) {
+    if (handCache.c && handCache.u === u && handCache.dpr === dpr) return handCache;
+    var w = 2.7 * u, h = 2.9 * u, ax = 0.95 * u, ay = 0.5 * u;
+    var c = document.createElement('canvas');
+    c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr);
+    var g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.translate(ax, ay);
     g.rotate(-0.38);
-    g.globalAlpha = alpha;
     var parts = new Path2D();
     rrect(parts, -0.17 * u, -0.02 * u, 0.34 * u, 1.05 * u, 0.17 * u);        // 人さし指
     rrect(parts, -0.32 * u, 0.78 * u, 0.98 * u, 1.05 * u, 0.32 * u);         // 手のひら
     rrect(parts, 0.14 * u, 0.62 * u, 0.30 * u, 0.55 * u, 0.15 * u);          // 中指
     rrect(parts, 0.40 * u, 0.70 * u, 0.28 * u, 0.50 * u, 0.14 * u);          // 薬指
-    g.save();
-    g.translate(-0.30 * u, 1.10 * u); g.rotate(-0.75);
-    var th = new Path2D(); rrect(th, -0.14 * u, -0.48 * u, 0.28 * u, 0.62 * u, 0.14 * u);
-    g.restore();
+    var th = new Path2D(); rrect(th, -0.14 * u, -0.48 * u, 0.28 * u, 0.62 * u, 0.14 * u); // 親指
+    function thumb(fn) { g.save(); g.translate(-0.30 * u, 1.10 * u); g.rotate(-0.75); fn(); g.restore(); }
     g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = u * 0.25 * dpr; g.shadowOffsetY = u * 0.08 * dpr;
-    g.lineWidth = u * 0.09; g.strokeStyle = 'rgba(70,72,90,0.75)'; g.lineJoin = 'round';
+    g.lineWidth = u * 0.09; g.strokeStyle = 'rgb(70,72,90)'; g.lineJoin = 'round';
     g.stroke(parts);
-    g.save(); g.translate(-0.30 * u, 1.10 * u); g.rotate(-0.75); g.stroke(th); g.restore();
+    thumb(function () { g.stroke(th); });
     g.shadowColor = 'transparent';
     g.fillStyle = '#fffaf3';
     g.fill(parts);
-    g.save(); g.translate(-0.30 * u, 1.10 * u); g.rotate(-0.75); g.fill(th); g.restore();
-    // 爪
-    g.fillStyle = 'rgba(255,205,200,0.9)';
+    thumb(function () { g.fill(th); });
+    g.fillStyle = 'rgb(255,208,203)';
     var nail = new Path2D(); rrect(nail, -0.09 * u, 0.04 * u, 0.18 * u, 0.2 * u, 0.08 * u); g.fill(nail);
+    handCache = { u: u, dpr: dpr, c: c, w: w, h: h, ax: ax, ay: ay };
+    return handCache;
+  }
+  function drawHand(g, x, y, u, alpha, press) {
+    var hs2 = handSprite(u);
+    g.save();
+    g.globalAlpha = alpha;
+    g.drawImage(hs2.c, x - hs2.ax, y - hs2.ay, hs2.w, hs2.h);
     g.restore();
     if (press > 0) {
       g.save();
@@ -1190,15 +1200,21 @@
 
   var resizeTimer = 0;
   function fullRebuild() {
+    // 途中のアニメーションは終わらせてから作り直す（模様の切り替えを失わないように）
+    if (st.anim) {
+      var a = st.anim; st.anim = null;
+      st.x = a.x1; st.y = a.y1; st.rot = a.r1;
+      a.done();
+    }
     layout();
     drawDesk();
     rebuildArt();
     drawStatic();
-    if (st.mode === 'intro' || st.mode === 'drag' || st.mode === 'lift') {
-      st.mode = 'intro'; st.anim = null; st.x = L.homeX; st.y = L.homeY;
-      st.rot = 0;
+    if (st.mode === 'intro') {
+      st.x = L.homeX; st.y = L.homeY; st.rot = 0;
+    } else if (st.mode === 'drag') {
+      st.x = Math.max(0, Math.min(W, st.x)); st.y = Math.max(0, Math.min(H, st.y));
     } else {
-      if (st.anim && st.mode === 'slide') { st.anim = null; st.mode = 'placed'; }
       st.x = L.cx; st.y = L.cy;
     }
     dirty = true;
