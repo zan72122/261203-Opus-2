@@ -2123,7 +2123,7 @@ requestAnimationFrame(frame);
 
 // test / debug hook
 window.__f69 = {
-  S, L, M, A, perf,
+  S, L, M, A, perf, replayPos,
   get q() { return qScale; },
   // synchronous raster benchmark of the dynamic layer (forces a flush every frame)
   bench(n, noUpdate) {
