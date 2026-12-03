@@ -1,0 +1,668 @@
+/* 影絵劇場 f67 — 舞台の寸法と切り絵（形・配置・うごき）
+ *
+ * 座標系（メートル）: 幕は z=0 の平面。x 右、y 上。客席の反対側（=操り手側）に
+ * カメラがあり、z が大きいほどカメラに近い。切り絵は z=d の平面に立っている。
+ * 点光源が (lx, LY, L) にあるとき、切り絵上の点 P の影は
+ *    S = l + (P - l) * M,   M = L / (L - d)
+ * で、半影（ボケ）の幅は 2R(M-1)。
+ *
+ * 切り絵の形は「ショー位置（lx=0, L=L_SHOW）のとき幕に映る影」の座標で作り、
+ * 実物の大きさ・位置は 1/Ms で逆算する（P = S/Ms + l_show(1-1/Ms)）。
+ */
+(function () {
+  'use strict';
+  var F = window.F67, M = F.M, Shape = F.Shape, Pen = F.Pen;
+
+  var C = (F.C = {
+    SX0: -1.2, SX1: 1.2, SY0: 0.8, SY1: 2.15, // 幕（白布）
+    TABLE_Y: 0.74, // 机の天板
+    LY: 0.86, // 電球の高さ
+    L_SHOW: 1.22, // ショーの時の電球の距離
+    R_SRC: 0.0034, // 電球（フィラメント）の半径
+    CAM: { x: 0, y: 1.6, z: 4.2 },
+    ZMIN: 1.2,
+    EXPLORE_ZMIN: 1.24,
+    ZMAX: 2.62,
+    XMAX: 0.75,
+    START: { x: 0.08, z: 2.42 }
+  });
+  var Z = (C.Z = { sky: 0.55, bird: 0.65, chr: 0.85, back: 0.95, castle: 1.0, front: 1.1 });
+  function MsOf(z) { return C.L_SHOW / (C.L_SHOW - z); }
+  F.MsOf = MsOf;
+  // 机の天板（+lift）の高さに相当するショー座標の y
+  function tableShowY(z, lift) { return C.LY + (C.TABLE_Y + (lift || 0) - C.LY) * MsOf(z); }
+
+  // セロハン・トレーシングペーパーの透過色
+  var AMBER = [1.0, 0.7, 0.28], LANT = [1.0, 0.58, 0.18], MOONC = [1.0, 0.88, 0.42],
+    CLOUDC = [0.66, 0.8, 1.0], GOLD = [1.0, 0.8, 0.3], ROSE = [1.0, 0.62, 0.66],
+    TRACE_FAR = [0.68, 0.69, 0.78], TRACE_NEAR = [0.5, 0.5, 0.58];
+
+  var GROUND = 0.968;
+  F.groundY = function (x) {
+    return GROUND + 0.011 * Math.sin(x * 3.1 + 0.4) + 0.006 * Math.sin(x * 7.7 + 1.1);
+  };
+
+  // ---------------------------------------------------------------- 形の部品
+  function leafCluster(sh, rnd, x, y, r) {
+    var n = 3 + ((rnd() * 3) | 0);
+    sh.circle(x, y, r * 0.8);
+    for (var i = 0; i < n; i++) {
+      var a = rnd() * Math.PI * 2, d = r * (0.45 + rnd() * 0.5);
+      sh.circle(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, r * (0.42 + rnd() * 0.4));
+    }
+  }
+  function branchTree(sh, rnd, x, y, len, ang, w, depth, o) {
+    var x1 = x + Math.cos(ang) * len, y1 = y + Math.sin(ang) * len;
+    F.limb(sh, x, y, x1, y1, w, w * o.taper, (rnd() - 0.5) * o.bend);
+    if (depth <= 0) {
+      leafCluster(sh, rnd, x1, y1, o.leaf * (0.8 + rnd() * 0.5));
+      return;
+    }
+    var n = 2 + (rnd() < o.p3 ? 1 : 0);
+    for (var k = 0; k < n; k++) {
+      var off = (k - (n - 1) / 2) * o.spread + (rnd() - 0.5) * o.jit;
+      var na = ang + off + (Math.PI / 2 - ang) * o.up + o.lean;
+      branchTree(sh, rnd, x1, y1, len * (o.lr + (rnd() - 0.5) * 0.16), na, w * o.taper, depth - 1, o);
+    }
+    if (depth <= o.leafDepth) leafCluster(sh, rnd, x1, y1, o.leaf * 0.7);
+  }
+  function pine(sh, rnd, x, y, h, w, tiers, trunkW) {
+    F.limb(sh, x, y - 0.03 * h, x, y + h * 0.96, trunkW || w * 0.1, w * 0.03, 0, false);
+    for (var i = 0; i < tiers; i++) {
+      var t0 = i / tiers;
+      var by = y + h * (0.16 + 0.7 * t0), ty = Math.min(y + h, by + h * (0.34 - 0.12 * t0));
+      var bw = w * 0.5 * (1 - 0.78 * t0) * (0.92 + rnd() * 0.16);
+      var p = new Pen(x - bw, by - 0.02 * h);
+      p.q(x - bw * 0.45, by + (ty - by) * 0.32, x, ty, 5);
+      p.q(x + bw * 0.45, by + (ty - by) * 0.32, x + bw, by - 0.02 * h, 5);
+      var nz = 6;
+      for (var k = 1; k < nz; k++) {
+        var u = 1 - k / nz;
+        p.l(x - bw + 2 * bw * u, by - 0.02 * h + (k % 2 ? 0.035 * h * (0.5 + rnd()) : 0));
+      }
+      sh.poly(p.a);
+    }
+  }
+  function roundTree(sh, rnd, x, y, h) {
+    F.limb(sh, x, y - 0.01, x + (rnd() - 0.5) * 0.01, y + h * 0.55, h * 0.12, h * 0.07, 0.05);
+    var cy = y + h * 0.66, r = h * 0.3;
+    sh.circle(x, cy, r);
+    for (var i = 0; i < 6; i++) {
+      var a = (i / 6) * Math.PI * 2 + rnd();
+      sh.circle(x + Math.cos(a) * r * 0.6, cy + Math.sin(a) * r * 0.5, r * (0.5 + rnd() * 0.25));
+    }
+  }
+  function tuft(sh, rnd, x, y, h, n, w) {
+    for (var b = 0; b < n; b++) {
+      var u = n > 1 ? b / (n - 1) - 0.5 : 0;
+      var hh = h * (0.55 + rnd() * 0.45), lean = u * h * 0.9 + (rnd() - 0.5) * h * 0.2;
+      F.limb(sh, x + u * w, y, x + u * w + lean, y + hh, w * 0.45, w * 0.03, (rnd() - 0.5) * 0.5, false);
+    }
+  }
+  function flower(sh, x, y, h, r) {
+    F.limb(sh, x, y, x + h * 0.08, y + h, r * 0.35, r * 0.25, 0.15, false);
+    var cx = x + h * 0.08, cy = y + h;
+    for (var i = 0; i < 5; i++) {
+      var a = (i / 5) * Math.PI * 2 + 0.3;
+      sh.circle(cx + Math.cos(a) * r * 0.75, cy + Math.sin(a) * r * 0.75, r * 0.55);
+    }
+    F.limb(sh, x + h * 0.04, y + h * 0.4, x + h * 0.35, y + h * 0.62, r * 0.4, r * 0.1, -0.3, false);
+  }
+  function archWin(sh, cx, by, w, h) {
+    var r = w / 2, p = new Pen(cx - r, by);
+    p.l(cx + r, by).l(cx + r, by + h - r).arc(cx, by + h - r, r, 0, Math.PI, 10);
+    sh.poly(p.a);
+  }
+  function rect(sh, x0, y0, x1, y1) { sh.poly([x0, y0, x1, y0, x1, y1, x0, y1]); }
+  function cone(sh, x0, x1, by, ty) {
+    var cx = (x0 + x1) / 2, p = new Pen(x0, by);
+    p.q(cx - (x1 - x0) * 0.12, by + (ty - by) * 0.45, cx, ty, 8);
+    p.q(cx + (x1 - x0) * 0.12, by + (ty - by) * 0.45, x1, by, 8);
+    sh.poly(p.a);
+  }
+  function merlons(sh, x0, x1, y, w, gap, h) {
+    for (var x = x0; x + w <= x1 + 1e-6; x += w + gap) rect(sh, x, y - 0.004, x + w, y + h);
+  }
+  function starPoly(cx, cy, R, r, rot) {
+    var a = [];
+    for (var i = 0; i < 10; i++) {
+      var ang = rot + (i * Math.PI) / 5 + Math.PI / 2, rr = i % 2 ? r : R;
+      a.push(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr);
+    }
+    return a;
+  }
+  function cloudPoly(w, h, k, seed) {
+    var a = [], N = 72;
+    for (var i = 0; i < N; i++) {
+      var th = (i / N) * Math.PI * 2;
+      var s = Math.sin(th), c = Math.cos(th);
+      var bump = s > -0.2 ? 1 + 0.16 * Math.pow(Math.abs(Math.sin(th * 3.5 + seed)), 0.7) : 1;
+      var x = c * (w / 2) * bump, y = s * (h / 2) * bump;
+      if (y < -h * 0.26) y = -h * 0.26 + (y + h * 0.26) * 0.25;
+      a.push(x * k[0], y * k[1]);
+    }
+    return a;
+  }
+  function flagShape(px, py, len, hgt, t, ph, amp) {
+    var sh = new Shape(), top = [], bot = [], N = 8;
+    for (var i = 0; i <= N; i++) {
+      var u = i / N, w = Math.sin(u * 4.2 - t * 4.6 + ph) * amp * u + Math.sin(u * 2.1 - t * 2.3 + ph) * amp * 0.5 * u;
+      var x = px + u * len * (1 - 0.04 * Math.abs(Math.sin(t * 2 + ph)));
+      top.push(x, py + w);
+      bot.push(x, py - hgt * (1 - 0.3 * u) + w);
+    }
+    var a = top.slice();
+    // 燕尾
+    a.push(px + len * 0.82, py - hgt * 0.5 + top[top.length - 1] - py);
+    for (var j = bot.length - 2; j >= 0; j -= 2) a.push(bot[j], bot[j + 1]);
+    sh.poly(a);
+    return sh;
+  }
+  function birdShape(flap) {
+    var sh = new Shape();
+    sh.ellipse(0, 0, 0.032, 0.011, 0.05);
+    sh.circle(0.03, 0.007, 0.0105);
+    sh.poly([0.038, 0.011, 0.054, 0.006, 0.038, 0.003]);
+    sh.poly([-0.026, 0.003, -0.06, 0.013, -0.057, -0.006, -0.026, -0.006]);
+    var tipY = 0.06 * flap, tipX = -0.028 + 0.01 * Math.abs(flap);
+    var p = new Pen(-0.012, 0.002);
+    p.q(-0.004, 0.004 + tipY * 0.55, tipX, 0.004 + tipY, 6);
+    p.q(0.006, 0.004 + tipY * 0.4, 0.016, 0.002, 6);
+    sh.poly(p.a);
+    return sh;
+  }
+
+  // ---------------------------------------------------------------- シーン構築
+  F.buildScene = function () {
+    var objs = [];
+    function obj(o) {
+      o.Ms = MsOf(o.z);
+      o.st = { m: M.I(), vis: true };
+      var bb = [Infinity, Infinity, -Infinity, -Infinity];
+      for (var i = 0; i < o.parts.length; i++) {
+        var p = o.parts[i];
+        p.kind = p.kind || 'paper';
+        if (p.t) p.tcss = F.rgb(p.t[0], p.t[1], p.t[2]);
+        if (p.kind === 'cello') p.vcss = F.rgba(p.t[0], p.t[1] * 0.95, p.t[2] * 0.85, 0.42);
+        if (p.sh) {
+          var b = p.sh.bb;
+          bb[0] = Math.min(bb[0], b[0]); bb[1] = Math.min(bb[1], b[1]);
+          bb[2] = Math.max(bb[2], b[2]); bb[3] = Math.max(bb[3], b[3]);
+        }
+      }
+      if (o.bbx) {
+        bb[0] = Math.min(bb[0], o.bbx[0]); bb[1] = Math.min(bb[1], o.bbx[1]);
+        bb[2] = Math.max(bb[2], o.bbx[2]); bb[3] = Math.max(bb[3], o.bbx[3]);
+      }
+      var mg = o.margin || 0.02;
+      o.bb = [bb[0] - mg, bb[1] - mg, bb[2] + mg, bb[3] + mg];
+      if (o.holes) {
+        var cp = new Path2D();
+        cp.rect(o.bb[0] - 1, o.bb[1] - 1, o.bb[2] - o.bb[0] + 2, o.bb[3] - o.bb[1] + 2);
+        o.holes.emit(cp);
+        o.clipPath = cp;
+      }
+      objs.push(o);
+      return o;
+    }
+
+    // ============ 地面（人形と同じ深さ・細長い紙の帯をレールに立てる）
+    (function () {
+      var z = Z.chr, by = tableShowY(z, 0.012), sh = new Shape(), rnd = F.rng(7);
+      var p = new Pen(-1.78, by);
+      for (var x = -1.78; x <= 1.781; x += 0.02) p.l(x, F.groundY(x));
+      p.l(1.78, by);
+      sh.poly(p.a);
+      for (var i = 0; i < 72; i++) {
+        var gx = -1.74 + i * 0.049 + (rnd() - 0.5) * 0.03, gy = F.groundY(gx) - 0.004;
+        tuft(sh, rnd, gx, gy, 0.016 + rnd() * 0.028, 2 + ((rnd() * 3) | 0), 0.012);
+        if (rnd() < 0.13) flower(sh, gx + 0.012, gy, 0.035 + rnd() * 0.02, 0.0085);
+      }
+      obj({ id: 'ground', z: z, parts: [{ sh: sh }], tableShadow: [-1.0, 1.0], rail: true });
+    })();
+
+    // ============ 遠くの丘（トレーシングペーパー）
+    (function () {
+      var z = Z.back, by = tableShowY(z, 0.014), sh = new Shape(), rnd = F.rng(21);
+      function ridgeL(x) { return 1.02 + 0.24 * Math.exp(-Math.pow((x + 0.88) / 0.42, 2)) + 0.07 * Math.exp(-Math.pow((x + 1.45) / 0.3, 2)); }
+      function ridgeR(x) { return 1.02 + 0.27 * Math.exp(-Math.pow((x - 1.02) / 0.38, 2)) + 0.05 * Math.exp(-Math.pow((x - 0.6) / 0.2, 2)); }
+      var p = new Pen(-1.85, by), x;
+      for (x = -1.85; x <= -0.18; x += 0.025) p.l(x, ridgeL(x));
+      p.l(-0.18, by);
+      sh.poly(p.a);
+      p = new Pen(0.45, by);
+      for (x = 0.45; x <= 1.85; x += 0.025) p.l(x, ridgeR(x));
+      p.l(1.85, by);
+      sh.poly(p.a);
+      for (x = -1.7; x < -0.3; x += 0.055 + rnd() * 0.05) {
+        if (rnd() < 0.6) pine(sh, rnd, x, ridgeL(x) - 0.01, 0.07 + rnd() * 0.07, 0.05 + rnd() * 0.02, 4);
+        else roundTree(sh, rnd, x, ridgeL(x) - 0.01, 0.06 + rnd() * 0.05);
+      }
+      for (x = 0.6; x < 1.75; x += 0.055 + rnd() * 0.05) {
+        if (rnd() < 0.6) pine(sh, rnd, x, ridgeR(x) - 0.01, 0.07 + rnd() * 0.08, 0.05 + rnd() * 0.02, 4);
+        else roundTree(sh, rnd, x, ridgeR(x) - 0.01, 0.06 + rnd() * 0.05);
+      }
+      obj({
+        id: 'hills', z: z, parts: [{ sh: sh, kind: 'trace', t: TRACE_FAR }],
+        stands: [{ x: -1.0, w: 0.5 }, { x: 1.1, w: 0.5 }], tableShadow: [-1.85, 1.85]
+      });
+    })();
+
+    // ============ お城（丘はトレーシングペーパー、窓と門は琥珀色のセロハン）
+    var castle = (function () {
+      var z = Z.castle, AX = 0.16, AY = 1.04, bottom = tableShowY(z, 0.016) - AY;
+      function hillV(u) {
+        return 0.03 + 0.16 * Math.exp(-Math.pow(u / 0.5, 4)) + 0.05 * Math.exp(-Math.pow(u / 0.8, 2));
+      }
+      var hill = new Shape(), rnd = F.rng(5), u;
+      var p = new Pen(-1.02, bottom);
+      for (u = -1.02; u <= 1.081; u += 0.025) p.l(u, hillV(u));
+      p.l(1.08, bottom);
+      hill.poly(p.a);
+
+      var trees = new Shape();
+      roundTree(trees, rnd, -0.56, hillV(-0.56) - 0.012, 0.11);
+      roundTree(trees, rnd, -0.47, hillV(-0.47) - 0.012, 0.075);
+      pine(trees, rnd, -0.68, hillV(-0.68) - 0.01, 0.1, 0.055, 4);
+      pine(trees, rnd, 0.54, hillV(0.54) - 0.012, 0.13, 0.06, 5);
+      pine(trees, rnd, 0.64, hillV(0.64) - 0.012, 0.095, 0.05, 4);
+      roundTree(trees, rnd, 0.73, hillV(0.73) - 0.012, 0.08);
+
+      var body = new Shape();
+      rect(body, -0.3, 0.16, 0.32, 0.39); // 城壁
+      merlons(body, -0.3, 0.32, 0.39, 0.034, 0.03, 0.033);
+      rect(body, -0.4, 0.14, -0.255, 0.585); // 左塔
+      rect(body, -0.418, 0.575, -0.237, 0.6);
+      cone(body, -0.425, -0.23, 0.598, 0.79);
+      rect(body, 0.265, 0.14, 0.405, 0.545); // 右塔
+      rect(body, 0.248, 0.535, 0.422, 0.56);
+      cone(body, 0.24, 0.43, 0.558, 0.74);
+      rect(body, -0.12, 0.35, 0.14, 0.7); // 天守
+      merlons(body, -0.125, 0.145, 0.7, 0.03, 0.03, 0.03);
+      cone(body, -0.14, 0.16, 0.725, 0.93);
+      rect(body, -0.158, 0.55, -0.104, 0.79); // 小塔
+      cone(body, -0.168, -0.094, 0.785, 0.875);
+      rect(body, 0.124, 0.55, 0.178, 0.79);
+      cone(body, 0.114, 0.188, 0.785, 0.875);
+      // 旗竿
+      rect(body, -0.3295, 0.77, -0.3255, 0.865);
+      rect(body, 0.3335, 0.72, 0.3375, 0.81);
+      rect(body, 0.008, 0.91, 0.012, 1.005);
+      // 門前の階段
+      for (var s = 0; s < 4; s++) rect(body, -0.06 - s * 0.012, 0.16 - s * 0.018, 0.08 + s * 0.012, 0.172 - s * 0.018);
+
+      var holes = new Shape();
+      archWin(holes, -0.05, 0.43, 0.036, 0.074);
+      archWin(holes, 0.07, 0.43, 0.036, 0.074);
+      holes.circle(0.01, 0.6, 0.026);
+      archWin(holes, -0.3275, 0.41, 0.032, 0.066);
+      archWin(holes, -0.3275, 0.26, 0.028, 0.052);
+      archWin(holes, 0.335, 0.38, 0.032, 0.066);
+      archWin(holes, 0.335, 0.24, 0.028, 0.052);
+      archWin(holes, -0.19, 0.24, 0.03, 0.05);
+      archWin(holes, 0.21, 0.24, 0.03, 0.05);
+      archWin(holes, 0.01, 0.172, 0.086, 0.118); // 門
+      archWin(holes, -0.142, 0.66, 0.018, 0.04);
+      archWin(holes, 0.152, 0.66, 0.018, 0.04);
+
+      var door = new Shape();
+      rect(door, -0.04, 0.166, 0.06, 0.296);
+      var flags = [
+        { x: -0.3275, y: 0.865, len: 0.085, h: 0.04, ph: 0 },
+        { x: 0.3355, y: 0.81, len: 0.075, h: 0.036, ph: 1.7 },
+        { x: 0.01, y: 1.005, len: 0.1, h: 0.046, ph: 3.1 }
+      ];
+      var parts = [
+        { sh: hill, kind: 'trace', t: TRACE_NEAR },
+        { sh: trees },
+        { sh: body, clip: true },
+        { sh: holes, kind: 'cello', t: AMBER },
+        { sh: door, xf: function (st) { return M.tr(0, 0.095 * st.door); } }
+      ];
+      flags.forEach(function (f) {
+        parts.push({ dyn: function (st) { return flagShape(f.x, f.y, f.len, f.h, st.t, f.ph, 0.011 + 0.006 * st.wind); } });
+      });
+      return obj({
+        id: 'castle', z: z, parts: parts, holes: holes, bbx: [-0.45, 0, 0.45, 1.06],
+        stands: [{ x: AX, w: 0.7 }], tableShadow: [AX - 1.0, AX + 1.05],
+        update: function (st, S, dt) {
+          st.t = S.t;
+          st.wind = 0.5 + 0.5 * Math.sin(S.t * 0.31);
+          st.door = (st.door || 0) + ((S.doorWant ? 1 : 0) - (st.door || 0)) * Math.min(1, dt * 1.6);
+          st.m = M.tr(AX, AY);
+        }
+      });
+    })();
+
+    // ============ 手前の大きな木（光源に近い＝大きくぼやける）
+    (function () {
+      var z = Z.front, by = tableShowY(z, 0.014), rnd = F.rng(31), sh = new Shape();
+      var rx = -1.1;
+      // 根元の土手
+      var p = new Pen(-1.9, by);
+      p.l(-1.9, 0.9).q(-1.35, 0.93, -1.0, 0.84, 8).q(-0.86, 0.8, -0.72, 0.74, 6).l(-0.7, by);
+      sh.poly(p.a);
+      tuft(sh, rnd, -0.98, 0.83, 0.12, 6, 0.05);
+      tuft(sh, rnd, -0.82, 0.78, 0.09, 5, 0.04);
+      // 幹
+      F.limb(sh, rx, by, -1.04, 0.95, 0.17, 0.13, 0.02);
+      F.limb(sh, -1.04, 0.95, -0.99, 1.42, 0.13, 0.1, -0.06);
+      F.limb(sh, -1.0, 1.14, -0.74, 1.34, 0.055, 0.03, -0.15);
+      leafCluster(sh, rnd, -0.72, 1.36, 0.075);
+      branchTree(sh, rnd, -0.99, 1.42, 0.34, 1.05, 0.1, 4, {
+        taper: 0.66, bend: 0.4, spread: 0.62, jit: 0.3, up: 0.0, lean: -0.08, lr: 0.74, p3: 0.35, leaf: 0.085, leafDepth: 1
+      });
+      branchTree(sh, rnd, -1.0, 1.3, 0.3, 2.3, 0.07, 3, {
+        taper: 0.66, bend: 0.4, spread: 0.6, jit: 0.3, up: 0.0, lean: 0.0, lr: 0.74, p3: 0.3, leaf: 0.08, leafDepth: 1
+      });
+      obj({
+        id: 'treeL', z: z, parts: [{ sh: sh, xf: function (st) { return st.sway; } }], margin: 0.08,
+        stands: [{ x: -1.1, w: 0.7 }], tableShadow: [-1.4, -0.75],
+        update: function (st, S) {
+          var a = 0.006 * Math.sin(S.t * 0.42) + 0.003 * Math.sin(S.t * 1.13 + 1);
+          st.sway = M.piv(rx, by, a, 1);
+          st.m = M.I();
+        }
+      });
+    })();
+    (function () {
+      var z = Z.front, by = tableShowY(z, 0.014), rnd = F.rng(41), sh = new Shape();
+      var p = new Pen(0.72, by);
+      p.l(0.72, 0.74).q(0.9, 0.8, 1.05, 0.83, 6).q(1.4, 0.88, 1.9, 0.86, 6).l(1.9, by);
+      sh.poly(p.a);
+      tuft(sh, rnd, 0.86, 0.79, 0.1, 5, 0.045);
+      tuft(sh, rnd, 0.74, 0.76, 0.07, 4, 0.035);
+      pine(sh, rnd, 1.1, 0.78, 1.62, 0.62, 8, 0.1);
+      F.limb(sh, 1.1, by, 1.1, 0.8, 0.12, 0.1, 0);
+      obj({
+        id: 'treeR', z: z, parts: [{ sh: sh, xf: function (st) { return st.sway; } }], margin: 0.08,
+        stands: [{ x: 1.1, w: 0.6 }], tableShadow: [0.75, 1.4],
+        update: function (st, S) {
+          var a = 0.005 * Math.sin(S.t * 0.37 + 2) + 0.0025 * Math.sin(S.t * 1.31);
+          st.sway = M.piv(1.1, by, a, 1);
+          st.m = M.I();
+        }
+      });
+    })();
+
+    // ============ 女の子（ランタンを持つ）
+    var child = (function () {
+      var leg = new Shape();
+      F.limb(leg, 0, 0.082, 0.0, 0.008, 0.017, 0.012, 0);
+      leg.ellipse(0.007, 0.0062, 0.0135, 0.0065, 0);
+      var body = new Shape();
+      var p = new Pen(-0.054, 0.058).q(-0.002, 0.049, 0.05, 0.06, 6).l(0.024, 0.14).q(0, 0.147, -0.026, 0.14, 4);
+      body.poly(p.a);
+      body.poly([-0.008, 0.138, 0.008, 0.138, 0.007, 0.162, -0.007, 0.162]);
+      body.circle(0.002, 0.181, 0.027);
+      body.circle(0.026, 0.177, 0.0065);
+      body.circle(-0.027, 0.192, 0.015);
+      body.ellipse(-0.002, 0.197, 0.029, 0.017, 0.25);
+      body.poly([-0.03, 0.205, -0.052, 0.221, -0.049, 0.195]);
+      body.poly([-0.03, 0.205, -0.02, 0.227, -0.012, 0.207]);
+      var backArm = new Shape();
+      F.limb(backArm, -0.004, 0.134, -0.03, 0.09, 0.013, 0.009, 0.1);
+      var frontArm = new Shape();
+      F.limb(frontArm, 0.006, 0.134, 0.05, 0.112, 0.013, 0.01, -0.1);
+      F.limb(frontArm, 0.044, 0.104, 0.108, 0.212, 0.0065, 0.0045, 0);
+      var lp = new Shape();
+      F.limb(lp, 0, 0.002, 0, -0.027, 0.0026, 0.0026, 0, false);
+      lp.poly([-0.019, -0.026, 0.019, -0.026, 0.016, -0.035, -0.016, -0.035]);
+      lp.poly([-0.017, -0.078, 0.017, -0.078, 0.02, -0.087, -0.02, -0.087]);
+      rect(lp, -0.018, -0.08, -0.012, -0.033);
+      rect(lp, 0.012, -0.08, 0.018, -0.033);
+      rect(lp, -0.0016, -0.08, 0.0016, -0.033);
+      lp.circle(0, -0.09, 0.0035);
+      var lc = new Shape();
+      rect(lc, -0.0125, -0.0795, 0.0125, -0.0335);
+      function armXf(st) { return M.piv(0.006, 0.134, st.armA, 1); }
+      function lantXf(st) { return M.mul(armXf(st), M.trs(0.108, 0.212, st.swing, 1, 1)); }
+      return obj({
+        id: 'child', z: Z.chr, margin: 0.03, bbx: [-0.06, -0.01, 0.16, 0.26],
+        parts: [
+          { sh: backArm },
+          { sh: leg, xf: function (st) { return M.piv(0, 0.082, -st.legA, 1); } },
+          { sh: body },
+          { sh: leg, xf: function (st) { return M.piv(0, 0.082, st.legA, 1); } },
+          { sh: frontArm, xf: armXf },
+          { sh: lc, kind: 'cello', t: LANT, xf: lantXf },
+          { sh: lp, xf: lantXf }
+        ],
+        stick: [0.0, 0.03],
+        update: function (st, S, dt) {
+          if (!st.init) {
+            st.init = 1; st.x = -0.86; st.mode = 'idle'; st.ph = 0; st.timer = 0; st.paused = false;
+            st.legA = 0; st.armA = 0; st.swing = 0;
+          }
+          var walking = false;
+          if (S.phase === 'play') {
+            if (st.mode === 'idle') { st.mode = 'wait'; st.timer = 0; }
+            if (st.mode === 'wait') { st.timer += dt; if (st.timer > 3) st.mode = 'walk'; }
+            else if (st.mode === 'walk') {
+              st.x += 0.066 * dt; walking = true;
+              if (!st.paused && st.x > 0.0) { st.mode = 'pause'; st.timer = 0; }
+              if (st.x > 1.62) { st.mode = 'away'; st.timer = 0; }
+            } else if (st.mode === 'pause') {
+              st.timer += dt;
+              if (st.timer > 6.5) { st.mode = 'walk'; st.paused = true; }
+            } else if (st.mode === 'away') {
+              st.timer += dt;
+              if (st.timer > 5) { st.x = -1.62; st.paused = false; st.mode = 'walk'; }
+            }
+          }
+          st.walking = walking;
+          if (walking) st.ph += dt * 6.2;
+          var tl = walking ? 0.36 * Math.sin(st.ph) : 0;
+          st.legA += (tl - st.legA) * Math.min(1, dt * 8);
+          var lift = st.mode === 'pause' ? F.sstep(0.3, 1.5, st.timer) * (1 - F.sstep(5.0, 6.2, st.timer)) : 0;
+          st.armA = -0.04 + 0.6 * lift + (walking ? 0.05 * Math.sin(st.ph * 2) : 0.02 * Math.sin(S.t * 0.9));
+          st.swing = -st.armA + (walking ? 0.16 : 0.05) * Math.sin(S.t * 2.7);
+          S.doorWant = st.mode === 'pause' && st.timer > 1.2 && st.timer < 5.6;
+          S.childPause = st.mode === 'pause' ? st.timer : -1;
+          var y = F.groundY(st.x) + (walking ? 0.004 * Math.abs(Math.sin(st.ph)) : 0) - 0.002;
+          st.m = M.tr(st.x, y);
+        }
+      });
+    })();
+
+    // ============ うさぎ（女の子についてぴょんぴょん）
+    (function () {
+      var sh = new Shape();
+      sh.ellipse(-0.005, 0.03, 0.037, 0.026, 0.15);
+      sh.ellipse(-0.019, 0.017, 0.023, 0.016, 0);
+      sh.ellipse(-0.004, 0.004, 0.021, 0.0052, 0);
+      sh.ellipse(0.027, 0.009, 0.008, 0.012, 0.2);
+      sh.circle(0.033, 0.058, 0.019);
+      sh.ellipse(0.049, 0.054, 0.009, 0.0075, 0);
+      sh.circle(-0.043, 0.037, 0.011);
+      var ears = new Shape();
+      ears.ellipse(0.022, 0.093, 0.0078, 0.028, 0.32);
+      ears.ellipse(0.035, 0.091, 0.0072, 0.027, 0.08);
+      obj({
+        id: 'rabbit', z: Z.chr, margin: 0.02, bbx: [-0.06, -0.01, 0.07, 0.13],
+        parts: [{ sh: sh }, { sh: ears, xf: function (st) { return M.piv(0.03, 0.07, st.ear, 1); } }],
+        stick: [-0.004, 0.02],
+        update: function (st, S, dt) {
+          var c = child.st;
+          if (!st.init) { st.init = 1; st.x = -0.56; st.hop = -1; st.rest = 0; st.ear = 0; st.tilt = 0; }
+          var target = c.x - 0.3;
+          if (S.phase !== 'play') target = -0.56;
+          if (target - st.x > 0.9 || target - st.x < -0.9) { st.x = target; st.hop = -1; }
+          var yoff = 0;
+          if (st.hop < 0) {
+            st.rest -= dt;
+            st.tilt *= 0.85;
+            if (st.rest <= 0 && Math.abs(target - st.x) > 0.04) {
+              st.hop = 0; st.hx0 = st.x; st.hx1 = st.x + F.clamp(target - st.x, -0.1, 0.1);
+            }
+          }
+          if (st.hop >= 0) {
+            st.hop += dt / 0.42;
+            var h = Math.min(1, st.hop);
+            st.x = F.lerp(st.hx0, st.hx1, F.ease(h));
+            yoff = 0.032 * Math.sin(Math.PI * h);
+            st.tilt = 0.25 * Math.cos(Math.PI * h) * Math.sin(Math.PI * h) * 2;
+            if (st.hop >= 1) { st.hop = -1; st.rest = 0.12 + Math.random() * 0.2; }
+          }
+          st.ear = 0.12 * Math.max(0, Math.sin(S.t * 1.3)) * Math.max(0, Math.sin(S.t * 5.1));
+          st.m = M.mul(M.tr(st.x, F.groundY(st.x) + yoff - 0.002), M.trs(0, 0, st.tilt, 1, 1));
+        }
+      });
+    })();
+
+    // ============ しか（右から来て草を食べる）
+    (function () {
+      var body = new Shape();
+      body.ellipse(0, 0.135, 0.075, 0.035, 0);
+      body.ellipse(0.048, 0.132, 0.036, 0.034, 0);
+      body.ellipse(-0.05, 0.14, 0.035, 0.032, 0);
+      body.ellipse(-0.082, 0.158, 0.013, 0.008, 0.6);
+      var legF = new Shape(), legH = new Shape();
+      F.limb(legF, 0, 0, 0.004, -0.06, 0.016, 0.01, 0.05);
+      F.limb(legF, 0.004, -0.06, 0.0, -0.118, 0.01, 0.0075, -0.05);
+      F.limb(legH, 0, 0, -0.012, -0.055, 0.02, 0.011, -0.1);
+      F.limb(legH, -0.012, -0.055, 0.0, -0.118, 0.011, 0.0075, 0.08);
+      var head = new Shape();
+      F.limb(head, 0.05, 0.145, 0.09, 0.215, 0.036, 0.022, 0.08);
+      head.ellipse(0.106, 0.222, 0.026, 0.0145, -0.35);
+      head.ellipse(0.126, 0.212, 0.012, 0.0085, -0.45);
+      head.ellipse(0.086, 0.243, 0.014, 0.0055, 0.55);
+      F.limb(head, 0.097, 0.236, 0.09, 0.29, 0.0055, 0.003, 0.1);
+      F.limb(head, 0.092, 0.262, 0.072, 0.28, 0.004, 0.0025, 0.1);
+      F.limb(head, 0.091, 0.276, 0.108, 0.297, 0.0038, 0.0024, -0.1);
+      function lg(px, py, ph, st) { return M.mul(M.tr(px, py), M.trs(0, 0, st.walk * 0.32 * Math.sin(st.ph + ph), 1, 1)); }
+      obj({
+        id: 'deer', z: Z.chr, margin: 0.03, bbx: [-0.1, -0.01, 0.14, 0.31],
+        parts: [
+          { sh: legH, xf: function (st) { return lg(-0.045, 0.12, Math.PI, st); } },
+          { sh: legF, xf: function (st) { return lg(0.04, 0.12, 0, st); } },
+          { sh: body },
+          { sh: head, xf: function (st) { return M.piv(0.05, 0.145, -1.3 * st.graze + 0.05 * st.look, 1); } },
+          { sh: legH, xf: function (st) { return lg(-0.055, 0.12, 0, st); } },
+          { sh: legF, xf: function (st) { return lg(0.052, 0.12, Math.PI, st); } }
+        ],
+        stick: [0, 0.11],
+        update: function (st, S, dt) {
+          if (!st.init) { st.init = 1; st.x = 0.86; st.face = -1; st.sx = -1; st.mode = 'idle'; st.timer = 0; st.ph = 0; st.walk = 0; st.graze = 0; st.look = 0; }
+          var walking = false, grazeT = 0;
+          if (S.phase === 'play') {
+            st.timer += dt;
+            if (st.mode === 'idle') { st.mode = 'graze'; st.timer = 0; }
+            if (st.mode === 'in') { st.x -= 0.05 * dt; walking = true; if (st.x < 0.78) { st.mode = 'graze'; st.timer = 0; } }
+            else if (st.mode === 'graze') { grazeT = F.sstep(0, 1.5, st.timer) * (1 - F.sstep(7, 8.5, st.timer)); if (st.timer > 9) { st.mode = 'look'; st.timer = 0; } }
+            else if (st.mode === 'look') { st.look = Math.sin(st.timer * 1.6); if (st.timer > 3) { st.mode = 'turn'; st.timer = 0; } }
+            else if (st.mode === 'turn') { if (st.timer > 1.4) { st.face = 1; st.mode = 'out'; st.timer = 0; } }
+            else if (st.mode === 'out') { st.x += 0.055 * dt; walking = true; if (st.x > 1.75) { st.mode = 'off'; st.timer = 0; } }
+            else if (st.mode === 'off') { if (st.timer > 14) { st.x = 1.75; st.face = -1; st.mode = 'in'; st.timer = 0; } }
+          }
+          if (st.mode !== 'look') st.look *= 0.9;
+          st.graze += (grazeT - st.graze) * Math.min(1, dt * 3);
+          st.walk += ((walking ? 1 : 0) - st.walk) * Math.min(1, dt * 4);
+          if (walking) st.ph += dt * 5.5;
+          var sx = st.face;
+          if (st.mode === 'turn') sx = -Math.cos(Math.PI * F.sstep(0.1, 1.3, st.timer));
+          st.sx = sx;
+          var bob = walking ? 0.003 * Math.abs(Math.sin(st.ph)) : 0;
+          st.m = M.trs(st.x, F.groundY(st.x) + 0.0 + bob, 0, sx, 1);
+          st.vis = st.x < 1.72 || st.mode !== 'off';
+        }
+      });
+    })();
+
+    // ============ 月（黄色いセロハンに、もちつきうさぎ）
+    (function () {
+      var R = 0.126, ring = new Shape();
+      ring.ring(0, 0, R, R - 0.018);
+      var disc = new Shape();
+      disc.circle(0, 0, R - 0.017);
+      var bun = new Shape();
+      bun.ellipse(-0.03, -0.068, 0.03, 0.026, 0.1);
+      bun.circle(-0.012, -0.035, 0.017);
+      bun.ellipse(-0.022, -0.004, 0.0062, 0.022, -0.35);
+      bun.ellipse(-0.01, -0.006, 0.0058, 0.021, -0.1);
+      bun.circle(-0.058, -0.06, 0.009);
+      F.limb(bun, 0.005, -0.06, 0.04, -0.03, 0.007, 0.006, 0);
+      F.limb(bun, 0.028, -0.008, 0.056, -0.05, 0.004, 0.004, 0);
+      bun.ellipse(0.028, -0.006, 0.012, 0.0075, -0.95);
+      bun.poly([0.03, -0.112, 0.075, -0.112, 0.068, -0.075, 0.037, -0.075]);
+      rect(bun, -0.07, -0.12, 0.09, -0.098);
+      obj({
+        id: 'moon', z: Z.sky, margin: 0.02,
+        parts: [{ sh: disc, kind: 'cello', t: MOONC }, { sh: ring }, { sh: bun }],
+        thread: [0, R],
+        update: function (st, S) {
+          var d = S.revealT >= 0 ? F.ease((S.revealT - 1.4) / 5.5) : 0;
+          var y = F.lerp(3.6, 1.79, d), sw = 0.012 * Math.sin(S.t * 0.55) * d;
+          st.m = M.trs(0.6 + sw, y, sw * 0.4, 1, 1);
+          st.vis = d > 0;
+        }
+      });
+    })();
+
+    // ============ 雲（青いセロハン）
+    [{ x: -0.42, y: 1.97, w: 0.36, h: 0.13, d: 2.6, seed: 1.0, amp: 0.16, f: 0.045 },
+     { x: 0.98, y: 2.02, w: 0.3, h: 0.11, d: 3.6, seed: 2.6, amp: 0.1, f: 0.06 }].forEach(function (c, i) {
+      var out = new Shape(), inn = new Shape();
+      out.poly(cloudPoly(c.w, c.h, [1, 1], c.seed));
+      inn.poly(cloudPoly(c.w, c.h, [1 - 0.032 / c.w, 1 - 0.032 / c.h], c.seed));
+      obj({
+        id: 'cloud' + i, z: Z.sky, holes: inn, margin: 0.02,
+        parts: [{ sh: out, clip: true }, { sh: inn, kind: 'cello', t: CLOUDC }],
+        thread: [0, c.h * 0.45],
+        update: function (st, S) {
+          var d = S.revealT >= 0 ? F.ease((S.revealT - c.d) / 5) : 0;
+          var tp = Math.max(0, S.tp);
+          var x = c.x + c.amp * Math.sin(tp * c.f + i);
+          st.m = M.tr(x, F.lerp(3.7, c.y, d));
+          st.vis = d > 0;
+        }
+      });
+    });
+
+    // ============ 星（金色セロハン、糸でくるくる回る）
+    [{ x: -0.62, y: 1.62, r: 0.042, d: 3.2, sp: 0.9, col: GOLD },
+     { x: 0.36, y: 2.06, r: 0.036, d: 4.0, sp: 1.15, col: GOLD },
+     { x: -0.08, y: 1.83, r: 0.03, d: 4.6, sp: 0.75, col: ROSE },
+     { x: 0.88, y: 1.5, r: 0.032, d: 5.2, sp: 1.3, col: GOLD }].forEach(function (s, i) {
+      var out = new Shape(), inn = new Shape();
+      out.poly(starPoly(0, 0, s.r, s.r * 0.48, 0));
+      inn.poly(starPoly(0, 0, s.r * 0.66, s.r * 0.31, 0));
+      obj({
+        id: 'star' + i, z: Z.sky, holes: inn, margin: 0.01,
+        parts: [{ sh: out, clip: true }, { sh: inn, kind: 'cello', t: s.col }],
+        thread: [0, s.r],
+        update: function (st, S) {
+          var d = S.revealT >= 0 ? F.ease((S.revealT - s.d) / 4.5) : 0;
+          var sx = Math.cos(S.t * s.sp + i * 1.9);
+          sx = (sx >= 0 ? 1 : -1) * Math.max(0.06, Math.abs(sx));
+          var y = F.lerp(3.5, s.y, d) + 0.008 * Math.sin(S.t * 0.8 + i);
+          st.m = M.trs(s.x, y, 0, sx, 1);
+          st.vis = d > 0;
+        }
+      });
+    });
+
+    // ============ 鳥（糸で吊るして横切る）
+    [0, 1, 2].forEach(function (k) {
+      obj({
+        id: 'bird' + k, z: Z.bird, margin: 0.01, bbx: [-0.065, -0.07, 0.06, 0.07],
+        parts: [{ dyn: function (st) { return birdShape(st.flap); } }],
+        thread: [0.0, 0.01],
+        update: function (st, S) {
+          st.vis = false;
+          if (S.phase !== 'play') return;
+          var P = 21, u = (S.tp - 7 - k * 0.9) % P;
+          if (S.tp - 7 - k * 0.9 < 0 || u > 14) return;
+          st.vis = true;
+          var x = 1.7 - (3.5 * u) / 14 + [0, 0.13, 0.24][k];
+          var y = [1.74, 1.82, 1.69][k] + 0.035 * Math.sin(u * 0.9 + k * 2);
+          st.flap = Math.sin(S.t * 8.5 + k * 1.3);
+          st.m = M.trs(x, y + 0.006 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1, 1);
+        }
+      });
+    });
+
+    objs.sort(function (a, b) { return a.z - b.z; });
+    return objs;
+  };
+})();
