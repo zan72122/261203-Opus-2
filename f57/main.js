@@ -15,8 +15,15 @@
   // ------------------------------------------------------------------
   //  設定
   // ------------------------------------------------------------------
-  var MAX_PIX = 3.4e6;        // キャンバス 1 枚あたりの最大デバイスピクセル数（iPad 負荷対策）
-  var ART_Q = 1.0;            // 貼り絵ビットマップの解像度（CSS px あたり）
+  // 画質の段階。重い端末では自動で下げる（iPad 負荷対策）
+  var QUALITY = [
+    { pix: 3.4e6, smax: 900 },  // キャンバス 1 枚あたりの最大デバイスピクセル数 / 貼り絵ビットマップの最大辺
+    { pix: 2.4e6, smax: 760 },
+    { pix: 1.6e6, smax: 620 }
+  ];
+  var qLevel = 0;
+  var MAX_PIX = QUALITY[0].pix;
+  var ART_SMAX = QUALITY[0].smax;
   var ARTPAD = 1.04;          // ビットマップが覆う範囲（貼り絵半径 = 1）
   var V = 8;                  // セロハンの厚みムラの段数
   var WHITE = 0.96;           // ライトボックスの白（線形）
@@ -526,7 +533,7 @@
   function chiOf(rot) { return rot + SHEET_AXIS; }
 
   function rebuildArt() {
-    var S = Math.max(160, Math.min(1200, Math.round(2 * ARTPAD * L.R * ART_Q)));
+    var S = Math.max(160, Math.min(ART_SMAX, Math.round(2 * ARTPAD * L.R * Math.max(1, dpr))));
     art = buildArt(makeDesign(designId), S);
   }
 
@@ -684,7 +691,7 @@
         sndTap();
       } else {
         var since = performance.now() - ptr.lastT;
-        st.vel = since > 120 ? 0 : Math.max(-9, Math.min(9, ptr.vs));
+        st.vel = since > 120 ? 0 : Math.max(-6, Math.min(6, ptr.vs));
       }
     }
     ptr = null;
@@ -798,7 +805,7 @@
     var c2 = Math.cos(2 * chi);
     var placedish = st.mode === 'placed';
     if (placedish) {
-      if (!st.burstDone && Math.abs(c2) > 0.62) {
+      if (!st.burstDone && Math.abs(c2) > 0.86) {
         st.burstDone = true;
         st.revealedOnce = true;
         st.boost = 0.42;
@@ -967,20 +974,18 @@
     var chi = chiOf(st.rot);
     var expo = WHITE * (st.expo + st.boost);
 
-    // 影（机の上だけ）
+    // 机の上の部分（ライトボックスの外）: 影と、暗い灰色のフィルム
     ctx.save();
     ctx.clip(L.outsidePanel, 'evenodd');
     var lo = 2 + st.lift * L.R * 0.05;
-    for (var i = 0; i < 3; i++) {
-      var sp2 = sheetPath(st.x + lo * 0.6, st.y + lo, st.rot, hs * (1 + 0.006 * (i + 1) * (1 + st.lift * 3)));
-      ctx.fillStyle = 'rgba(25,10,0,' + (0.07 + st.lift * 0.05) + ')';
-      ctx.fill(sp2);
+    var nSh = st.lift > 0.05 ? 2 : 1;
+    ctx.fillStyle = 'rgba(25,10,0,' + (0.11 + st.lift * 0.06).toFixed(3) + ')';
+    for (var i = 0; i < nSh; i++) {
+      ctx.fill(sheetPath(st.x + lo * 0.6, st.y + lo, st.rot, hs * (1 + 0.008 * (i + 1) * (1 + st.lift * 3))));
     }
-    ctx.restore();
-
-    // 机の上: 偏光板は暗い灰色のフィルム
     ctx.fillStyle = 'rgba(14,16,17,0.60)';
     ctx.fill(sp);
+    ctx.restore();
 
     // ライトボックスの上: 偏光の色
     if (!(Math.abs(chi - art.lastChi) <= 1e-5) || !(Math.abs(expo - art.lastExpo) <= 1e-4)) {
@@ -998,61 +1003,47 @@
     ctx.clip(sp);
     ctx.clip(L.panel);
     ctx.fillStyle = colorOf(art, 0);
-    ctx.fill(L.panel);
+    ctx.fillRect(L.cx - L.phw, L.cy - L.phh, 2 * L.phw, 2 * L.phh);
     var aw = 2 * ARTPAD * L.R;
     ctx.drawImage(art.canvas, L.cx - aw / 2, L.cy - aw / 2, aw, aw);
-    // 切り口: 暗い背景では光って、明るい背景では影に
     var bgLum = Math.min(1, lastBgLum / 0.87);
     // 暗い中で光る色は、まわりにほんのりにじんで見える
-    if (bgLum < 0.6) {
+    if (bgLum < 0.6 && art.chain.length) {
       ctx.globalCompositeOperation = 'lighter';
       var bsrc = art.chain[art.chain.length - 1].c;
-      var bw = aw * 1.06, jo = aw / bsrc.width * 0.5;
-      ctx.globalAlpha = 0.035 * (1 - bgLum / 0.6);
-      for (var jj = 0; jj < 4; jj++) {
-        ctx.drawImage(bsrc, L.cx - bw / 2 + (jj & 1 ? jo : -jo), L.cy - bw / 2 + (jj & 2 ? jo : -jo), bw, bw);
-      }
+      var bw = aw * 1.05;
+      ctx.globalAlpha = 0.13 * (1 - bgLum / 0.6);
+      ctx.drawImage(bsrc, L.cx - bw / 2, L.cy - bw / 2, bw, bw);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
     }
-    ctx.save();
+    // 切り口: 暗い背景では光って、明るい背景では影に
     ctx.translate(L.cx, L.cy); ctx.scale(L.R, L.R);
     ctx.lineJoin = 'round';
     ctx.lineWidth = 1.1 / L.R;
     ctx.strokeStyle = 'rgba(255,255,255,' + (0.05 + 0.13 * (1 - bgLum)).toFixed(3) + ')';
     ctx.stroke(art.edges);
-    ctx.lineWidth = 0.7 / L.R;
-    ctx.strokeStyle = 'rgba(0,0,0,' + (0.10 * bgLum).toFixed(3) + ')';
-    ctx.stroke(art.edges);
-    ctx.restore();
-    ctx.fillStyle = L.vignette;
-    ctx.fill(L.panel);
+    if (bgLum > 0.15) {
+      ctx.lineWidth = 0.7 / L.R;
+      ctx.strokeStyle = 'rgba(0,0,0,' + (0.10 * bgLum).toFixed(3) + ')';
+      ctx.stroke(art.edges);
+    }
     ctx.restore();
 
-    // フィルム表面の映り込み
-    ctx.save();
-    ctx.clip(sp);
-    ctx.fillStyle = 'rgba(200,210,220,0.035)';
-    ctx.fill(sp);
+    // フィルム表面の映り込み（部屋の明かり）
     var gx = ctx.createLinearGradient(st.x - hs * 1.2, st.y - hs * 1.1, st.x + hs * 0.9, st.y + hs * 1.3);
-    var sh = 0.07 + 0.04 * Math.sin(st.rot * 2);
-    gx.addColorStop(0.18, 'rgba(255,255,255,0)');
-    gx.addColorStop(0.30, 'rgba(255,255,255,' + sh.toFixed(3) + ')');
-    gx.addColorStop(0.40, 'rgba(255,255,255,0)');
-    gx.addColorStop(0.70, 'rgba(255,255,255,0)');
-    gx.addColorStop(0.76, 'rgba(255,255,255,' + (sh * 0.5).toFixed(3) + ')');
-    gx.addColorStop(0.84, 'rgba(255,255,255,0)');
+    var sh = 0.035 + 0.07 + 0.04 * Math.sin(st.rot * 2);
+    var base = 'rgba(215,222,230,0.035)';
+    gx.addColorStop(0, base);
+    gx.addColorStop(0.18, base);
+    gx.addColorStop(0.30, 'rgba(240,244,250,' + sh.toFixed(3) + ')');
+    gx.addColorStop(0.40, base);
+    gx.addColorStop(0.70, base);
+    gx.addColorStop(0.76, 'rgba(240,244,250,' + (0.035 + (sh - 0.035) * 0.5).toFixed(3) + ')');
+    gx.addColorStop(0.84, base);
+    gx.addColorStop(1, base);
     ctx.fillStyle = gx;
     ctx.fill(sp);
-    // シートといっしょに回る、ごく薄いうねり
-    ctx.translate(st.x, st.y); ctx.rotate(st.rot);
-    ctx.strokeStyle = 'rgba(255,255,255,0.018)';
-    ctx.lineWidth = hs * 0.05;
-    ctx.beginPath();
-    ctx.moveTo(-hs, -hs * 0.45); ctx.bezierCurveTo(-hs * 0.3, -hs * 0.65, hs * 0.2, -hs * 0.25, hs, -hs * 0.5);
-    ctx.moveTo(-hs, hs * 0.55); ctx.bezierCurveTo(-hs * 0.2, hs * 0.35, hs * 0.4, hs * 0.75, hs, hs * 0.45);
-    ctx.stroke();
-    ctx.restore();
 
     // ふち
     ctx.lineWidth = 1.2;
@@ -1121,9 +1112,11 @@
   //  ループ
   // ------------------------------------------------------------------
   var last = 0;
-  var perf = { frames: 0, drawMs: 0, worst: 0 };
+  var perf = { frames: 0, drawMs: 0, worst: 0, level: 0 };
+  var win = { n: 0, draw: 0, gap: 0 }, drewLast = false;
   function frame(now) {
-    var dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+    var rawDt = last ? (now - last) / 1000 : 0.016;
+    var dt = Math.min(0.05, rawDt);
     last = now;
     update(dt);
     if (dirty) {
@@ -1132,6 +1125,23 @@
       var ms = performance.now() - t0;
       perf.frames++; perf.drawMs += ms; perf.worst = Math.max(perf.worst, ms);
       dirty = false;
+      // 動いている間の負荷を見て、重すぎたら画質を一段下げる
+      if (drewLast && st.time > 2.5) {
+        win.n++; win.draw += ms; win.gap += rawDt;
+        if (win.n >= 90) {
+          var avgDraw = win.draw / win.n, avgGap = win.gap / win.n;
+          win.n = 0; win.draw = 0; win.gap = 0;
+          if ((avgDraw > 11 || avgGap > 0.038) && qLevel < QUALITY.length - 1) {
+            qLevel++;
+            perf.level = qLevel;
+            MAX_PIX = QUALITY[qLevel].pix; ART_SMAX = QUALITY[qLevel].smax;
+            fullRebuild();
+          }
+        }
+      }
+      drewLast = true;
+    } else {
+      drewLast = false;
     }
     requestAnimationFrame(frame);
   }
