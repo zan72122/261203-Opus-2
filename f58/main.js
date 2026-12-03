@@ -646,7 +646,6 @@
 
   // ---------- ループ ----------
   var last = 0, MANUAL = !!Q.get('manual');
-  // 重い端末では解像度を少しずつ下げる（2秒ごとにフレーム間隔の中央値を見る）
   // 重い端末向け：約2秒ごとのフレーム間隔の中央値が2回続けて 24ms を超えたら、描画解像度を1段下げる
   function adapt(ms) {
     if (document.hidden) { perf.buf.length = 0; return; }
