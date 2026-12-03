@@ -80,7 +80,7 @@
     for (const s of [-1, 1]) {
       const px = g.cx + s * g.postX;
       const top = g.poleY - g.cw * 0.06, bot = g.groundY + H * 0.01;
-      const pw = Math.max(8, g.cw * 0.055);
+      const pw = Math.max(10, g.cw * 0.07);
       gr = x.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
       gr.addColorStop(0, '#8a6e4c'); gr.addColorStop(0.4, '#6b5236'); gr.addColorStop(1, '#3a2b1b');
       x.fillStyle = gr; x.fillRect(px - pw / 2, top, pw, bot - top);
@@ -197,29 +197,24 @@
 
   // 布の影（太陽は左上の少し奥）
   const G = [0, 0];
+  // 布の影：太陽は左上・やや手前。布の真下より少し奥・右に、ふちのぼけた影が落ちる
   Y.drawShadow = function (ctx, g, cloth, alpha) {
-    const nx = cloth.nx, ny = cloth.ny, p = cloth.p;
-    const groundWorld = (g.groundY - g.poleY);
-    const path = () => {
-      ctx.beginPath();
-      const pt = (i, first) => {
-        const k = i * 3, x = p[k], y = p[k + 1], z = p[k + 2];
-        const drop = groundWorld - y; // 地面までの高さ
-        g.ground(x + drop * 0.35, z + drop * 0.25 + g.cw * 0.2, G);
-        if (first) ctx.moveTo(G[0], G[1]); else ctx.lineTo(G[0], G[1]);
-      };
-      pt(0, true);
-      for (let i = 1; i < nx; i++) pt(i);
-      for (let j = 1; j < ny; j++) pt(j * nx + nx - 1);
-      for (let i = nx - 2; i >= 0; i--) pt((ny - 1) * nx + i);
-      for (let j = ny - 2; j > 0; j--) pt(j * nx);
-      ctx.closePath();
-    };
+    const n = cloth.n, p = cloth.p;
+    let x0 = 1e9, x1 = -1e9, zs = 0;
+    for (let i = 0; i < n; i++) { const x = p[i * 3]; if (x < x0) x0 = x; if (x > x1) x1 = x; zs += p[i * 3 + 2]; }
+    const zm = zs / n;
+    const hw = (x1 - x0) * 0.5, cxw = (x0 + x1) * 0.5;
+    g.ground(cxw + g.cw * 0.35, zm + g.cw * 0.9, G);
+    const sx = G[0], sy = G[1];
+    g.ground(cxw + g.cw * 0.35 + hw, zm + g.cw * 0.9, G);
+    const rx = Math.abs(G[0] - sx) * 1.05, ry = Math.max(6, rx * 0.12);
     ctx.save();
-    // ふちがぼやけた木漏れ日のような影：少しずつずらして重ねる
-    const offs = [[0, 0], [-4, -1], [4, 1], [0, 2]];
-    ctx.fillStyle = 'rgba(30,52,28,' + (0.07 * alpha).toFixed(3) + ')';
-    for (const [ox, oy] of offs) { ctx.translate(ox, oy); path(); ctx.fill(); ctx.translate(-ox, -oy); }
+    ctx.translate(sx, sy); ctx.scale(1, ry / rx);
+    const gr = ctx.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx);
+    gr.addColorStop(0, 'rgba(26,48,26,' + (0.30 * alpha).toFixed(3) + ')');
+    gr.addColorStop(0.7, 'rgba(26,48,26,' + (0.16 * alpha).toFixed(3) + ')');
+    gr.addColorStop(1, 'rgba(26,48,26,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, rx, 0, 6.283); ctx.fill();
     ctx.restore();
   };
 

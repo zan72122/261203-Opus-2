@@ -107,6 +107,7 @@
     cloth.hang(0, 0, 0, gY.cw, gY.ch);
     for (let i = 0; i < 160; i++) { YD.update(yst, gY, 1 / 120); cloth.computeNormals(); cloth.step(1 / 120, yardEnv()); }
     setState('yard');
+    fadeCol = '246,242,232';
     yardT = 0; restartA = 0;
     A.windStart();
   }
@@ -232,6 +233,8 @@
     const target = fadeOut ? 1 : 0;
     const sp = fadeOut ? 0.8 : (state === 'intro' ? 0.9 : 0.7);
     fadeA += Math.sign(target - fadeA) * Math.min(Math.abs(target - fadeA), dt * sp);
+    if (state === 'toYard') fadeCol = '246,242,232';
+    if (state === 'toShop') fadeCol = '0,0,0';
     if (state === 'toYard' && fadeA >= 0.999) startYard();
     if (state === 'toShop' && fadeA >= 0.999) { A.windStop(); startShop(); }
   }

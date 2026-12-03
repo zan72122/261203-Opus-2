@@ -169,6 +169,24 @@
     // 甕の口（釉薬の縁）
     drawLip(x, g);
 
+    // 床に置いた撹拌棒（先が藍に染まっている）
+    {
+      g.proj(0.98 * R, -0.03 * R, -1.62 * R, P); g.proj(2.6 * R, -0.03 * R, -0.25 * R, P2);
+      const w0 = 0.045 * R * P[2], w1 = 0.04 * R * P2[2];
+      const ang = Math.atan2(P2[1] - P[1], P2[0] - P[0]), len = Math.hypot(P2[0] - P[0], P2[1] - P[1]);
+      x.save(); x.translate(P[0], P[1]); x.rotate(ang);
+      x.fillStyle = 'rgba(0,0,0,0.35)';
+      x.beginPath(); x.ellipse(len / 2 + 6, w0 * 0.9, len / 2, w0 * 0.9, 0, 0, 6.283); x.fill();
+      const sg = x.createLinearGradient(0, -w0, 0, w0);
+      sg.addColorStop(0, '#9b8560'); sg.addColorStop(0.45, '#6e5a3c'); sg.addColorStop(1, '#2c2216');
+      x.fillStyle = sg;
+      x.beginPath(); x.moveTo(0, -w0); x.lineTo(len, -w1); x.lineTo(len, w1); x.lineTo(0, w0); x.closePath(); x.fill();
+      const dg = x.createLinearGradient(0, 0, len * 0.45, 0);
+      dg.addColorStop(0, 'rgba(18,28,58,0.95)'); dg.addColorStop(0.8, 'rgba(22,34,66,0.8)'); dg.addColorStop(1, 'rgba(22,34,66,0)');
+      x.fillStyle = dg; x.fill();
+      x.restore();
+    }
+
     // 天井の梁
     const beamY = H * 0.035;
     gr = x.createLinearGradient(0, beamY - 0.12 * R, 0, beamY + 0.12 * R);
@@ -191,13 +209,17 @@
       const bc2 = F.canvas(W * k * 0.5, H * k * 0.5);
       bc2.getContext('2d').drawImage(bc, 0, 0, bc2.width, bc2.height);
       x.save();
+      // 暗い液面には光の筋をのせない（光は液に吸い込まれる）
+      x.beginPath(); x.rect(0, 0, W, H); ringPath(x, g, R * 0.995, g.surfY, 96); x.clip('evenodd');
       x.globalCompositeOperation = 'lighter';
       x.imageSmoothingEnabled = true;
       x.drawImage(bc2, 0, 0, W, H);
       x.restore();
     }
     // 床に落ちた光だまり
-    x.save(); x.globalCompositeOperation = 'lighter';
+    x.save();
+    x.beginPath(); x.rect(0, 0, W, H); ringPath(x, g, R * 0.995, g.surfY, 96); x.clip('evenodd');
+    x.globalCompositeOperation = 'lighter';
     g.proj(-0.6 * R, 0, -1.6 * R, P);
     const pool = x.createRadialGradient(P[0], P[1], 0, P[0], P[1], R * 1.8);
     pool.addColorStop(0, 'rgba(255,214,150,0.10)'); pool.addColorStop(1, 'rgba(255,214,150,0)');
