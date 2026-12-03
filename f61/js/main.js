@@ -256,11 +256,11 @@
       if (aF > 0) { withAlpha(aF, (c) => N.deep.drawF(c, V, z, P, t)); info.push('F'); }
     }
     if (aG > 0) { withAlpha(aG, (c) => N.deep.drawG(c, V, z, t)); info.push('G'); }
+    if (ev.state === 1) N.cells.drawIgnition(ctx, V, ev.t, reveal);
     ctx.restore();
-    // eyepiece + effects
+    // eyepiece
     const dark = z > 5.3 ? 1 : 0;
     N.ui.drawEyepiece(ctx, V, z, dark);
-    if (ev.state === 1) N.cells.drawIgnition(ctx, V, ev.t, reveal);
     // UI
     const idle = t - S.lastInput;
     const hintA = S.rev ? 0 : (!S.everTouched ? smooth(1.2, 2.2, t) : smooth(5, 6, idle)) * (z < Z_EVENT + 0.5 ? 1 : 0.0);

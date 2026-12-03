@@ -228,8 +228,15 @@
     // tertiary (stroked)
     P.ter = new Path2D();
     for (const tp of ter) tp.forEach((q, i) => (i ? P.ter.lineTo(q[0], q[1]) : P.ter.moveTo(q[0], q[1])));
-    P.inter = new Path2D();
-    for (const ip of inter) ip.forEach((q, i) => (i ? P.inter.lineTo(q[0], q[1]) : P.inter.moveTo(q[0], q[1])));
+    // intersecondaries taper away into the vein mesh: three segments, thinner each time
+    P.inter = [new Path2D(), new Path2D(), new Path2D()];
+    for (const ip of inter) {
+      for (let s = 0; s < 3; s++) {
+        const a = s * 3, b = Math.min(ip.length - 1, a + 3);
+        P.inter[s].moveTo(ip[a][0], ip[a][1]);
+        for (let i = a + 1; i <= b; i++) P.inter[s].lineTo(ip[i][0], ip[i][1]);
+      }
+    }
   };
 
   // ---- shared pre-rendered assets ----
@@ -451,7 +458,6 @@
       ctx.fillStyle = g2;
       ctx.fillRect(la.x0, la.y0, la.x1 - la.x0, la.y1 - la.y0);
     }
-   
     // quilted panels between secondaries
     ctx.globalCompositeOperation = 'soft-light';
     for (const side of [1, -1]) {
@@ -469,15 +475,11 @@
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-   
-   
     // mottling
     noiseFill(ctx, la, A.noise, 26000, 0.3, 'soft-light', sc);
     noiseFill(ctx, la, A.noise, 4700, 0.22, 'soft-light', sc);
     noiseFill(ctx, la, A.noiseF, 870, 0.16, 'soft-light', sc);
 
-   
-   
     // --- veins (fine to coarse) ---
     const vis = (w) => w * sc > 0.12;
     // quinary + veinlets + quaternary networks
@@ -490,7 +492,6 @@
       ctx.lineWidth = 18; ctx.stroke(nets[0]);
       if (nets[1]) { ctx.strokeStyle = 'rgba(140,195,95,0.45)'; ctx.lineWidth = 12; ctx.stroke(nets[1]); }
     }
-   
     if (vis(36) && 36 * sc < 1) noiseFill(ctx, la, A.q4Pat, 6560, 1, 'source-over', sc);
     else if (vis(36)) {
       const n4 = netPath(Q4, la, false)[0];
@@ -499,14 +500,13 @@
       ctx.strokeStyle = 'rgba(160,205,105,0.6)';
       ctx.lineWidth = 36; ctx.stroke(n4);
     }
-   
-   
     // tertiaries
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(18,45,10,0.25)'; ctx.lineWidth = 170; ctx.stroke(P.ter); ctx.stroke(P.inter);
+    ctx.strokeStyle = 'rgba(18,45,10,0.25)'; ctx.lineWidth = 170; ctx.stroke(P.ter);
+    for (let k = 0; k < 3; k++) { ctx.lineWidth = [170, 130, 90][k]; ctx.stroke(P.inter[k]); }
+    ctx.lineWidth = 66;
     ctx.strokeStyle = 'rgba(150,196,95,0.85)'; ctx.lineWidth = 66; ctx.stroke(P.ter);
-    ctx.lineWidth = 110; ctx.stroke(P.inter);
-   
+    for (let k = 0; k < 3; k++) { ctx.lineWidth = [72, 50, 30][k]; ctx.stroke(P.inter[k]); }
     // secondaries
     ctx.fillStyle = 'rgba(16,40,8,0.28)'; ctx.fill(P.secGroove);
     ctx.fillStyle = '#b3cf73'; ctx.fill(P.secBody);
@@ -517,8 +517,6 @@
     ctx.fillStyle = 'rgba(90,120,40,0.45)'; ctx.fill(P.midSh);
     ctx.fillStyle = 'rgba(250,255,225,0.7)'; ctx.fill(P.midHi);
 
-   
-   
     // --- epidermal cells as tiny glossy bumps
     const cellPx = 52 * sc;
     if (cellPx < 9) {
@@ -544,7 +542,6 @@
           for (let k = 1; k < Pp.length; k++) edges.lineTo(Pp[k][0], Pp[k][1]);
           edges.closePath();
         });
-       
         ctx.strokeStyle = 'rgba(20,55,12,' + 0.28 * ea + ')';
         ctx.lineWidth = 2.4;
         ctx.stroke(edges);
@@ -561,8 +558,6 @@
       }
     }
 
-   
-   
     // sheen (waxy cuticle)
     {
       const sl = V.sheenLocal, r = L * 0.45;
@@ -575,13 +570,11 @@
       ctx.fillRect(la.x0, la.y0, la.x1 - la.x0, la.y1 - la.y0);
       ctx.globalCompositeOperation = 'source-over';
     }
-   
     // margin rim
     ctx.strokeStyle = 'rgba(25,55,15,0.5)';
     ctx.lineWidth = 170; ctx.stroke(LF.path);
     ctx.strokeStyle = 'rgba(200,228,140,0.4)';
     ctx.lineWidth = 55; ctx.stroke(LF.path);
-   
     ctx.restore(); // clip
     ctx.restore();
   }

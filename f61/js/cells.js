@@ -395,6 +395,13 @@
   };
 
   // ---------------------------------------------------------------- stage E (inside a cell, live)
+  // smallest pre-shrunk chloroplast image that is still sharp at this size
+  function chlFor(px) {
+    if (!A.chlM) A.chlM = N.leaf.mips(A.chl);
+    const m = A.chlM;
+    for (let i = m.length - 1; i >= 0; i--) if (m[i].width >= px) return m[i];
+    return m[0];
+  }
   CL.drawE = function (ctx, V, z, P, t) {
     const S = V.k0 * Math.exp(z);
     const hw = V.W / 2 / S, hh = V.H / 2 / S;
@@ -413,7 +420,7 @@
         if (x + m < wr.x0 || x - m > wr.x1 || y + m < wr.y0 || y - m > wr.y1) continue;
         const a = k.a + (isT ? jig : 1) * 0.07 * Math.sin(t * 0.5 + k.ph);
         c2.save(); c2.translate(x, y); c2.rotate(a);
-        c2.drawImage(A.chl, -k.l * 0.625, -k.w * 0.6935, k.l * 1.25, k.w * 1.387);
+        c2.drawImage(chlFor(k.l * 1.25 * S * V.rs), -k.l * 0.625, -k.w * 0.6935, k.l * 1.25, k.w * 1.387);
         c2.restore();
       }
     };
