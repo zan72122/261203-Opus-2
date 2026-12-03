@@ -194,6 +194,10 @@
     var sz = Math.ceil((r * 2 + pad * 2) * k);
     var cv = U.makeCanvas(sz, sz), ctx = cv.getContext('2d');
     var img = ctx.createImageData(sz, sz), d = img.data;
+    // 夕方用：低い西日（左から）で赤みのある光
+    var cvE = U.makeCanvas(sz, sz), ctxE = cvE.getContext('2d');
+    var imgE = ctxE.createImageData(sz, sz), e = imgE.data;
+    var ex = -0.92, ey = -0.19, ez = 0.34;
     var rnd = U.rng(seed);
     var asp = 0.82 + rnd() * 0.14, rot = rnd() * Math.PI;
     var cr = Math.cos(rot), sr = Math.sin(rot);
@@ -222,9 +226,15 @@
       d[i + 1] = U.clamp(tint[1] * lum + spec * 250, 0, 255);
       d[i + 2] = U.clamp(tint[2] * lum + spec * 240, 0, 255);
       d[i + 3] = a * 255;
+      var difE = Math.max(0, wx * ex + wy * ey + nz * ez);
+      e[i] = U.clamp(tint[0] * mott * (0.2 + 1.12 * difE) + spec * 255, 0, 255);
+      e[i + 1] = U.clamp(tint[1] * mott * (0.2 + 0.86 * difE) + spec * 210, 0, 255);
+      e[i + 2] = U.clamp(tint[2] * mott * (0.24 + 0.52 * difE) + spec * 150, 0, 255);
+      e[i + 3] = a * 255;
     }
     ctx.putImageData(img, 0, 0);
-    return { cv: cv, size: sz / k, r: r };
+    ctxE.putImageData(imgE, 0, 0);
+    return { cv: cv, cvE: cvE, size: sz / k, r: r };
   };
 
   // ---------- もみじの葉 ----------

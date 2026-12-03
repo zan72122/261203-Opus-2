@@ -1398,6 +1398,7 @@
       ctx.translate(s.x, s.y - z * L.S * 0.012); ctx.rotate(s.rot);
       ctx.scale(1 + bob, 1 - bob * 0.5);
       ctx.drawImage(s.sp.cv, -size / 2, -size / 2, size, size);
+      if (S.lightU > 0.02) { ctx.globalAlpha = S.lightU; ctx.drawImage(s.sp.cvE, -size / 2, -size / 2, size, size); }
       ctx.restore();
     }
   }
@@ -1753,6 +1754,7 @@
       var calm = S.phase === 'calm' || S.phase === 'trans';
       buildAll(calm);
       if (S.phase === 'trans') startCalm();
+      else if (S.phase === 'calm') S.nextRainC = S.calmT + 40;
     }, 350);
   });
 
@@ -1761,7 +1763,7 @@
     get phase() { return S.phase; }, get T() { return S.T; }, get stage() { return S.trans ? S.trans.stage : ''; },
     cov: function () { return sand.rakedCount / sand.sandCount; },
     stats: stats, S: S, rake: rake,
-    _sand: function () { return sand; },
+    _sand: function () { return sand; }, _restartPos: function () { return restartPos(); },
     layout: function () { return L; }, garden: function () { return { cx: G.cx, cy: G.cy, Ri: G.Ri, Wz: G.Wz, s: G.s, Bmax: G.Bmax, rock: { x: G.rocks[0].x, y: G.rocks[0].y, R: G.rocks[0].R } }; },
     forceTrans: function () { if (S.phase !== 'trans') startTrans(); },
     forceRain: function () { if (rain.st === 'none') startRain(); },
