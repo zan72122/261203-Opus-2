@@ -526,7 +526,7 @@
   // ---- 整う波：phi が f0-band .. f1 のセルを理想形へ ----
   Sand.prototype.wave = function (f0, f1, band) {
     var c = this.c, H = this.H, ideal = this.ideal, phi = this.phi, gw = this.gw;
-    var TS = this.TS, tiles = this.tiles, tx = this.tx;
+    var TS = this.TS, tiles = this.tiles, tx = this.tx, ty = this.ty, M = SHK + 2;
     var b0 = Math.max(0, Math.floor((f0 - band) / c)), b1 = Math.min(this.nb - 1, Math.floor(f1 / c));
     var st = this.bStart, idx = this.bIdx;
     for (var b = b0; b <= b1; b++) {
@@ -537,12 +537,12 @@
         if (w >= 1) H[i] = ideal[i];
         else H[i] += (ideal[i] - H[i]) * w * 0.35;
         var y = (i / gw) | 0, x = i - y * gw;
-        tiles[((y / TS) | 0) * tx + ((x / TS) | 0)] = 1;
+        var xa = x > M ? ((x - M) / TS) | 0 : 0, xb = ((x + M) / TS) | 0, ya = y > M ? ((y - M) / TS) | 0 : 0, yb = ((y + M) / TS) | 0;
+        if (xb >= tx) xb = tx - 1; if (yb >= ty) yb = ty - 1;
+        tiles[ya * tx + xa] = 1; tiles[ya * tx + xb] = 1; tiles[yb * tx + xa] = 1; tiles[yb * tx + xb] = 1;
       }
     }
     this.anyDirty = true;
-    // 影のにじみ分の余白
-    this._growDirty();
   };
 
   Sand.prototype._growDirty = function () {

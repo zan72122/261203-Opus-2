@@ -384,19 +384,21 @@
     var q = 2.5;
     var mw = Math.ceil((sx1 - sx0) / q), mh = Math.ceil((sy1 - sy0) / q);
     var m = new Float32Array(mw * mh);
-    var st = q * 0.6;
-    for (var my = 0; my < mh; my++) for (var mx = 0; mx < mw; mx++) {
-      var wx = sx0 + (mx + 0.5) * q, wy = sy0 + (my + 0.5) * q;
-      var best = 0;
-      for (var d = 0; d <= len; d += st) {
-        var px = ((wx + hx * d - rx0) * k) | 0, py = ((wy + hy * d - ry0) * k) | 0;
-        if (px < 0 || py < 0 || px >= w || py >= h) { if (d > 0 && (px < -w || py < -h || px > 2 * w || py > 2 * h)) break; continue; }
-        var hh = hg[py * w + px];
-        if (hh <= 0) continue;
-        var ex = (hh - d * tanE) / (d * 0.05 + 1.2);
-        if (ex > best) { best = ex; if (best >= 1) break; }
+    // 岩の各柱から、太陽と反対向きに影を落とす（前方投影）
+    var stride = Math.max(1, Math.round(q * k * 0.95));
+    var st = q * 0.85;
+    for (var py = 0; py < h; py += stride) for (var px = 0; px < w; px += stride) {
+      var hh = hg[py * w + px];
+      if (hh <= 0.3) continue;
+      var wx = rx0 + (px + 0.5) / k, wy = ry0 + (py + 0.5) / k;
+      var L2 = hh / tanE;
+      for (var d = 0; d <= L2; d += st) {
+        var mx = ((wx - hx * d - sx0) / q) | 0, my = ((wy - hy * d - sy0) / q) | 0;
+        if (mx < 0 || my < 0 || mx >= mw || my >= mh) break;
+        var v = (L2 - d) / (1.5 + d * 0.06);
+        var j0 = my * mw + mx;
+        if (v > m[j0]) m[j0] = v > 1 ? 1 : v;
       }
-      m[my * mw + mx] = best > 1 ? 1 : best;
     }
     var cv = this.shadow && this.shadow.cv.width === mw && this.shadow.cv.height === mh ? this.shadow.cv : U.makeCanvas(mw, mh);
     var ctx = cv.getContext('2d');

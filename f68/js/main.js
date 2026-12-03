@@ -23,8 +23,8 @@
     hand: { x: 0, y: 0 }, grab: { x: 0, y: 0 }, rowCursor: 0, shadowT: 0,
     nextLeaf: 6, nextKnock: 5, nextBird: 3, restarting: -1
   };
-  var rake = { x: 0, y: 0, ang: 0, lift: 0, fly: false, rod: 0, dist: 0, speed: 0 };
-  var stats = { cpu: 0, fps: 60, frames: 0, maxCpu: 0, flushTiles: 0 };
+  var rake = { x: 0, y: 0, ang: 0, lift: 0, fly: false, flyT: 0, rod: 0, dist: 0, speed: 0 };
+  var stats = { inpAcc: 0, inp: 0, inpMax: 0, cpu: 0, fps: 60, frames: 0, maxCpu: 0, flushTiles: 0, upd: 0, fl: 0, drw: 0, updMax: 0, flMax: 0 };
 
   function copyLight(l) { return { az: l.az, elev: l.elev, sun: l.sun.slice(), sky: l.sky.slice(), shade: l.shade.slice() }; }
   function mixLight(a, b, t) {
@@ -218,7 +218,7 @@
     if (Math.hypot(x - gx, y - gy) < rake.rod * 0.6 && !rake.fly) {
       S.grab.x = x - gx; S.grab.y = y - gy;
     } else {
-      rake.fly = true; S.grab.x = 0; S.grab.y = 0;
+      rake.fly = true; rake.flyT = 0; S.grab.x = 0; S.grab.y = 0;
     }
   }
   function onMove(x, y) {
@@ -240,11 +240,13 @@
   cv.addEventListener('pointermove', function (e) {
     if (e.pointerId !== S.pid) return;
     e.preventDefault();
+    var ti = performance.now();
     var list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
     if (list && list.length) {
       for (var i = 0; i < list.length; i++) { var q = toXY(list[i]); onMove(q[0], q[1]); }
     } else { var p = toXY(e); onMove(p[0], p[1]); }
     S.lastInput = S.T;
+    stats.inpAcc += performance.now() - ti;
   }, { passive: false });
   function up(e) {
     if (e.pointerId !== S.pid) return;
@@ -364,18 +366,23 @@
       var px = S.hand.x, py = S.hand.y;
       var dx = px - rake.x, dy = py - rake.y, d = Math.hypot(dx, dy) || 1;
       var c = constrain(px - dx / d * rake.rod, py - dy / d * rake.rod);
-      var f = 1 - Math.exp(-dt * 11);
-      var nang = U.angLerp(rake.ang, Math.atan2(dy, dx), f);
+      rake.flyT += dt;
+      var f = 1 - Math.exp(-dt * 16);
+      var tang = Math.atan2(dy, dx);
+      var nang = U.angLerp(rake.ang, tang, f);
       var ex = c[0] - rake.x, ey = c[1] - rake.y;
       moveRake(rake.x + ex * f, rake.y + ey * f, nang, false);
-      rake.lift = Math.min(1, rake.lift + dt * 7);
-      if (Math.hypot(ex, ey) < 6 && Math.abs(Math.atan2(Math.sin(nang - Math.atan2(dy, dx)), Math.cos(nang - Math.atan2(dy, dx)))) < 0.08) {
-        rake.fly = false; S.grab.x = 0; S.grab.y = 0;
+      rake.lift = Math.min(1, rake.lift + dt * 8);
+      // 近づいたら（または少し時間がたったら）その場で着地。指とのずれは grab で吸収してなめらかに
+      if (Math.hypot(ex, ey) < rake.rod * 0.2 || rake.flyT > 0.32) {
+        rake.fly = false;
+        var gx = rake.x + Math.cos(rake.ang) * rake.rod, gy = rake.y + Math.sin(rake.ang) * rake.rod;
+        S.grab.x = px - gx; S.grab.y = py - gy;
       }
     } else if (S.phase !== 'trans') {
       rake.lift = Math.max(0, rake.lift - dt * 5);
       if (S.hold && (Math.abs(S.grab.x) > 0.3 || Math.abs(S.grab.y) > 0.3)) {
-        var dec = Math.exp(-dt * 1.8);
+        var dec = Math.exp(-dt * 2.6);
         S.grab.x *= dec; S.grab.y *= dec;
         dragTo(S.hand.x - S.grab.x, S.hand.y - S.grab.y);
       }
@@ -458,7 +465,6 @@
     var k = L.k;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-    stats.flushTiles = sand.flush();
     ctx.drawImage(sand.cv, 0, 0);
     ctx.drawImage(band.cv, 0, Math.round(L.gH * k));
     ctx.drawImage(island.sp.cv, Math.round(island.x0 * k), Math.round(island.y0 * k));
@@ -734,8 +740,15 @@
     var dt = Math.min(0.05, rdt) * SPEED;
     var t0 = performance.now();
     update(dt);
+    var t1 = performance.now();
+    stats.flushTiles = sand.flush();
+    var t2 = performance.now();
     render();
-    var c = performance.now() - t0;
+    var t3 = performance.now();
+    var c = t3 - t0 + stats.inpAcc;
+    stats.inp += (stats.inpAcc - stats.inp) * 0.05; if (stats.inpAcc > stats.inpMax) stats.inpMax = stats.inpAcc; stats.inpAcc = 0;
+    stats.upd += (t1 - t0 - stats.upd) * 0.05; stats.fl += (t2 - t1 - stats.fl) * 0.05; stats.drw += (t3 - t2 - stats.drw) * 0.05;
+    if (S.T > 2) { stats.updMax = Math.max(stats.updMax, t1 - t0); stats.flMax = Math.max(stats.flMax, t2 - t1); }
     stats.cpu += (c - stats.cpu) * 0.05;
     if (S.T > 2 && c > stats.maxCpu) stats.maxCpu = c;
     stats.frames++;
@@ -762,6 +775,7 @@
     layout: function () { return L; }, garden: function () { return { cx: G.cx, cy: G.cy, Ri: G.Ri, Wz: G.Wz, s: G.s, Bmax: G.Bmax }; },
     forceTrans: function () { if (S.phase !== 'trans') startTrans(); },
     restart: function () { S.restarting = 0; },
+    resetStats: function () { stats.inpMax = 0; stats.maxCpu = 0; stats.updMax = 0; stats.flMax = 0; },
     _rocks: function () { return rocks; },
     shadowInfo: function () { var sh = rocks.shadow; return sh ? { x: sh.x, y: sh.y, w: sh.w, h: sh.h, cw: sh.cv.width, ch: sh.cv.height, url: sh.cv.toDataURL(), maxH: rocks.maxH } : null; }
   };
