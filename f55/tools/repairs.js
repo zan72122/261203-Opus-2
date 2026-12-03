@@ -87,7 +87,8 @@ fs.mkdirSync(OUT, { recursive: true });
   out.blown = pick(await st());
   await shot('r4_scattered');
   gg = await geo();
-  for (const [x, y] of gg.scattered.slice().reverse()) { await page.mouse.click(x, y); await sleep(400); }
+  // 画面の端からはみ出した紙は、見えている所をタップする
+  for (const [x, y] of gg.scattered.slice().reverse()) { await page.mouse.click(Math.min(W - 25, Math.max(25, x)), Math.min(H - 25, Math.max(25, y))); await sleep(400); }
   await sleep(1200);
   out.tidied = pick(await st());
 
