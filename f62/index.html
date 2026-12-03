@@ -1142,15 +1142,9 @@ function render() {
       drawScreenTexture(isWallFrontal());
       if (k < 0.999) fillPoly(sf.pp, rgba(sf.base[0], sf.base[1], sf.base[2], 1 - k));
     }
-    // 幅木とスイッチ板（像はその上にも映る）
+    // 幅木（像はその上にも映る）
     const sk = projectPoly([[-W2, 0, RL - 0.004], [W2, 0, RL - 0.004], [W2, 0.1, RL - 0.004], [-W2, 0.1, RL - 0.004]]);
     if (sk) fillPoly(sk, rgba(24, 16, 10, 0.5));
-    const sp = projectPoly([[1.62, 1.08, RL - 0.008], [1.72, 1.08, RL - 0.008], [1.72, 1.23, RL - 0.008], [1.62, 1.23, RL - 0.008]]);
-    if (sp) {
-      fillPoly(sp, rgba(255, 252, 245, 0.035 + 0.03 * k));
-      ctx.strokeStyle = rgba(0, 0, 0, 0.1 + 0.08 * k); ctx.lineWidth = Math.max(1, DPR * 0.8);
-      ctx.beginPath(); tracePoly(sp); ctx.stroke();
-    }
     // 閉じているときのすき間の光が壁にうっすら
     const wp = P(0, HOLE_Y, RL);
     if (wp && openness < 0.99) {
