@@ -142,8 +142,8 @@ function buildBook() {
   const scenes = SCENES.map(fn => fn());
   const nSp = scenes.length;
   const N = nSp + 1;
-  const COVER = { t: 0.03, w: W + 0.035, h: H + 0.04, cloth: true };
-  const LEAF = { t: 0.052, w: W, h: H, cloth: false };
+  const COVER = { t: 0.034, w: W + 0.035, h: H + 0.04, cloth: true };
+  const LEAF = { t: 0.068, w: W, h: H, cloth: false };
   const boards = [];
   for (let i = 0; i < N; i++) boards.push(Object.assign({}, (i === 0 || i === N - 1) ? COVER : LEAF));
   // 面のアート
@@ -173,14 +173,14 @@ function buildBook() {
 // 見開き印刷（spread座標）を片側ページへ。表紙の内側は布の縁を残す
 function pageArt(print, side, board) {
   const a = new Art();
-  const half = print.clipX(side);
+  const half = print.clipRect(-1, -0.65, 1, 0.65).clipX(side);
   if (board.cloth) {
     const w = board.w, h = board.h;
     a.fill(PAL.cloth, side > 0 ? S.rect(0, -h / 2, w, h) : S.rect(-w, -h / 2, w, h));
   }
   a.L.push(...half.L);
   // ノドの陰（紙が背に向かって沈み込む）
-  const g = [[0.012, '#00000022'], [0.03, '#00000014'], [0.06, '#0000000c'], [0.11, '#00000008']];
+  const g = [[0.005, '#0000001a'], [0.012, '#00000012'], [0.022, '#0000000e'], [0.036, '#0000000b'], [0.055, '#00000008'], [0.08, '#00000006'], [0.12, '#00000004']];
   for (const [ww, c] of g) a.fill(c, side > 0 ? S.rect(0, -0.65, ww, 1.3) : S.rect(-ww, -0.65, ww, 1.3));
   return a;
 }

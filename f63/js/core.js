@@ -150,6 +150,38 @@ function clipLineX(line, side) {
   return res.filter(l => l.length > 1);
 }
 
+// 一般の半平面 (axis 0:x 1:y) で切る。keep: sign*(p[axis]-v) >= 0 を残す
+function clipPolyHalf(poly, axis, v, sign) {
+  const out = [], n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    const ia = sign * (a[axis] - v) >= 0, ib = sign * (b[axis] - v) >= 0;
+    if (ia) out.push(a);
+    if (ia !== ib) {
+      const t = (v - a[axis]) / (b[axis] - a[axis]);
+      const m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; m[axis] = v; out.push(m);
+    }
+  }
+  return out;
+}
+function clipLineHalf(line, axis, v, sign) {
+  const res = []; let cur = [];
+  for (let i = 0; i < line.length; i++) {
+    const p = line[i], ip = sign * (p[axis] - v) >= 0;
+    if (i > 0) {
+      const q = line[i - 1], iq = sign * (q[axis] - v) >= 0;
+      if (ip !== iq) {
+        const t = (v - q[axis]) / (p[axis] - q[axis]);
+        const m = [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t]; m[axis] = v;
+        if (iq) { cur.push(m); res.push(cur); cur = []; } else cur = [m];
+      }
+    }
+    if (ip) cur.push(p);
+  }
+  if (cur.length > 1) res.push(cur);
+  return res.filter(l => l.length > 1);
+}
+
 /* ---------- Art：紙に印刷された絵（レイヤー）と切り抜き形状（outline） ---------- */
 class Art {
   constructor() { this.L = []; this.O = []; }
@@ -178,6 +210,25 @@ class Art {
       if (np.length) a.L.push(Object.assign({}, l, { p: np }));
     }
     for (const q of this.O) { const r = clipPolyX(q, side); if (r.length >= 3 && Math.abs(polyArea(r)) > 1e-9) a.O.push(r); }
+    return a;
+  }
+  // 長方形 [x0,x1]×[y0,y1] の外を切り落とす（印刷がページからはみ出さないように）
+  clipRect(x0, y0, x1, y1) {
+    const planes = [[0, x0, 1], [0, x1, -1], [1, y0, 1], [1, y1, -1]];
+    const a = new Art();
+    for (const l of this.L) {
+      let ps = l.p;
+      for (const [ax, v, sg] of planes) {
+        const np = [];
+        for (const q of ps) {
+          if (l.k === 0) { const r = clipPolyHalf(q, ax, v, sg); if (r.length >= 3 && Math.abs(polyArea(r)) > 1e-9) np.push(r); }
+          else for (const r of clipLineHalf(q, ax, v, sg)) np.push(r);
+        }
+        ps = np;
+      }
+      if (ps.length) a.L.push(Object.assign({}, l, { p: ps }));
+    }
+    a.O = this.O.slice();
     return a;
   }
   // 描画用に Float32Array へ詰める。同じ色の連続レイヤーは1回の fill にまとめる

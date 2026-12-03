@@ -359,9 +359,10 @@ function drawSpine(ctx) {
     const br = AMB + DIF * Math.max(0, vdot(Nn, LIGHT));
     fillQuad(ctx, quad, shade(CLOTH_SPINE, br));
   }
-  // 背の手前の断面
-  const cap = pts.map(p => [p[0], -hy, p[2]]);
-  fillQuad(ctx, cap, shade(CLOTH_EDGE, 0.62));
+  // 背の手前の断面（奥の段＝ページ側も埋めてすき間を見せない）
+  const hl = BOOK.boards[1] ? BOOK.boards[1].h / 2 : hy;
+  fillQuad(ctx, pts.map(p => [p[0], -hl, p[2]]), shade(CLOTH_EDGE, 0.4));
+  fillQuad(ctx, pts.map(p => [p[0], -hy, p[2]]), shade(CLOTH_EDGE, 0.62));
 }
 
 /* ---------- 見開き（ウェッジ）の中身：影 → しかけ ---------- */
@@ -390,13 +391,12 @@ function drawWedge(ctx, k, now) {
     s.beginPath();
     q.forEach((p, i) => { const sp = proj(p); if (sp[0] < bb[0]) bb[0] = sp[0]; if (sp[0] > bb[2]) bb[2] = sp[0]; if (sp[1] < bb[1]) bb[1] = sp[1]; if (sp[1] > bb[3]) bb[3] = sp[1]; if (i === 0) s.moveTo(sp[0] * kk, sp[1] * kk); else s.lineTo(sp[0] * kk, sp[1] * kk); });
     s.closePath(); s.clip();
-    s.beginPath();
-    for (const fc of faces) castPoints(s, fc, pg.O, N, LN, kk);
+    // 面ごとに塗る（投影で向きが反転した面どうしが打ち消し合わないように）
+    for (const fc of faces) { s.beginPath(); castPoints(s, fc, pg.O, N, LN, kk); s.fill('nonzero'); }
     // 向かいのページ（めくれている板）も影を落とす
     const o = pg.other, ob = pg.otherBase;
     const oq = [[0, -o.h / 2], [o.w, -o.h / 2], [o.w, o.h / 2], [0, o.h / 2]].map(([r, y]) => [ob[0] + o.d[0] * r, y, ob[2] + o.d[2] * r]);
-    castQuad(s, oq, pg.O, N, LN, kk);
-    s.fill('nonzero');
+    s.beginPath(); castQuad(s, oq, pg.O, N, LN, kk); s.fill('nonzero');
     s.restore();
     any = true;
   }
@@ -407,19 +407,32 @@ function drawWedge(ctx, k, now) {
 }
 
 /* ---------- 机に落ちる本の影 ---------- */
+function hull2(p) {
+  p = p.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  lo.pop(); up.pop(); return lo.concat(up);
+}
 function drawBookShadow(ctx) {
   shadowBegin();
   const s = R.shx, kk = 1 / R.shf, N = [0, 0, 1], LN = LIGHT[2], Q = [0, 0, 0];
-  s.beginPath();
   let bb = [1e9, 1e9, -1e9, -1e9];
+  // 板は厚みのある直方体なので、8つの角の影の凸包を塗る（2枚の面を別々に塗ると角に切れ込みが出る）
   for (const f of BOOK.frames) {
-    for (const base of [f.front, f.back]) {
-      const q = [[0, -f.h / 2], [f.w, -f.h / 2], [f.w, f.h / 2], [0, f.h / 2]].map(([r, y]) => [base[0] + f.d[0] * r, y, base[2] + f.d[2] * r]);
-      castQuad(s, q, Q, N, LN, kk);
-      for (const p of q) { const sp = proj(vmad(p, LIGHT, -p[2] / LN)); bb[0] = Math.min(bb[0], sp[0]); bb[1] = Math.min(bb[1], sp[1]); bb[2] = Math.max(bb[2], sp[0]); bb[3] = Math.max(bb[3], sp[1]); }
+    const sp = [];
+    for (const base of [f.front, f.back]) for (const [r, y] of [[0, -f.h / 2], [f.w, -f.h / 2], [f.w, f.h / 2], [0, f.h / 2]]) {
+      const p = [base[0] + f.d[0] * r, y, base[2] + f.d[2] * r];
+      const q = proj(vmad(p, LIGHT, -Math.max(0, p[2]) / LN));
+      sp.push(q);
+      bb[0] = Math.min(bb[0], q[0]); bb[1] = Math.min(bb[1], q[1]); bb[2] = Math.max(bb[2], q[0]); bb[3] = Math.max(bb[3], q[1]);
     }
+    const h = hull2(sp);
+    s.beginPath();
+    for (let i = 0; i < h.length; i++) { if (i) s.lineTo(h[i][0] * kk, h[i][1] * kk); else s.moveTo(h[i][0] * kk, h[i][1] * kk); }
+    s.closePath(); s.fill();
   }
-  s.fill('nonzero');
   shadowComposite(ctx, 0.42, [bb[0] - 40, bb[1] - 40, bb[2] + 40, bb[3] + 40]);
 }
 

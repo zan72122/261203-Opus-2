@@ -44,8 +44,8 @@
     cam.F = 0.5 * Math.min(R.W, R.H) / Math.tan(16 * D2R);
     const portrait = R.H > R.W * 1.05;
     const cp = [];
-    for (const x of [-0.05, 1.04]) for (const y of [-0.68, 0.68]) for (const z of [0, 0.17]) cp.push([x, y, z]);
-    APP.frClosed = fitFrame(cp, 1.05, 56 * D2R, 0.0, 0.05, portrait ? 0.1 : 0.2, portrait ? 0.22 : 0.15, 0.0);
+    for (const x of [-0.05, 1.04]) for (const y of [-0.68, 0.68]) for (const z of [0, 0.21]) cp.push([x, y, z]);
+    APP.frClosed = fitFrame(cp, 1.5, 47 * D2R, 0.0, 0.05, portrait ? 0.1 : 0.2, portrait ? 0.22 : 0.15, 0.0);
     const op = [];
     for (const x of [-1.04, 1.04]) for (const y of [-0.68, 0.68]) op.push([x, y, 0]);
     for (const x of [-0.95, 0, 0.95]) op.push([x, 0.5, 0.56]);
@@ -168,8 +168,12 @@
       const h = P.hist; let v = 0;
       if (h.length >= 2) { const a = h[0], b = h[h.length - 1]; const dtm = Math.max(16, b[1] - a[1]); v = -(b[0] - a[0]) / dtm * 1000 / D.wpx * 180; }
       const phi = BOOK.mv.phi;
-      let target;
-      if (v > 160) target = 180; else if (v < -160) target = 0; else target = phi > 90 ? 180 : 0;
+      // 子どもの「めくりたい」を優先：意図した向きに少しでも動かせば（30°）めくり切る
+      const want = D.dir > 0 ? 180 : 0, back = D.phi0;
+      const moved = (phi - D.phi0) * (D.dir > 0 ? 1 : -1);
+      const flick = v * (D.dir > 0 ? 1 : -1) > 110;
+      let target = (moved > 30 || flick) ? want : back;
+      if (moved < -10 && Math.abs(v) < 60) target = phi > 90 ? 180 : 0;
       const dist = Math.abs(target - phi);
       APP.anim = { phi0: phi, phi1: target, t: 0, dur: 0.25 + 0.75 * dist / 180, curve: u => easeOut(u), land: false, chime: target === 180 ? true : (D.dir < 0 && target === 0 && BOOK.mv.from >= 1) };
       if (dist < 1) { BOOK.mv.phi = target; finishMove(); }
