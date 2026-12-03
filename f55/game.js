@@ -1684,6 +1684,7 @@
     }
     g.restore();
     if (P.info.out > 0.15) q.push('tsuki');
+    if (Math.abs(normAng(P.rot)) > 2.45) q.push('sakasa'); // 紙をさかさまに置いた → 壁でも、はんこも、さかさま
     if (q.length) makeBack(sh);
   }
   const SUMI = new Set([0, 3, 4]);
@@ -1709,8 +1710,10 @@
     const a = normAng(P.rot), ah = Math.abs(normAng(a * 2) / 2) * 180 / Math.PI;
     const style = ah < 22 ? 0 : ah > 68 ? 1 : 2;
     const cand = style === 0 ? [0, Math.PI, -Math.PI] : style === 1 ? [Math.PI / 2, -Math.PI / 2] : [DIAG, -DIAG, Math.PI - DIAG, DIAG - Math.PI];
+    // さかさまに置いた紙は、紙の上を上にして干す → 水面で見た模様がさかさまに見える
+    const want = q.includes('sakasa') ? a - Math.PI : a;
     let th = cand[0];
-    for (const c of cand) if (Math.abs(normAng(c - a)) < Math.abs(normAng(th - a))) th = c;
+    for (const c of cand) if (Math.abs(normAng(c - want)) < Math.abs(normAng(th - want))) th = c;
     if (Math.abs(th - a) > Math.PI) th += th < a ? TAU : -TAU;
     // 出来ばえ (大成功 / 普通 / いまいち)
     let sc = 0.35 + 0.3 * clamp(I.ink / 0.45, 0, 1) + 0.15 * clamp((I.colors - 1) / 3, 0, 1);
@@ -2292,17 +2295,18 @@
       if (now < P.stampT && P.ph === 'show') return;
       const s = w * 0.12;
       ctx.save(); ctx.translate(hp.X, hp.Y); ctx.rotate(hp.tilt);
-      drawMarks(P.res.seal || P.res.type, P.res.grade, P.res.rot, dw, dh, s, k, P.ph === 'show' ? now - P.stampT : 9);
+      drawMarks(P.res.seal || P.res.type, P.res.grade, P.res.rot, dw, dh, s, k, P.ph === 'show' ? now - P.stampT : 9, P.res.quirks.includes('sakasa'));
       ctx.restore();
     }
   }
   // 紙の上の印と出来ばえの印 (中心が原点・吊るした向きの外形 dw x dh)
-  function drawMarks(type, grade, th, dw, dh, s, k, age) {
+  function drawMarks(type, grade, th, dw, dh, s, k, age, flip) {
     const one = Math.abs(Math.sin(th)) > 0.2 && Math.abs(Math.cos(th)) > 0.2;
     const sx = one ? 0 : dw / 2 - s * 0.95, sy = one ? dh / 2 - s * 1.5 : dh / 2 - s * 0.95;
     const gx = one ? 0 : -dw / 2 + s * 1.15, gy = one ? -dh / 2 + s * 2.3 : dh / 2 - s * 1.1; // 洗濯ばさみに重ならない左下
     const z = 1 + 1.4 * (1 - eOut(k));
-    drawSeal(ctx, type, sx, sy, s * z, k);
+    if (flip) { ctx.save(); ctx.translate(-sx, -sy); ctx.rotate(Math.PI); drawSeal(ctx, type, 0, 0, s * z, k); ctx.restore(); } // はんこもさかさま (左上に逆向き)
+    else drawSeal(ctx, type, sx, sy, s * z, k);
     if (age > 0.25) {
       const g = clamp((age - 0.25) / 0.7, 0, 1);
       if (grade === 2) drawHanamaru(gx, gy, s * 1.05, g);
@@ -2364,6 +2368,7 @@
     tsuki: g => { g.beginPath(); g.arc(0, 0, 0.4, -Math.PI / 2, Math.PI / 2); g.arc(-0.14, 0, 0.42, Math.PI * 0.39, -Math.PI * 0.39, true); g.fill(); },
     tate: g => { g.strokeRect(-0.2, -0.42, 0.4, 0.84); },
     hishi: g => { g.beginPath(); g.moveTo(0, -0.45); g.lineTo(0.36, 0); g.lineTo(0, 0.45); g.lineTo(-0.36, 0); g.closePath(); g.stroke(); },
+    sakasa: g => { g.beginPath(); g.arc(0, 0.02, 0.32, Math.PI * 0.15, Math.PI * 1.75); g.stroke(); const a = Math.PI * 1.75, x = Math.cos(a) * 0.32, y = 0.02 + Math.sin(a) * 0.32; g.beginPath(); g.moveTo(x + 0.17, y - 0.05); g.lineTo(x - 0.03, y - 0.16); g.lineTo(x + 0.02, y + 0.12); g.closePath(); g.fill(); },
   };
   const SEALS = Object.keys(SEAL_ICON);
   function drawSeal(g, id, x, y, s, alpha) {
@@ -2605,7 +2610,7 @@
       ctx.fillStyle = cg; ctx.fillRect(-g.w / 2 + g.w * 0.01, -g.h / 2 + g.h * 0.01, g.w * 0.98, g.h * 0.98);
     }
     ctx.restore();
-    if (h.seal) { ctx.save(); ctx.translate(0, g.cy); ctx.globalAlpha = alpha; drawMarks(h.seal, h.grade, h.th, g.dw, g.dh, g.w * 0.1, 1, 9); ctx.restore(); }
+    if (h.seal) { ctx.save(); ctx.translate(0, g.cy); ctx.globalAlpha = alpha; drawMarks(h.seal, h.grade, h.th, g.dw, g.dh, g.w * 0.1, 1, 9, h.quirks.includes('sakasa')); ctx.restore(); }
   }
   function drawHung(h, alpha) {
     const g = hungGeom(h.th), wet = wetOf(h), top = hungTop(h);
