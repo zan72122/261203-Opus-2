@@ -37,7 +37,7 @@
     stamp: null, pump: 0, lastTapT: -9, lastTapX: 0, lastTapY: 0,
     sink: 0, q: 1, grade: 0, rough0: 0, spdAcc: 0, spdN: 0, droop: 0,
     repel: 0, repR: 0.03, fCharge: 0, fSpd: 0, fN: 0, fState: 'none', flower: 0, fGrade: 0, fallOut: null,
-    swAcc: 0, swHead: null, swT: 0, swSpd: 0, swN: 0, still: 0,
+    clumpIdle: 0, swAcc: 0, swHead: null, swT: 0, swSpd: 0, swN: 0, still: 0,
     clumpGrow: 0, hoverX: 0, hoverY: 0, lumpTaps: [], lastVx: 0, swingT: 0,
     vibr: 0, postT: 0, jolt: 0, knockAg: 0, wake: 0, burstT: 0, carry: false, drag: null,
     prevPole: null, outcomes: {},
@@ -301,6 +301,8 @@
     V.unproj(x, y, V.t0);
     const res = P.knock(st.t, V.wx, V.wy);
     st.jolt = 1; st.knockAg = 1; st.wake = 2.5;
+    // the jolt also shakes a lump off a clumped magnet
+    if (P.clump > 0) { P.knockLump(st.mag); st.mag.tv += (Math.random() - 0.5) * 3; outcome('lumpKnock'); if (P.clump <= 0) clumpGone(); }
     AU.knock(res === 'spill' ? 1 : 0.6);
     outcome('knock'); if (res !== 'tap') outcome(res);
     st.rimRec = null;
@@ -463,6 +465,15 @@
       }
       if (Math.abs(M.vx) > 0.2) st.lastVx = M.vx;
     } else st.lastVx = 0;
+    // left alone, the clump is never stuck: it wobbles, then lumps drop off one by one
+    if (clumped && !st.pointers.size) {
+      st.clumpIdle += dt;
+      if (st.clumpIdle > 5) { M.tv += Math.sin(st.t * 9) * dt * 2.2; }
+      if (st.clumpIdle > 6.5) {
+        st.clumpIdle = 5; P.knockLump(M); M.vz += 0.15; outcome('lumpSelf');
+        if (P.clump <= 0) clumpGone();
+      }
+    } else st.clumpIdle = 0;
   }
 
   // ---------------- the story ----------------
