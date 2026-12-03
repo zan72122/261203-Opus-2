@@ -171,7 +171,7 @@
       rec.kind = 'shelf'; rec.item = sh;
       const key = sh.type ? 't' + sh.type : 'b' + sh.badge;
       P.hops[key] = 0.5; AU.hop(sh.type ? 7 + A.TTYPES.indexOf(sh.type) : 12);
-      if (sh.type && P.save.found[sh.type].hh) P.sparkle(P.slot(A.TTYPES.indexOf(sh.type)).x, -0.086, 0.01, 4, 0.02, 0, 0.06);
+      if (sh.type && P.save.found[sh.type].hh) { const sl = P.slot(A.TTYPES.indexOf(sh.type)); P.sparkle(sl.x, sl.y, 0.01, 4, 0.02, 0, 0.06); }
       return;
     }
     if (onSand(rec.x, rec.y, 0)) { drive(rec); return; }
@@ -579,7 +579,7 @@
         const frac = smooth(0.115, 0.075, M.z) * (sp < 0.5 ? 1 : Math.max(0, 1.5 - 2 * sp)) * 0.8;
         if (frac > 0.01) for (const sg of [-1, 1]) S.carry(st.prevPole.x + sg * a, st.prevPole.y, dx, dy, 0.02, frac, 0.16);
         st.drawLen = (st.drawLen || 0) + (frac > 0.3 ? dd : 0);
-        if (st.drawLen > 0.8) { st.drawLen = 0; outcome('lines'); }
+        if (st.drawLen > 0.5) { st.drawLen = 0; outcome('lines'); }
       }
     }
     st.prevPole = { x: M.x, y: M.y };

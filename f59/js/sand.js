@@ -518,8 +518,8 @@
       for (let h = 0; h < H.length; h++) {
         const hp = H[h];
         if (hp.amp < 0.01) continue;
-        each(hp.x, hp.y, 0.045, (k, d) => {
-          const v = hp.amp * 0.026 * Math.exp(-(d * d) / (0.018 * 0.018));
+        each(hp.x, hp.y, 0.06, (k, d) => {
+          const v = hp.amp * 0.07 * Math.exp(-(d * d) / (0.026 * 0.026));
           if (v > T[k]) T[k] = v;
         });
       }

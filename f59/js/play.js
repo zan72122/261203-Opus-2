@@ -78,8 +78,8 @@
   P.reset = function () { P.save = { found: {}, badges: {} }; store(); P.ver++; };
 
   // ---------------- shelf / badge places (world, on the table in front of the tray) ----------------
-  P.slot = function (i) { return { x: 0.055 + i * 0.071, y: -0.086 }; };
-  P.bslot = function (i) { return { x: 0.04 + i * 0.0575, y: -0.158 }; };
+  P.slot = function (i) { return { x: 0.055 + i * 0.071, y: -0.103 }; };
+  P.bslot = function (i) { return { x: 0.04 + i * 0.0575, y: -0.17 }; };
   P.foundCount = function () { let n = 0; for (const k of A.TTYPES) if (P.save.found[k]) n++; return n; };
 
   // badges for the patterns made; grade 1 いまいち / 2 ふつう / 3 大成功
@@ -190,7 +190,7 @@
     S.settle(0.05);
     for (const l of P.lumps) { l.hop = 1; crumble(l, 0.34); l.vx += (Math.random() - 0.5) * 0.05; l.vy += (Math.random() - 0.5) * 0.05; }
     P.lumps = P.lumps.filter((l) => l.mass > 0);
-    for (const tr of P.tre) if (tr.st === 'sand') { tr.depth = Math.max(0, tr.depth - 0.12); tr.hop = 1; }
+    for (const tr of P.tre) if (tr.st === 'sand') { tr.depth = Math.max(0, tr.depth - 0.08); tr.hop = 1; }
     P.knockN = (P.knockN || 0) + 1;
     if (P.knockN >= 3) { P.prints.length = 0; P.knockN = 0; }
     // fast knocking: the sand gets excited and jumps out over the near rim
@@ -234,9 +234,9 @@
     const n = Math.round(26 * power);
     let first = !P.save.badges.spill;
     for (let i = 0; i < n; i++) {
-      const x = 0.08 + Math.random() * (V.W - 0.16), y = 0.01 + Math.random() * 0.07;
+      const x = 0.08 + Math.random() * (V.W - 0.16), y = 0.01 + Math.random() * 0.045;
       const got = S.takeSeg(x, x, y + 0.02, 0.02, 0.35, 0.18);
-      addPart(0, x, y, surfZ(x, y), (Math.random() - 0.5) * 0.12, -(0.22 + Math.random() * 0.32), 0.5 + Math.random() * 0.45, got + 0.02, 1 + Math.random() * 1.4);
+      addPart(0, x, y, surfZ(x, y), (Math.random() - 0.5) * 0.08, -(0.16 + Math.random() * 0.1), 0.45 + Math.random() * 0.15, got + 0.02, 1 + Math.random() * 1.4);
     }
     au().ok && au().spill(power);
     P.award('spill', 2);
@@ -325,7 +325,8 @@
             pa.z[i] = V.wallH; pa.vz[i] = 0.05; pa.vy[i] -= 0.1;
           } else {
             if (k === 3) { rmPart(i); continue; }
-            if (P.specks.length < 700) P.specks.push({ x: clamp(x, -0.03, V.W + 0.03), y: clamp(y, -0.19, -0.045), s: pa.s[i], m: pa.m[i] });
+            // spilt sand stays in a strip just in front of the rim (not over the shelf)
+            if (P.specks.length < 700) P.specks.push({ x: clamp(x, 0.0, V.W), y: clamp(y, -0.064, -0.044) - Math.random() * 0.004, s: pa.s[i], m: pa.m[i] });
             else S.addDisc(0.5, 0.1, 0.05, pa.m[i]);
             P.ver++;
             rmPart(i); continue;
@@ -335,7 +336,7 @@
       if (pa.life[i] > 6) { if (pa.m[i] > 0) S.addDisc(clamp(pa.x[i], 0.05, V.W - 0.05), clamp(pa.y[i], 0.05, V.D - 0.05), 0.02, pa.m[i]); rmPart(i); }
     }
     // --- spilt sand on the table: a red magnet near the near rim pulls it back; a blue one pushes it away
-    if (P.specks.length && !clumped && M.y < 0.32) {
+    if (P.specks.length && !clumped && live && M.y < 0.32 && V.inside(M.x, M.y, 0)) {
       const near = M.z < 0.22;
       let moved = false;
       for (let i = P.specks.length - 1; i >= 0; i--) {
@@ -349,7 +350,7 @@
           }
         } else if (d < 0.24) {
           const f = (0.24 - d) * 0.6 * dt / (d + 0.02);
-          s.x = clamp(s.x + dx * f, -0.03, V.W + 0.03); s.y = clamp(s.y + dy * f, -0.19, -0.045); moved = true;
+          s.x = clamp(s.x + dx * f, -0.02, V.W + 0.02); s.y = clamp(s.y + dy * f, -0.068, -0.044); moved = true;
         }
       }
       if (moved) P.ver++;
@@ -416,6 +417,9 @@
           if (red) {
             t.hint = (1 - d / 0.2) * F.smooth(0.22, 0.1, M.z) * (1 - 0.45 * t.depth);
             hints.push({ x: t.x, y: t.y, amp: t.hint });
+            // hovering above it slowly pulls it up through the sand
+            if (t.hint > 0.25) t.depth = Math.max(0, t.depth - dt * 0.16 * t.hint);
+            if (t.hint > 0.3 && Math.random() < dt * 6 * t.hint) P.splash(t.x + (Math.random() - 0.5) * 0.03, t.y + (Math.random() - 0.5) * 0.03, 1, 0.08);
             // close enough: it jumps up and sticks ("カチン")
             const reach = 0.055 + 0.075 * (1 - t.depth);
             const dp = Math.min(Math.hypot(t.x - (M.x - a), dy), Math.hypot(t.x - (M.x + a), dy), Math.abs(dy) + Math.max(0, Math.abs(dx) - a));
