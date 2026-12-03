@@ -1264,6 +1264,11 @@
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
+  function iconNote(g, x, y, s) {
+    g.fillStyle = '#2b2219'; g.strokeStyle = '#2b2219'; g.lineWidth = Math.max(1, s * 0.22);
+    g.beginPath(); g.ellipse(x, y, s * 0.55, s * 0.4, -0.4, 0, TAU); g.fill();
+    g.beginPath(); g.moveTo(x + s * 0.5, y); g.lineTo(x + s * 0.5, y - s * 1.6); g.lineTo(x + s * 1.1, y - s * 1.2); g.stroke();
+  }
   // 1つのシールの絵（半径 1 の円の中、上が +y）
   function iconScene(g, id, cx, cy, R) {
     function S_(oid, x, y, s, rot, flip, al) { sil(g, oid, cx + x * R, cy - y * R, s * R, rot ? -rot : 0, flip, al); }
@@ -1273,15 +1278,26 @@
       case 'castleRide': castle(); S_('deer', -0.3, -0.38, 2.0); S_('child', -0.33, -0.06, 2.0); break;
       case 'castleHug': castle(); S_('child', -0.5, -0.42, 2.2); S_('rabbit', -0.48, -0.04, 2.2); break;
       case 'moon': S_('moon', 0, 0.05, 5.5); S_('rabbit', 0.0, 0.02, 3.2); break;
-      case 'party': S_('child', -0.5, -0.1, 2.6, 0.2); S_('rabbit', 0.05, -0.25, 3.0, -0.2); S_('deer', 0.48, -0.05, 2.4, 0.15, -1); break;
-      case 'world': S_('child', -0.3, 0.0, 3.0, Math.PI); S_('moon', 0.38, -0.3, 2.6, Math.PI); break;
+      case 'party':
+        S_('child', -0.5, -0.1, 2.6, 0.2); S_('rabbit', 0.05, -0.25, 3.0, -0.2); S_('deer', 0.48, -0.05, 2.4, 0.15, -1);
+        var cc = ['#f5c84a', '#f29aa6', '#9cc4f2'];
+        for (var q = 0; q < 9; q++) {
+          g.fillStyle = cc[q % 3];
+          g.beginPath(); g.ellipse(cx + Math.cos(q * 2.4) * R * 0.62, cy - R * (0.45 + 0.2 * Math.sin(q * 1.7)), R * 0.06, R * 0.035, q, 0, TAU); g.fill();
+        }
+        break;
+      case 'world': S_('castle', 0.0, 0.42, 1.05, Math.PI); S_('child', -0.36, -0.38, 2.4); S_('rabbit', -0.02, -0.5, 2.6); S_('moon', 0.42, -0.36, 2.0, Math.PI); break;
       case 'giant': S_('child', 0.15, 0.0, 6.0); S_('child', -0.55, -0.48, 1.8); break;
       case 'ride': S_('deer', 0.0, -0.15, 3.4, 0, -1); S_('child', 0.04, 0.18, 3.4, 0, -1); break;
       case 'hug': S_('child', 0, -0.2, 4.0); S_('rabbit', 0.04, 0.42, 4.0); break;
-      case 'dance': S_('child', -0.35, -0.05, 3.2, 0.25); S_('rabbit', 0.35, -0.2, 3.6, -0.25); break;
+      case 'dance': S_('child', -0.35, -0.05, 3.2, 0.25); S_('rabbit', 0.35, -0.2, 3.6, -0.25); iconNote(g, cx + R * 0.05, cy - R * 0.5, R * 0.13); iconNote(g, cx + R * 0.45, cy - R * 0.62, R * 0.1); break;
       case 'chimera': S_('deer', 0, -0.12, 3.6, 0, -1); S_('rabbit', -0.26, 0.27, 3.6, 0, -1); break;
-      case 'upside': S_('rabbit', 0, 0, 6.0, Math.PI); break;
-      case 'fly': S_('bird', 0.05, 0.4, 7, 0, -1); S_('rabbit', 0.0, -0.05, 4.0); break;
+      case 'upside': S_('deer', 0, 0.02, 3.0, Math.PI, -1); break;
+      case 'fly':
+        S_('bird0', 0.02, 0.38, 6.5);
+        g.strokeStyle = 'rgba(26,21,18,0.8)'; g.lineWidth = Math.max(1, R * 0.03);
+        g.beginPath(); g.moveTo(cx + R * 0.02, cy - R * 0.33); g.lineTo(cx + R * 0.02, cy - R * 0.05); g.stroke();
+        S_('rabbit', 0.0, -0.3, 3.6, 0.15); break;
       case 'peek': S_('castle', 0.15, -0.1, 0.9); S_('child', -0.4, 0.0, 6.5); break;
       case 'spin': S_('child', 0, 0, 4.2, 0, 0.35); break;
       case 'blob':
