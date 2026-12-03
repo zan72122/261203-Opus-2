@@ -370,7 +370,7 @@ var F58 = window.F58 || (window.F58 = {});
     g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 1;
     g.strokeRect(x - s * 0.2, y - s * 0.2, s * 0.4, s * 0.4);
   }
-  F58.KIND_LIST = ['big', 'small', 'cloudy', 'lump', 'melted', 'wide', 'spiral', 'cluster', 'stripes', 'deep', 'flower', 'heat', 'chip', 'puddle', 'polish', 'redip'];
+  F58.KIND_LIST = ['big', 'mid', 'small', 'cloudy', 'lump', 'melted', 'wide', 'spiral', 'cluster', 'stripes', 'deep', 'flower', 'heat', 'chip', 'puddle', 'polish', 'redip'];
   F58.drawKind = function (g, kind, x, y, s, on, t) {
     g.save();
     g.fillStyle = on ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.04)';
@@ -386,6 +386,7 @@ var F58 = window.F58 || (window.F58 = {});
     switch (kind) {
       case 'big': hop(g, x, y + u * 0.1, u * 1.25, 150); smallStar(g, x + u * 1.2, y - u * 1.2, u * 0.5); break;
       case 'small': hop(g, x, y + u * 0.6, u * 0.45, 140); break;
+      case 'mid': hop(g, x, y + u * 0.3, u * 0.8, 175); break;
       case 'cloudy': hop(g, x, y + u * 0.2, u * 1.0, 150, true);
         g.fillStyle = 'rgba(230,230,235,0.75)'; g.beginPath(); g.arc(x - u * 0.5, y - u * 0.9, u * 0.45, 0, TAU); g.arc(x + u * 0.1, y - u * 1.1, u * 0.55, 0, TAU); g.arc(x + u * 0.7, y - u * 0.85, u * 0.4, 0, TAU); g.fill(); break;
       case 'lump':

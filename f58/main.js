@@ -648,7 +648,8 @@
     if (sx && A.lastSx && sx !== A.lastSx) { if (S.t - A.revT < 0.6) A.revN++; A.revT = S.t; }
     if (sy && A.lastSy && sy !== A.lastSy) { if (S.t - A.revT < 0.6) A.revN++; A.revT = S.t; }
     if (sx) A.lastSx = sx; if (sy) A.lastSy = sy;
-    if (A.mode === '' && A.revN >= 2 && cloudAvg() > 0.03) { A.mode = 'polish'; A.polishFrom = Math.max(A.polishFrom, cloudAvg()); }
+    // ごしごし（往復）は、回している途中からでもみがきに変わる
+    if ((A.mode === '' || A.mode === 'rotate') && A.revN >= 2 && cloudAvg() > 0.03) { A.mode = 'polish'; A.polishFrom = Math.max(A.polishFrom, cloudAvg()); }
     if (A.mode === 'polish') polishAt(x, y, Math.abs(dx) + Math.abs(dy));
     else if (ptr.moved > 14) { A.mode = A.mode || 'rotate'; rotateMove(dx, dy); }
   }
@@ -660,7 +661,7 @@
       var d = hyp(x - c._sx, y - c._sy);
       if (d > Rp + c.R * KC * cam.scale) continue;
       var k = 1 - clamp((d - c.R * KC * cam.scale * 0.5) / Rp, 0, 1);
-      c.cloud = Math.max(0, c.cloud - dist * 0.0035 * k);
+      c.cloud = Math.max(0, c.cloud - dist * 0.0028 * k);
       any = true;
     }
     if (any) {
@@ -1038,7 +1039,7 @@
   }
   function classify() {
     var cs = S.X.cubes, m = mass(), cl = cloudAvg(), sz = sizeClass();
-    if (sz === 'big') discover('big'); else if (sz === 'small') discover('small');
+    discover(sz);   // big / mid / small
     if (cl >= 0.42) discover('cloudy');
     var cnt = { wide: 0, spiral: 0, cluster: 0 }, n = 0, segs = {}, nseg = 0, tsum = 0, wsum = 0, dips = 0;
     cs.forEach(function (c) {
@@ -1261,7 +1262,7 @@
     if (S.gradeT <= 0) {
       S.gradeT = 0.4;
       var g = computeGrade();
-      if (g > S.grade) { sfx('tink', 4); sparkFx(W / 2, H * 0.92, 8); }
+      if (g > S.grade) { if (g === 3) { sfx('great'); starShower(); } else sfx('tink', 4); sparkFx(W / 2, H * 0.92, 8); }
       S.grade = g;
     }
   }
@@ -1280,7 +1281,7 @@
         if (sp.load > 0.03) d.skims++;
         d.jig = 1;
         sfx('plop', 1);
-        if (!d.flowerOn && d.skims >= 6 && d.film >= 2.4) { d.flowerOn = true; discover('flower'); sfx('new'); }
+        if (!d.flowerOn && d.skims >= 6 && d.film >= 1.3) { d.flowerOn = true; discover('flower'); sfx('new'); }
       }
       sp.load = 0; sp.crumbs = 0; sp.st = 'rest';
     }
@@ -1751,8 +1752,8 @@
     }
     // 小皿とスプーン
     var D = UI.dish, dish = S.dish;
-    F.drawDish(g, D.x, D.y, D.r, { film: dish.film, crumbs: dish.crumbs, flower: dish.flower * (1 - dish.burst), jig: dish.jig }, S.t);
-    if (dish.burst > 0.01 && dish.flowerOn) F.drawFlower(g, D.x, D.y - D.r * 0.3 - dish.burst * D.r * 0.4, D.r * 0.42, S.t, 1 - dish.burst, dish.burst);
+    F.drawDish(g, D.x, D.y, D.r, { film: dish.film, crumbs: dish.crumbs, flower: 0, jig: dish.jig }, S.t);
+    if (dish.burst > 0.01 && dish.flowerOn) F.drawFlower(g, D.x + D.r * 0.18, D.y - D.r * 0.32 - (1 - dish.burst) * D.r * 0.5, D.r * 0.62, S.t, 1 - dish.burst, dish.burst);
     var spn = S.spoon, sr = potCam.scale * 0.42;
     if (spn.st === 'rest') {
       F.drawSpoon(g, D.x - D.r * 0.1, D.y - D.r * 0.08, D.r * 0.36, -2.45 + Math.sin(S.t * 6) * 0.06 * hintSpoon(), 0, 0, S.t);
@@ -1765,6 +1766,14 @@
       var fx = spn.fx0 + (tx - spn.fx0) * f, fy = spn.fy0 + (ty - spn.fy0) * f - Math.sin(Math.PI * f) * 60;
       var rs = sr + (D.r * 0.36 - sr) * f;
       F.drawSpoon(g, fx, fy, rs, 0.95 + (-2.45 - 0.95) * f, spn.load, spn.crumbs, S.t);
+    }
+    // 膜の花：小皿の上にふわっと咲く（スプーンより手前）
+    if (dish.flowerOn && dish.flower > 0.01 && dish.burst < 0.99) {
+      var fe = 1 - Math.pow(1 - dish.flower, 3), fpx = D.x + D.r * 0.18, fpy = D.y - D.r * 0.2 - fe * D.r * 0.12 + Math.sin(S.t * 2) * D.r * 0.02;
+      var glw = g.createRadialGradient(fpx, fpy, 0, fpx, fpy, D.r * 0.9);
+      glw.addColorStop(0, 'rgba(255,240,200,' + (0.22 * fe * (1 - dish.burst)).toFixed(3) + ')'); glw.addColorStop(1, 'rgba(255,240,200,0)');
+      g.fillStyle = glw; g.beginPath(); g.arc(fpx, fpy, D.r * 0.9, 0, TAU); g.fill();
+      F.drawFlower(g, fpx, fpy, D.r * 0.62 * fe, S.t, 0, 1 - dish.burst);
     }
     // つまみ
     var K = UI.knob;
@@ -1949,7 +1958,7 @@
 
   // ヘッドレス確認用
   window.__f58 = {
-    S: function () { return S; }, stats: stats, dpr: function () { return dpr; }, perf: perf, UI: UI, store: function () { return store; },
+    S: function () { return S; }, stats: stats, dpr: function () { return dpr; }, perf: perf, UI: UI, store: function () { return store; }, projCam: function (x, y, z) { return F.proj(cam, x, y, z); }, pick: function (x, y) { var m = pickMode(x, y); return m; }, flowerPos: function () { return S.dish.flowerOn ? flowerPos() : null; },
     step: function (sec, n) { n = n || Math.max(1, Math.round(sec * 60)); for (var i = 0; i < n; i++) update(sec / n); render(); },
     render: render,
     potCam: function () { return potCam; }, cam: function () { return cam; },
