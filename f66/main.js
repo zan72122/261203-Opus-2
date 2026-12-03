@@ -46,6 +46,30 @@ function aOf(V) {
   for (let i = 0; i < 40; i++) { const m = (lo + hi) * 0.5; if (vOf(m) < V) lo = m; else hi = m; }
   return (lo + hi) * 0.5;
 }
+const VREF = vOf(A_FINAL);                // the water of one ordinary pearl
+
+// ---- coloured water: 3 pigments (0 pink morning-glory, 1 yellow, 2 blue), mixed by volume ----
+const POT_RGB = [[255, 96, 168], [255, 206, 48], [66, 140, 255]];
+const FILT = [[1, 0.2, 0.52], [0.97, 0.86, 0.12], [0.16, 0.5, 1]];   // subtractive-ish filters
+function fracRGB(f) {
+  const o = [0, 0, 0];
+  for (let k = 0; k < 3; k++) o[k] = 255 * Math.pow(FILT[0][k], f[0]) * Math.pow(FILT[1][k], f[1]) * Math.pow(FILT[2][k], f[2]);
+  return o;
+}
+// colour of a pigment vector: null when (almost) clear
+function colOf(p) {
+  const sum = p[0] + p[1] + p[2];
+  const s = 1 - Math.exp(-2.5 * sum);
+  if (s < 0.05) return null;
+  const f = [p[0] / sum, p[1] / sum, p[2] / sum];
+  const q = f.map((x) => Math.round(x * 4));
+  let qs = q[0] + q[1] + q[2];
+  if (!qs) { const i = f.indexOf(Math.max(...f)); q[i] = 1; qs = 1; }
+  const rgb = fracRGB([q[0] / qs, q[1] / qs, q[2] / qs]);
+  const mud = f[0] > 0.16 && f[1] > 0.16 && f[2] > 0.16;
+  return { rgb, s, key: q.join(''), mud, f };
+}
+const rgbStr = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 
 // ============================================================
 // canvas & sizing
@@ -68,6 +92,7 @@ function resize() {
   RCSS = Math.min(W * 0.47, (H * 0.455) / COSP);
   CXCSS = W * 0.5; CYCSS = H * 0.505;
   RPX = RCSS * SCALE; CX = CXCSS * SCALE; CY = CYCSS * SCALE;
+  layoutTools();
   if (bgCanvas) { bgCanvas.width = 0; bgCanvas.height = 0; }   // iOS frees canvas memory late
   bgCanvas = buildBackground();
 }
@@ -360,23 +385,32 @@ function halveChain(src, sizes) {
   return out; // ascending size
 }
 
-function buildDropSprite() {
-  const S = 256, c = mk(S, S), x = c.getContext('2d');
-  const r = S / 2 - 1.5, cx = S / 2, cy = S / 2;
+function buildDropSprite(col, size) {
+  const S = size || 256, c = mk(S, S), x = c.getContext('2d');
+  const r = S / 2 - 1.5 * S / 256, cx = S / 2, cy = S / 2;
   x.save();
   x.beginPath(); x.arc(cx, cy, r, 0, TAU); x.clip();
   // the bead acts as a lens: the leaf appears darker on top, the bright sky at the bottom;
   // the air film under a lotus drop mirrors light back, so most of it reads as silver
   let g = x.createLinearGradient(0, cy - r, 0, cy + r);
-  g.addColorStop(0.0, 'rgba(52,78,70,0.95)');
-  g.addColorStop(0.26, 'rgba(92,120,110,0.9)');
-  g.addColorStop(0.52, 'rgba(176,198,192,0.9)');
-  g.addColorStop(0.8, 'rgba(238,246,243,0.97)');
-  g.addColorStop(1.0, 'rgba(214,228,224,0.97)');
+  if (col) {
+    // coloured water: the body takes the colour, highlights stay white
+    const k = (m, a) => rgbStr([col[0] * m, col[1] * m, col[2] * m], a);
+    const w = (t, a) => rgbStr([lerp(col[0], 255, t), lerp(col[1], 255, t), lerp(col[2], 255, t)], a);
+    g.addColorStop(0.0, k(0.32, 0.96)); g.addColorStop(0.3, k(0.62, 0.94));
+    g.addColorStop(0.58, k(0.92, 0.93)); g.addColorStop(0.84, w(0.42, 0.97)); g.addColorStop(1.0, w(0.25, 0.97));
+  } else {
+    g.addColorStop(0.0, 'rgba(52,78,70,0.95)');
+    g.addColorStop(0.26, 'rgba(92,120,110,0.9)');
+    g.addColorStop(0.52, 'rgba(176,198,192,0.9)');
+    g.addColorStop(0.8, 'rgba(238,246,243,0.97)');
+    g.addColorStop(1.0, 'rgba(214,228,224,0.97)');
+  }
   x.fillStyle = g; x.fillRect(0, 0, S, S);
   // soft silver body sheen
   g = x.createRadialGradient(cx - r * 0.1, cy + r * 0.1, 0, cx, cy, r);
-  g.addColorStop(0, 'rgba(225,236,233,0.25)'); g.addColorStop(0.7, 'rgba(210,225,220,0.12)'); g.addColorStop(1, 'rgba(210,225,220,0)');
+  const sh = col ? 0.4 : 1;
+  g.addColorStop(0, `rgba(225,236,233,${0.25 * sh})`); g.addColorStop(0.7, `rgba(210,225,220,${0.12 * sh})`); g.addColorStop(1, 'rgba(210,225,220,0)');
   x.fillStyle = g; x.fillRect(0, 0, S, S);
   // focused light inside, lower right
   g = x.createRadialGradient(cx + r * 0.22, cy + r * 0.5, 0, cx + r * 0.22, cy + r * 0.5, r * 0.55);
@@ -407,6 +441,26 @@ function buildDropSprite() {
   x.fillStyle = g; x.beginPath(); x.arc(spx, spy, r * 0.26, 0, TAU); x.fill();
   x.fillStyle = '#fff'; x.beginPath(); x.ellipse(spx, spy, r * 0.11, r * 0.08, -0.5, 0, TAU); x.fill();
   return halveChain(c, 16);
+}
+
+// coloured sprites are made on demand (quantised hues) and kept
+const colSpriteCache = new Map(), colGlowCache = new Map();
+function colSprites(col) {
+  let s = colSpriteCache.get(col.key);
+  if (!s) { s = buildDropSprite(col.rgb, 128); colSpriteCache.set(col.key, s); }
+  return s;
+}
+function colGlow(col) {
+  let s = colGlowCache.get(col.key);
+  if (!s) {
+    const S = 64, c = mk(S, S), x = c.getContext('2d');
+    const g = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    const w = (t, a) => rgbStr([lerp(col.rgb[0], 255, t), lerp(col.rgb[1], 255, t), lerp(col.rgb[2], 255, t)], a);
+    g.addColorStop(0, w(0.35, 1)); g.addColorStop(0.35, w(0.1, 0.45)); g.addColorStop(1, w(0, 0));
+    x.fillStyle = g; x.fillRect(0, 0, S, S);
+    s = c; colGlowCache.set(col.key, s);
+  }
+  return s;
 }
 
 function buildShadowSprite() {
@@ -592,7 +646,91 @@ const sfx = (() => {
       tone('sine', fr, fr * 1.6, tt, 0.04, 0.004, 0.09, 0.05);
     }
   }
-  return { unlock, plip, boing, chime, splash };
+  // ---- added for the branching play ----
+  function plop(big) {            // a drop falls into the pond
+    if (!ok()) return;
+    const t = ac.currentTime; if (t - lastPlop < 0.06) return; lastPlop = t;
+    const f = (big ? 360 : 620) * (0.9 + Math.random() * 0.2);
+    tone('sine', f * 1.6, f * 0.55, t, big ? 0.09 : 0.05, 0.004, big ? 0.22 : 0.13, big ? 0.16 : 0.1);
+  }
+  let lastPlop = 0, pourSrc = null, pourGain = null;
+  function pour(level) {          // continuous trickle while the can pours (level 0..1)
+    if (!ok()) return;
+    if (!pourSrc && level > 0) {
+      pourSrc = ac.createBufferSource(); pourSrc.buffer = noiseBuf; pourSrc.loop = true;
+      const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = 1.4;
+      pourGain = ac.createGain(); pourGain.gain.value = 0.0001;
+      pourSrc.connect(f); f.connect(pourGain); pourGain.connect(master); pourSrc.start();
+    }
+    if (pourGain) pourGain.gain.setTargetAtTime(Math.max(0.0001, level * 0.05), ac.currentTime, 0.05);
+  }
+  function glug() {               // the can drinks pond water
+    if (!ok()) return;
+    const t = ac.currentTime;
+    for (let i = 0; i < 3; i++) { const f = 180 + Math.random() * 90; tone('sine', f, f * 1.9, t + i * 0.09, 0.07, 0.01, 0.08, 0.07); }
+  }
+  function dip(k) {               // "chapon" into a colour cup
+    if (!ok()) return;
+    const t = ac.currentTime, f = [880, 740, 990][k] || 800;
+    tone('sine', f, f * 0.6, t, 0.08, 0.004, 0.16, 0.12);
+    tone('sine', f * 1.5, f * 2.2, t + 0.07, 0.04, 0.004, 0.1, 0.08);
+  }
+  function hollow() {             // the can is empty: a soft "kon"
+    if (!ok()) return;
+    const t = ac.currentTime;
+    tone('triangle', 620, 560, t, 0.07, 0.003, 0.18);
+    tone('sine', 1240, 1100, t, 0.02, 0.003, 0.1);
+  }
+  function sway(k) {              // the overloaded leaf sways (soft, low, no creak)
+    if (!ok()) return;
+    const t = ac.currentTime;
+    tone('sine', 210, 180, t, 0.035 + 0.04 * k, 0.15, 0.5, 0.6);
+  }
+  function whoosh() {             // the leaf tips and the water pours into the pond
+    if (!ok()) return;
+    const t = ac.currentTime;
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; s.loop = true; f.type = 'lowpass'; f.frequency.setValueAtTime(500, t); f.frequency.linearRampToValueAtTime(1600, t + 0.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + 1.5);
+    tone('sine', 300, 150, t, 0.06, 0.05, 0.6, 0.6);
+  }
+  function heave(k) {             // pressing the raised side: "yoisho"
+    if (!ok()) return;
+    const t = ac.currentTime, f = 260 + 90 * k;
+    tone('sine', f, f * 1.35, t, 0.1, 0.01, 0.24, 0.2);
+  }
+  function tada(notes, gap, vol) {
+    if (!ok()) return;
+    const t = ac.currentTime + 0.02;
+    notes.forEach((f, i) => { tone('sine', f, 0, t + i * gap, vol || 0.06, 0.012, 0.9); tone('sine', f * 2, 0, t + i * gap, 0.012, 0.01, 0.4); });
+  }
+  function squish(k) {            // pressing a drop flat
+    if (!ok()) return;
+    const t = ac.currentTime;
+    tone('sine', 300, 300 + 260 * k, t, 0.05, 0.03, 0.3, 0.3);
+  }
+  function spring(k) {            // the squashed drop jumps
+    if (!ok()) return;
+    const t = ac.currentTime;
+    tone('sine', 380, 1100 + 500 * k, t, 0.09, 0.005, 0.22, 0.14);
+  }
+  function bounce(combo) {        // trampoline taps rise in pitch
+    if (!ok()) return;
+    const t = ac.currentTime, f = 330 * Math.pow(1.12246, Math.min(combo, 8) * 2);
+    tone('sine', f * 0.8, f, t, 0.1, 0.005, 0.25, 0.05);
+  }
+  function giant() {              // the giant drop: "boyoyon"
+    if (!ok()) return;
+    const t = ac.currentTime;
+    const o = ac.createOscillator(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(110, t + 1.2);
+    l.frequency.value = 5; lg.gain.setValueAtTime(30, t); lg.gain.exponentialRampToValueAtTime(1, t + 1.3);
+    l.connect(lg); lg.connect(o.frequency);
+    env(g, t, 0.18, 0.02, 1.3);
+    o.connect(g); g.connect(master); o.start(t); l.start(t); o.stop(t + 1.4); l.stop(t + 1.4);
+  }
+  return { unlock, plip, boing, chime, splash, plop, pour, glug, dip, hollow, sway, whoosh, heave, tada, squish, spring, bounce, giant };
 })();
 
 // ============================================================
@@ -605,17 +743,73 @@ const st = {
   phase: 'play', t: 0, pt: 0, clock: 0,
   sun: 0.32, sunTarget: 0.32, pearl: 0, fade: 1,
   idle: 0, touched: false, pearlAt: -1, cycles: 0,
-  hint: { on: false, t: 0, a0: 0, x: 0, y: 0, alpha: 0, next: 3.2 },
+  hint: { on: false, t: 0, a0: 0, x: 0, y: 0, alpha: 0, next: 3.2, mode: 'edge' },
   glint: -1, taps: [], V0: 1, gathering: false, gather: 0,
+  // load of water on the leaf
+  L: 0, Tu: 0, Tv: 0, danger: 0, tipM: 0, swayT: 0, spillDir: [1, 0], right: 0, rightT: 0,
+  pourCool: 0, rain: null, emptyT: 0,
+  // statistics of this round (since the last fresh start / pearl)
+  round: { lost: 0, flyT: [], poured: 0 },
+  ending: null, endingAt: -1,            // kind of the last result (for drawing + tests)
+  events: [],                            // log of results reached (tests / debug)
 };
 let sparks = [];
+let fallers = [];      // drops falling off the leaf into the pond
+let ripples = [];      // rings on the pond
+let inks = [];         // colour clouds spreading in the pond
+let stream = [];       // water falling from the can (screen space)
+let bubbles = [];      // bubbles when the can drinks
 
-function makeDrop(u, v, a) {
+function makeDrop(u, v, a, p) {
+  const pp = p ? [p[0], p[1], p[2]] : [0, 0, 0];
   return {
     id: nextId++, u, v, vu: 0, vv: 0, z: 0, vz: 0, a, c: cOf(a), V: vOf(a),
     m: new Float32Array(12), h: 0, hv: 0, nm: 0, dead: false, pk: pinK(a), hold: 0,
     sx: 0, sy: 0, rx: 0, ry: 0, fx: 0, fy: 0, key: 0,
+    p: pp, col: colOf(pp), swirl: null, into: null,
+    combo: 0, tapT: -9, fastN: 0, squash: 0, land: 0,
   };
+}
+
+// ---- the watering can and the colour cups (positions in CSS px, set by layoutTools) ----
+const can = {
+  hx: 0, hy: 0, x: 0, y: 0, size: 100, held: null, gx: 0, gy: 0,
+  water: 1, p: [0, 0, 0], ang: 0, angT: 0, pouring: false, pourAcc: 0, still: 0, dipT: 0, dipK: 0,
+  lastX: 0, lastY: 0, emptyBeep: 0, wig: 0, flip: 0,
+};
+const cups = [{ x: 0, y: 0, r: 30, k: 0, slosh: 0 }, { x: 0, y: 0, r: 30, k: 1, slosh: 0 }, { x: 0, y: 0, r: 30, k: 2, slosh: 0 }];
+function layoutTools() {
+  const U = Math.min(W, H);
+  can.size = clamp(U * 0.12, 72, 140);
+  const r = clamp(U * 0.036, 22, 40);
+  if (W > H * 1.08) {
+    // landscape: can at the right, cups down the left side
+    can.hx = W - can.size * 0.72; can.hy = H * 0.8;
+    const x = Math.max(r * 1.5, (CXCSS - RCSS) * 0.5);
+    cups.forEach((c, i) => { c.x = x; c.y = H * (0.6 + i * 0.13); c.r = r; });
+  } else {
+    // portrait: tools along the bottom
+    can.hx = W - can.size * 0.9; can.hy = H - can.size * 0.75;
+    const y = Math.min(H - r * 1.8, (CYCSS + RCSS * COSP + H) * 0.5 + r * 0.3);
+    cups.forEach((c, i) => { c.x = r * 2 + i * r * 2.9; c.y = y; c.r = r; });
+  }
+  if (can.held == null) { can.x = can.hx; can.y = can.hy; }
+}
+
+// ---- things found so far (saved) ----
+const ENDINGS = ['great', 'good', 'poor', 'gem', 'mud', 'giant', 'jelly', 'spill', 'scatter', 'marble', 'split', 'bounce', 'squash', 'pond', 'rain', 'dry'];
+const SAVE_KEY = 'f66.found.v1';
+let found = {};
+try { found = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') || {}; } catch (e) { found = {}; }
+let beadPop = {};   // id -> time it was (re)found, for the little pop animation
+function discover(id, col) {
+  st.events.push({ id, t: st.clock });
+  const isNew = !found[id];
+  const rec = found[id] || { n: 0 };
+  rec.n++; if (col) rec.c = col.map((x) => x | 0);
+  found[id] = rec; beadPop[id] = st.clock;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(found)); } catch (e) { /* private mode */ }
+  if (isNew) sfx.tada([1568, 2093], 0.09, 0.035);
 }
 
 // tiny drops are held by the leaf's micro-bumps; bigger drops roll more easily
@@ -640,7 +834,7 @@ function genRadii(totalV) {
 
 function scatterDrops() {
   drops = [];
-  st.V0 = vOf(A_FINAL); st.gathering = false; st.gather = 0;
+  st.V0 = VREF; st.gathering = false; st.gather = 0;
   const rs = genRadii(st.V0);
   for (const r of rs) {
     for (let tries = 0; tries < 80; tries++) {
@@ -686,69 +880,209 @@ function merge(b, s) {
   excite(b, ang, Math.min(0.3, 0.34 * Math.pow(ws, 0.45)));
   // small equal drops hop when they coalesce on a superhydrophobic leaf
   if (b.a < 0.03 && ws > 0.2 && b.z === 0) b.vz += 1.1 * ws;
-  s.dead = true;
+  // colours mix by volume; a coloured drop entering a big drop swirls before it blends
+  const oldCol = b.col;
+  for (let k = 0; k < 3; k++) b.p[k] = b.p[k] * wb + s.p[k] * ws;
+  b.col = colOf(b.p);
+  if (s.col && b.a > 0.05 && ws < 0.5 && (!oldCol || Math.abs(oldCol.rgb[0] - s.col.rgb[0]) + Math.abs(oldCol.rgb[1] - s.col.rgb[1]) + Math.abs(oldCol.rgb[2] - s.col.rgb[2]) > 60)) {
+    b.swirl = { rgb: s.col.rgb, t: 0, ang: -ang, old: oldCol ? oldCol.rgb : null, oldS: oldCol ? oldCol.s : 0 };
+    if (b.V > 0.6 * VREF) discover('marble', s.col.rgb);
+  }
+  if (s.squash > 0 && b.squash <= 0) b.squash = s.squash;
+  s.dead = true; s.into = b;
   sfx.plip(b.a, ws);
 }
+function alive(d) { let k = 0; while (d && d.dead && d.into && k++ < 50) d = d.into; return d && !d.dead ? d : null; }
 
 // ============================================================
 // input
 // ============================================================
 const pointers = new Map();
 function toLeaf(x, y) { return [(x - CXCSS) / RCSS, -(y - CYCSS) / (RCSS * COSP)]; }
+function hitCan(x, y) { return Math.hypot(x - can.x, y - can.y) < can.size * 0.72; }
+function hitCup(x, y) { for (const c of cups) if (Math.hypot(x - c.x, y - c.y) < c.r * 1.45) return c.k; return -1; }
+function dropAt(x, y, minA) {
+  const X = x * SCALE, Y = y * SCALE;
+  let hit = null, best = 1e9;
+  for (const d of drops) {
+    if (d.hold > 0 || d.a < (minA || 0)) continue;
+    const dx = (X - d.sx) / (d.rx + 16 * SCALE), dy = (Y - d.sy) / (d.ry + 16 * SCALE);
+    const q = dx * dx + dy * dy;
+    if (q < 1 && q - d.a * 4 < best) { best = q - d.a * 4; hit = d; }
+  }
+  return hit;
+}
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   sfx.unlock();
   try { canvas.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: 0 });
+  pointerDown(e.pointerId, e.clientX, e.clientY);
+}, { passive: false });
+function pointerDown(id, x, y) {
+  const p = { x, y, x0: x, y0: y, t0: performance.now(), c0: st.clock, moved: 0, role: 'leaf', cand: null, squashing: false, k: -1 };
   st.idle = 0; st.touched = true; st.hint.on = false;
-}, { passive: false });
+  if (can.held == null && hitCan(x, y)) {
+    p.role = 'can'; can.held = id; can.gx = can.x - x; can.gy = can.y - y; can.still = 0; can.lastX = can.x; can.lastY = can.y;
+  } else {
+    const k = hitCup(x, y);
+    if (k >= 0) { p.role = 'bead'; p.k = k; cups[k].slosh = 1; sfx.dip(k); }
+    else {
+      p.cand = dropAt(x, y, 0.02);
+      if (st.phase === 'tipped') pressTipped(x, y);
+    }
+  }
+  pointers.set(id, p);
+}
 canvas.addEventListener('pointermove', (e) => {
-  const p = pointers.get(e.pointerId); if (!p) return;
+  if (!pointers.has(e.pointerId)) return;
   e.preventDefault();
-  p.moved += Math.hypot(e.clientX - p.x, e.clientY - p.y);
-  p.x = e.clientX; p.y = e.clientY; st.idle = 0;
+  pointerMove(e.pointerId, e.clientX, e.clientY);
 }, { passive: false });
+function pointerMove(id, x, y) {
+  const p = pointers.get(id); if (!p) return;
+  p.moved += Math.hypot(x - p.x, y - p.y);
+  p.x = x; p.y = y; st.idle = 0;
+  if (p.role === 'can') {
+    can.x = clamp(x + can.gx, can.size * 0.3, W - can.size * 0.3);
+    can.y = clamp(y + can.gy, can.size * 0.3, H - can.size * 0.3);
+  } else if (p.role === 'leaf' && p.cand && Math.hypot(x - p.x0, y - p.y0) > 18) {
+    if (p.squashing) releaseSquash(p); else p.cand = null;
+  }
+}
 function endPointer(e) {
   sfx.unlock();                      // some iOS versions only unlock audio on touch end
-  const p = pointers.get(e.pointerId); if (!p) return;
-  pointers.delete(e.pointerId);
-  if (performance.now() - p.t0 < 350 && p.moved < 16) tap(p.x, p.y);
+  pointerUp(e.pointerId, true);
+}
+function pointerUp(id, allowTap) {
+  const p = pointers.get(id); if (!p) return;
+  pointers.delete(id);
+  if (p.role === 'can') { can.held = null; sfx.pour(0); return; }
+  if (p.role === 'bead') { if (allowTap) dropBead(p.x, p.y, p.k); return; }
+  if (p.squashing) { releaseSquash(p); return; }
+  if (allowTap && performance.now() - p.t0 < 350 && p.moved < 16) tap(p.x, p.y);
 }
 canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
+canvas.addEventListener('pointercancel', (e) => pointerUp(e.pointerId, false));
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
 
 function tap(x, y) {
-  const X = x * SCALE, Y = y * SCALE;
-  // drop under the finger?
-  let hit = null, best = 1e9;
-  for (const d of drops) {
-    const dx = (X - d.sx) / (d.rx + 16 * SCALE), dy = (Y - d.sy) / (d.ry + 16 * SCALE);
-    const q = dx * dx + dy * dy;
-    if (d.hold <= 0 && q < 1 && q - d.a * 4 < best) { best = q - d.a * 4; hit = d; }
-  }
+  const hit = dropAt(x, y, 0);
   const [u, v] = toLeaf(x, y);
-  if (hit) {
-    excite(hit, rand() * TAU, 0.16);
-    hit.hv += 2.5;
-    if (hit.z === 0) hit.vz += hit.a > 0.06 ? 0.35 : 0.9;
-    sfx.boing(hit.a);
-    if (st.phase === 'after' && drops.length === 1) {
-      const now = st.clock;
-      st.taps = st.taps.filter((t) => now - t < 1.8); st.taps.push(now);
-      if (st.pt > 10 && st.taps.length >= 3) splitBig();
-    }
-  } else {
+  if (hit) tapDrop(hit);
+  else if (Math.hypot(u, v) < 1.02) {
     // a light poke on the leaf: nearby beads jump a little
     for (const d of drops) {
       const dd = Math.hypot(d.u - u, d.v - v);
       if (dd < 0.22 && d.z === 0) { const k = 1 - dd / 0.22; d.vz += 1.3 * k; excite(d, rand() * TAU, 0.12 * k); }
     }
-    tilt.vx += clamp(u, -1, 1) * 0.5; tilt.vy += clamp(v, -1, 1) * 0.5;
+    if (st.phase !== 'tipped' && st.phase !== 'spill') { tilt.vx += clamp(u, -1, 1) * 0.5; tilt.vy += clamp(v, -1, 1) * 0.5; }
+  } else {
+    // the pond: rings spread on the water
+    addRipple(x * SCALE, y * SCALE, 10 * SCALE, null, 1.2);
+    sfx.plop(false);
   }
+}
+
+// tapping a drop: steady taps each time it lands make it bounce higher (trampoline),
+// very fast mashing bursts a big drop, a tap while it is still up in the air just wobbles it
+function tapDrop(d) {
+  const now = st.clock, dt = now - d.tapT;
+  d.tapT = now;
+  excite(d, rand() * TAU, 0.16);
+  d.hv += 2.5;
+  if (d.a < 0.02) { if (d.z === 0) d.vz += 0.9; sfx.boing(d.a); return; }
+  d.fastN = dt < 0.22 ? d.fastN + 1 : 1;
+  if (d.a >= 0.06 && d.fastN >= 4 && st.phase !== 'pearl' && st.phase !== 'spill') { splitBig(d); return; }
+  const air = d.z > 0.03 * Math.max(1, d.c / 0.05);
+  if (air) {
+    // bad timing: still up in the air
+    d.combo = 0; d.vz *= 0.5; excite(d, rand() * TAU, 0.1);
+    sfx.boing(d.a * 1.6);
+    return;
+  }
+  d.combo = (dt > 0.28 && dt < 1.0 && d.combo > 0) ? d.combo + 1 : 1;
+  const heavy = clamp(d.V / VREF, 0, 3);
+  const k = d.combo;
+  d.vz = Math.max(d.vz, 0) + (1.25 + 0.5 * Math.min(k, 7)) / (1 + 0.25 * heavy);
+  d.z = Math.max(d.z, 0.0005);
+  if (k >= 2) sfx.bounce(k); else sfx.boing(d.a);
+  if (k >= 5) {
+    d.vz = 4.4 / (1 + 0.12 * heavy); d.big = true;
+    sparks.push({ d, ox: -0.38, oy: -0.5, t: 0, life: 0.9, s: 0.5, rot: rand() });
+    if (k === 5) discover('bounce', d.col ? d.col.rgb : null);
+  }
+}
+
+// long press on a drop squashes it flat; letting go makes it jump
+function releaseSquash(p) {
+  const d = alive(p.cand);
+  p.squashing = false; p.cand = null;
+  if (!d) return;
+  const q = clamp(d.squash, 0, 1.4);
+  d.squash = 0;
+  d.vz = Math.max(d.vz, 0) + (1.0 + 2.4 * smooth(0, 1.2, q)) / (1 + 0.2 * clamp(d.V / VREF, 0, 3));
+  d.z = Math.max(d.z, 0.0005);
+  d.hv += 5 + 6 * q; excite(d, rand() * TAU, 0.2);
+  sfx.spring(smooth(0, 1.2, q));
+  if (q > 0.6) discover('squash', d.col ? d.col.rgb : null);
+}
+
+// a coloured bead carried from a cup
+function dropBead(x, y, k) {
+  const pig = [0, 0, 0]; pig[k] = 30;
+  if (hitCan(x, y)) {           // into the watering can: its water takes the colour
+    can.p[k] += 0.8; can.water = Math.max(can.water, 0.25); can.wig = 1; sfx.dip(k); return;
+  }
+  const [u, v] = toLeaf(x, y + 0.08 * RCSS);
+  if (Math.hypot(u, v) < 0.95 && st.phase !== 'spill') {
+    const d = makeDrop(u, v, 0.032, pig);
+    d.z = 0.18; d.vz = -1.2;
+    drops.push(d);
+    wake();
+    sfx.plip(0.02, 0.5);
+  } else {
+    // into the pond: a cloud of colour spreads on the water
+    const X = x * SCALE, Y = (y + 0.25 * RCSS) * SCALE;
+    addRipple(X, Y, 8 * SCALE, POT_RGB[k], 1.4);
+    addInk(X, Y, 26 * SCALE, POT_RGB[k]);
+    sfx.plop(false);
+    discover('pond', POT_RGB[k]);
+  }
+}
+
+function pressTipped(x, y) {
+  const [u, v] = toLeaf(x, y);
+  const side = u * st.spillDir[0] + v * st.spillDir[1];
+  if (side < -0.12) {                 // the raised side: push it back down, "yoisho"
+    st.right = Math.min(1, st.right + 0.3);
+    tilt.vx -= st.spillDir[0] * 0.25; tilt.vy -= st.spillDir[1] * 0.25;
+    sfx.heave(st.right);
+  } else if (side > 0.12) {           // the low side only dips it further
+    tilt.vx += st.spillDir[0] * 0.2; tilt.vy += st.spillDir[1] * 0.2;
+    sfx.boing(0.15);
+  }
+}
+
+// water arrived on the leaf (pour, bead, rain): the round goes on
+function wake() {
+  if (st.phase === 'pearl' || st.phase === 'after') {
+    st.phase = 'play'; st.pt = 0; st.sunTarget = 0.32; st.t = Math.min(st.t, 20); st.ending = null;
+    if (st.round.done) newRound();
+  }
+  st.pourCool = 0.9;
+}
+
+// pond effects
+function addRipple(x, y, r0, rgb, k) {
+  if (ripples.length > 70) ripples.shift();
+  ripples.push({ x, y, r0, t: 0, life: 1.6 + 0.8 * (k || 1), k: k || 1, rgb });
+}
+function addInk(x, y, r, rgb) {
+  if (inks.length > 24) inks.shift();
+  inks.push({ x, y, r, t: 0, rgb });
 }
 
 // ============================================================
@@ -758,23 +1092,40 @@ function assistP() { return st.phase === 'play' ? smooth(16, 50, st.t) : 1; }
 
 function computeTarget(dt) {
   let tx = 0, ty = 0;
-  if (pointers.size) {
-    let x = 0, y = 0; for (const p of pointers.values()) { x += p.x; y += p.y; }
-    x /= pointers.size; y /= pointers.size;
-    const [u, v] = toLeaf(x, y);
+  let np = 0, px = 0, py = 0;
+  for (const p of pointers.values()) if (p.role === 'leaf') { px += p.x; py += p.y; np++; }
+  if (st.phase === 'spill' || st.phase === 'tipped') {
+    // the overloaded leaf tipped on its stalk; it stays leaning until pushed back up
+    const [dx, dy] = st.spillDir;
+    let amt = st.phase === 'spill' ? 0.5 * smooth(0, 0.45, st.pt) * (1 - 0.68 * smooth(1.3, 2.4, st.pt)) : 0.16 * (1 - st.right);
+    if (st.phase === 'tipped') amt += 0.012 * Math.sin(st.clock * 2.1);
+    tx = dx * amt; ty = dy * amt;
+    if (np && st.phase === 'tipped') {
+      const [u, v] = toLeaf(px / np, py / np);
+      const side = u * dx + v * dy;
+      if (side > 0.12) { tx += dx * 0.05; ty += dy * 0.05; }      // pressing the low side dips it more
+    }
+    tilt.tx = tx; tilt.ty = ty;
+    return;
+  }
+  if (np) {
+    const [u, v] = toLeaf(px / np, py / np);
     const m = Math.hypot(u, v) + 1e-9, amt = MAX_TILT * smooth(0.06, 0.78, m);
     tx = (u / m) * amt; ty = (v / m) * amt;
   } else {
     // gentle breeze sways the leaf by itself
     const p = assistP();
-    const amp = st.phase === 'play' ? (0.035 + 0.06 * p) * smooth(2, 5, st.idle) : 0.03;
+    const heavyK = 1 / Math.pow(clamp(st.L / VREF, 1, 3), 2);   // a heavy leaf barely sways
+    const amp = (st.phase === 'play' ? (0.035 + 0.06 * p) * smooth(2, 5, st.idle) : 0.03) * heavyK;
     const c = st.clock;
     tx = amp * (Math.sin(c * 0.53) * 0.8 + Math.sin(c * 1.27 + 1.3) * 0.25);
     ty = amp * (Math.sin(c * 0.41 + 2.0) * 0.8 + Math.sin(c * 1.13 + 0.4) * 0.25);
     if (st.phase === 'after') {
       // a slowly turning breeze: the big drop rolls round and round the leaf
+      // (a giant drop is heavy: the breeze only rocks it a little)
+      const heavy = clamp(st.L / VREF, 1, 3);
       const k = smooth(0.5, 4, st.idle), ang = st.clock * 0.26 + 0.6 * Math.sin(st.clock * 0.11);
-      const a2 = 0.045 + 0.012 * Math.sin(st.clock * 0.37);
+      const a2 = (0.045 + 0.012 * Math.sin(st.clock * 0.37)) / (heavy * heavy);
       tx = lerp(tx, Math.cos(ang) * a2, k); ty = lerp(ty, Math.sin(ang) * a2, k);
     }
     // later on the breeze tends to roll the big drop toward the stragglers
@@ -787,14 +1138,14 @@ function computeTarget(dt) {
           const q = Math.hypot(d.u - big.u, d.v - big.v); if (q < bd) { bd = q; best = d; }
         }
         if (best) {
-          const k = 0.12 * steer / (bd + 1e-6);
+          const k = 0.12 * steer * heavyK / (bd + 1e-6);
           tx = lerp(tx, (best.u - big.u) * k, steer); ty = lerp(ty, (best.v - big.v) * k, steer);
         }
       }
     }
     // ghost finger hint
     const h = st.hint;
-    if (h.on) {
+    if (h.on && h.mode === 'edge') {
       const ang = h.a0 + h.t * 0.62, r = 0.66;
       const amt = MAX_TILT * 0.5 * smooth(0.0, 0.5, h.t) * (1 - smooth(2.6, 3.2, h.t));
       tx = Math.cos(ang) * amt; ty = Math.sin(ang) * amt;
@@ -802,16 +1153,31 @@ function computeTarget(dt) {
     }
   }
   if (st.phase === 'pearl') { const k = lerp(0.3, 1, smooth(2.5, 6, st.pt)); tx *= k; ty *= k; }
+  // heavy water bends the leaf toward where it lies; near tipping it trembles
+  const Lr = st.L / VREF;
+  if (st.L > 0) {
+    const ou = st.Tu / st.L, ov = st.Tv / st.L, om = Math.hypot(ou, ov) + 1e-9;
+    const sag = 0.02 * Lr * smooth(1.05, 2.6, Lr);
+    tx += ou * sag + (ou / om) * 0.12 * st.tipM; ty += ov * sag + (ov / om) * 0.12 * st.tipM;
+  }
+  if (st.danger > 2.5) {
+    const k = Math.min(1, st.danger - 2.5) * 0.008;
+    tx += k * Math.sin(st.clock * 8.3); ty += k * Math.sin(st.clock * 7.1 + 1);
+  }
   tilt.tx = tx; tilt.ty = ty;
 }
 
 function updateHint(dt) {
   const h = st.hint;
-  if (st.phase !== 'play' || pointers.size) { h.on = false; h.alpha = Math.max(0, h.alpha - dt * 4); return; }
-  const wait = st.touched ? 12 : 4;
+  let mode = null;
+  if (st.phase === 'play' && st.L >= 0.3 * VREF && !st.rain) mode = 'edge';
+  else if (st.phase === 'tipped') mode = 'right';
+  if (!mode || pointers.size || can.held != null) { h.on = false; h.alpha = Math.max(0, h.alpha - dt * 4); return; }
+  const wait = mode === 'right' ? 2.5 : st.touched ? 12 : 4;
   if (!h.on && st.idle > wait && st.clock > h.next) {
-    h.on = true; h.t = 0; h.a0 = -0.9 + rand() * 0.6 + (rand() < 0.5 ? Math.PI : 0);
+    h.on = true; h.t = 0; h.mode = mode; h.a0 = -0.9 + rand() * 0.6 + (rand() < 0.5 ? Math.PI : 0);
   }
+  if (h.on && h.mode !== mode) h.on = false;
   if (h.on) {
     h.t += dt;
     h.alpha = smooth(0, 0.35, h.t) * (1 - smooth(2.7, 3.2, h.t));
@@ -848,10 +1214,12 @@ function stepDrop(d, dt, env) {
   if (d.z > 0 || d.vz > 0 || arel > 0) {
     d.vz += arel * dt; d.z += d.vz * dt;
     if (d.z <= 0) {
-      d.z = 0;
+      d.z = 0; d.land = st.clock;
       if (d.vz < -0.45) {
         const imp = -d.vz; d.vz = Math.min(1.1, imp * 0.36); excite(d, Math.PI / 2, Math.min(0.14, imp * 0.05));
         if (imp > 1.2) sfx.plip(d.a * 1.6, 0.15);
+        // a big drop landing from a high bounce splashes out a ring of little droplets
+        if (d.big && imp > 2.6 && d.a > 0.035) { d.big = false; ejectSatellites(d, imp); }
       }
       else d.vz = 0;
     }
@@ -879,10 +1247,11 @@ function stepDrop(d, dt, env) {
     }
     d.u += d.vu * dt; d.v += d.vv * dt;
   }
-  // --- leaf margin (raised, drops bounce back) ---
+  // --- leaf margin (raised, drops bounce back; flung or tipped drops go over into the pond) ---
   const rho = Math.hypot(d.u, d.v), lim = RIM - d.a * 0.92;
   if (rho > lim) {
     const nx = d.u / rho, ny = d.v / rho;
+    if (escapes(d, d.vu * nx + d.vv * ny, nx, ny)) { fallOff(d, nx, ny); return; }
     d.u = nx * lim; d.v = ny * lim;
     const vr = d.vu * nx + d.vv * ny;
     if (vr > 0) {
@@ -891,6 +1260,35 @@ function stepDrop(d, dt, env) {
     }
   }
   if (d.nm > 0) d.nm -= dt;
+}
+
+function escapes(d, vr, nx, ny) {
+  if (st.phase === 'spill') return vr > -0.2;
+  if (st.phase === 'tipped') return nx * st.spillDir[0] + ny * st.spillDir[1] > 0.25 && vr > -0.1;
+  if (d.z > 0.012 && vr > 0.3) return true;          // flung while hopping (shaken too hard)
+  return vr > 1.7;
+}
+function fallOff(d, nx, ny) {
+  d.dead = true;
+  const h0 = -(tilt.x * d.u + tilt.y * d.v) + d.c + d.z;
+  fallers.push({ u: d.u, v: d.v, h: h0, vu: d.vu + nx * 0.35, vv: d.vv + ny * 0.35, vh: Math.max(d.vz, 0.25), a: d.a, col: d.col, V: d.V });
+  if (st.phase === 'play' || st.phase === 'pearl' || st.phase === 'after') {
+    st.round.lost += d.V; st.round.flyT.push(st.clock);
+  }
+}
+let pending = [];
+function ejectSatellites(d, imp) {
+  const n = 6 + ((rand() * 3) | 0), each = d.V * 0.012;
+  const a = aOf(each);
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * TAU + rand() * 0.4, sp = 0.7 + rand() * 0.6 + imp * 0.12;
+    const q = makeDrop(d.u + Math.cos(ang) * d.a * 1.05, d.v + Math.sin(ang) * d.a * 1.05, a, d.p);
+    q.vu = Math.cos(ang) * sp; q.vv = Math.sin(ang) * sp; q.z = 0.002; q.vz = 1.0 + rand() * 0.8; q.nm = 0.35;
+    pending.push(q);
+  }
+  d.V -= each * n; d.a = aOf(d.V); d.c = cOf(d.a); d.pk = pinK(d.a); d.nm = 0.35;
+  excite(d, rand() * TAU, 0.3); d.hv -= 4;
+  sfx.splash();
 }
 
 function doMerges() {
@@ -916,48 +1314,90 @@ function largest() { let b = null; for (const d of drops) if (!b || d.V > b.V) b
 function step(dt) {
   st.t += dt; st.pt += dt; st.clock += dt;
   st.idle += dt;
+  if (st.pourCool > 0) st.pourCool -= dt;
+  measureLoad();
   computeTarget(dt);
   // leaf: damped spring toward the target tilt (slightly bouncy, like a real leaf on its stalk)
   const ax = 90 * (tilt.tx - tilt.x) - 11 * tilt.vx, ay = 90 * (tilt.ty - tilt.y) - 11 * tilt.vy;
   tilt.vx += ax * dt; tilt.vy += ay * dt;
   tilt.x += tilt.vx * dt; tilt.y += tilt.vy * dt;
-  const tm = Math.hypot(tilt.x, tilt.y);
-  if (tm > 0.3) { tilt.x *= 0.3 / tm; tilt.y *= 0.3 / tm; }
+  const tm = Math.hypot(tilt.x, tilt.y), tmax = st.phase === 'spill' ? 0.56 : 0.3;
+  if (tm > tmax) { tilt.x *= tmax / tm; tilt.y *= tmax / tm; }
   tilt.ax = ax; tilt.ay = ay;
 
   const p = assistP();
   const big = largest();
   const env = {
-    gx: G * tilt.x, gy: G * tilt.y, cosT: Math.sqrt(1 - Math.min(0.09, tilt.x * tilt.x + tilt.y * tilt.y)),
-    bowl: 0.014 + 0.03 * p, pin: G * 0.06 * (st.phase === 'play' ? lerp(3.0, 0.25, smooth(5, 45, st.t)) : 1), drag: 4.5,
+    gx: G * tilt.x, gy: G * tilt.y, cosT: Math.sqrt(1 - Math.min(0.3, tilt.x * tilt.x + tilt.y * tilt.y)),
+    bowl: 0.014 + 0.03 * p + 0.03 * smooth(1.1, 2.4, st.L / VREF), pin: G * 0.06 * (st.phase === 'play' ? lerp(3.0, 0.25, smooth(5, 45, st.t)) : 1), drag: 4.5,
     big, attract: 0,
   };
   if (st.phase === 'play') {
+    const tot = Math.max(st.L, 1e-9);
+    st.V0 = tot;
     env.attract = 3.2 * p * p;
     // once one drop holds almost all the water, the last stragglers roll in to it
-    if (!st.gathering && big && st.t > 14 && big.V > 0.88 * st.V0) st.gathering = true;
+    if (!st.gathering && big && st.t > 14 && big.V > 0.88 * tot) st.gathering = true;
     if (st.gathering) st.gather = Math.min(1, st.gather + dt / 2.5);
     if (st.gather > 0) { env.attract = Math.max(env.attract, 1.6 * st.gather); env.pin *= 1 - 0.5 * st.gather; }
     if (st.t > 53) { env.attract = 14; env.pin = 0; env.drag = 1.5; }
   } else if (st.phase === 'after') {
-    env.bowl = 0.038;
+    env.bowl = 0.038 * clamp(st.L / VREF, 1, 2.2);
+    if (drops.length > 1) env.attract = 2.5;          // splashed droplets roll back in
   } else if (st.phase === 'pearl') {
     env.bowl = 0.06;              // the pearl settles toward the heart of the leaf
+    if (drops.length > 1) env.attract = 2.5;
+  } else {                        // spill / tipped: the water slides off
+    env.bowl = 0; env.pin = 0; env.drag = st.phase === 'spill' ? 0.8 : 2.2;
   }
-  for (const d of drops) { if (d.hold > 0) d.hold -= dt; else stepDrop(d, dt, env); }
+  stepSquash(dt);
+  for (const d of drops) { if (d.hold > 0) d.hold -= dt; else stepDrop(d, dt, env); if (d.swirl) { d.swirl.t += dt; if (d.swirl.t > 3) d.swirl = null; } }
+  if (pending.length) { drops.push(...pending); pending = []; }
   doMerges();
+  stepCan(dt);
+  stepStream(dt);
+  stepRain(dt);
+  stepFallers(dt);
 
   // phase logic
   if (st.phase === 'play') {
-    if (drops.length === 1) startPearl();
-    else if (st.t >= 58.2) {
+    const quiet = st.pourCool <= 0 && !st.rain && !stream.length && !beadsInFlight();
+    if (drops.length === 1 && quiet && st.L > 0.3 * VREF) startPearl();
+    else if (st.t >= 58.2 && quiet && drops.length > 1 && st.L > 0.3 * VREF) {
       const b = largest();
       for (const d of drops) if (d !== b) merge(b, d);
       drops = drops.filter((d) => !d.dead);
       startPearl();
     }
+    // too many drops flung off in a moment: the shaking scattered the water
+    const fl = st.round.flyT; while (fl.length && st.clock - fl[0] > 2.5) fl.shift();
+    if (fl.length >= 12 && !st.round.scattered) { st.round.scattered = true; discover('scatter'); }
   } else if (st.phase === 'pearl') {
     if (st.pt > 6.5) { st.phase = 'after'; st.pt = 0; }
+  } else if (st.phase === 'spill') {
+    if (st.pt > 1.7) for (const d of drops) { d.vu += st.spillDir[0] * 6 * dt; d.vv += st.spillDir[1] * 6 * dt; }
+    if (st.pt > 2.6) {
+      for (const d of drops) if (!d.dead) fallOff(d, st.spillDir[0], st.spillDir[1]);
+      drops = [];
+      st.phase = 'tipped'; st.pt = 0; st.right = 0;
+    }
+  } else if (st.phase === 'tipped') {
+    // holding the raised side down rights it; left alone the stalk slowly straightens by itself
+    for (const q of pointers.values()) {
+      if (q.role !== 'leaf') continue;
+      const [u, v] = toLeaf(q.x, q.y);
+      if (u * st.spillDir[0] + v * st.spillDir[1] < -0.12 && st.clock - q.c0 > 0.3) st.right += dt * 0.45;
+    }
+    if (st.pt > 14) st.right += dt * 0.18;
+    if (st.right >= 1) finishRight();
+  }
+  if ((st.phase === 'pearl' || st.phase === 'after') && drops.length === 0) { st.phase = 'play'; st.sunTarget = 0.32; st.ending = null; }
+  // the leaf only tips if there is far too much water, or a lot of it far out on one side
+  if (st.phase === 'play' || st.phase === 'pearl' || st.phase === 'after') {
+    if (st.danger > 3) st.tipM += dt * (0.35 + (st.danger - 3) * 0.9);
+    else st.tipM = Math.max(0, st.tipM - dt * 0.6);
+    if (st.danger > 2.5) { st.swayT -= dt; if (st.swayT <= 0) { sfx.sway(clamp(st.danger - 2.5, 0, 1)); st.swayT = 1.1; } }
+    if (st.tipM >= 1) startSpill();
   }
   // lighting
   st.sun += (st.sunTarget - st.sun) * Math.min(1, dt * (st.sunTarget > st.sun ? 1.4 : 0.6));
@@ -966,37 +1406,289 @@ function step(dt) {
   if (st.fade > 0) st.fade = Math.max(0, st.fade - dt / 1.4);
   updateHint(dt);
   updateSparks(dt);
+  for (const c of cups) c.slosh = Math.max(0, c.slosh - dt * 1.5);
+}
+
+function measureLoad() {
+  let L = 0, Tu = 0, Tv = 0;
+  for (const d of drops) { if (d.hold > 0 || d.dead) continue; L += d.V; Tu += d.V * d.u; Tv += d.V * d.v; }
+  st.L = L; st.Tu = Tu; st.Tv = Tv;
+  const off = L > 0 ? Math.hypot(Tu, Tv) / L : 0;
+  st.danger = (L / VREF) * (1 + 0.9 * off);
+}
+
+function beadsInFlight() { for (const p of pointers.values()) if (p.role === 'bead') return true; return false; }
+
+function stepSquash(dt) {
+  for (const q of pointers.values()) {
+    if (q.role !== 'leaf' || !q.cand) continue;
+    const d = alive(q.cand);
+    if (!d) { q.cand = null; q.squashing = false; continue; }
+    q.cand = d;
+    const ht = st.clock - q.c0;
+    if (ht > 0.4 && q.moved < 18) {
+      if (!q.squashing) { q.squashing = true; sfx.squish(0.5); }
+      d.squash = ht - 0.4;
+      d.vu *= 0.85; d.vv *= 0.85;
+      d.h += (-0.3 * smooth(0, 0.8, d.squash) - d.h) * Math.min(1, dt * 10); d.hv *= 0.85;
+    }
+  }
+}
+
+function startSpill() {
+  st.phase = 'spill'; st.pt = 0; st.tipM = 0;
+  const m = Math.hypot(st.Tu, st.Tv);
+  if (m > 1e-6) st.spillDir = [st.Tu / m, st.Tv / m];
+  else { const a = rand() * TAU; st.spillDir = [Math.cos(a), Math.sin(a)]; }
+  for (const d of drops) { d.nm = 0; d.squash = 0; }
+  st.sunTarget = 0.32; st.ending = 'spill';
+  sfx.whoosh();
+  discover('spill');
+}
+
+function finishRight() {
+  st.phase = 'play'; st.pt = 0; st.t = 0; st.right = 0; st.ending = null;
+  tilt.vx -= st.spillDir[0] * 0.8; tilt.vy -= st.spillDir[1] * 0.8;   // springs back up with a bounce
+  st.gathering = false; st.gather = 0; newRound();
+  sfx.tada([523, 659, 784, 1047], 0.1, 0.05);
+  st.emptyT = 0;
+}
+
+// ---- watering can ----
+const CAN_CAP = 0.9 * VREF;              // a full can holds a little less than one pearl
+function canLocal(lx, ly) {             // can-local point -> css px
+  const s = can.size, ca = Math.cos(can.ang), sa = Math.sin(can.ang);
+  const fx = can.flip ? -lx : lx;
+  return [can.x + (fx * ca - ly * sa) * s, can.y + (fx * sa + ly * ca) * s + can.dipK * s * 0.18];
+}
+function stepCan(dt) {
+  const held = can.held != null;
+  if (!held) {
+    can.x += (can.hx - can.x) * Math.min(1, dt * 6); can.y += (can.hy - can.y) * Math.min(1, dt * 6);
+    can.still = 0;
+  }
+  const sp = Math.hypot(can.x - can.lastX, can.y - can.lastY) / Math.max(dt, 1e-4);
+  can.lastX = can.x; can.lastY = can.y;
+  // where would the water land?
+  const rose = canLocal(-1.12, -0.42);
+  const landY = rose[1] + RCSS * 0.16;
+  const [lu, lv] = toLeaf(rose[0], landY);
+  const [bu, bv] = toLeaf(can.x, can.y + can.size * 0.3);
+  const overLeaf = Math.hypot(lu, lv) < 0.97 || Math.hypot(bu, bv) < 0.9;
+  let cup = null;
+  for (const c of cups) if (Math.hypot(can.x - c.x, can.y + can.size * 0.3 - c.y) < c.r * 1.7) cup = c;
+  can.still = held && sp < 90 ? can.still + dt : 0;
+  let angT = 0, dipT = 0;
+  const wasPouring = can.pouring;
+  can.pouring = false;
+  if (held && overLeaf) {
+    angT = -0.62;
+    if (can.ang < -0.35) {
+      if (can.water > 0.004) {
+        can.pouring = true;
+        can.pourAcc += dt * 26;
+        while (can.pourAcc >= 1) {
+          can.pourAcc -= 1;
+          const take = Math.min(can.water, 0.01);
+          can.water -= take;
+          if (take <= 0) break;
+          const j = (rand() - 0.5) * can.size * 0.12, R = canLocal(-1.12, -0.42);
+          stream.push({ x: R[0] + j, y: R[1] + (rand() - 0.5) * 6, vy: 60 + rand() * 60, ty: landY + (rand() - 0.5) * RCSS * 0.06 + j * 0.3, V: take * CAN_CAP, p: can.p.slice() });
+        }
+      } else {
+        // nothing left: a soft hollow sound and a couple of drips
+        can.emptyBeep -= dt;
+        if (can.emptyBeep <= 0) { sfx.hollow(); can.emptyBeep = 1.4; can.wig = 1; discover('dry'); }
+      }
+    }
+  } else if (held && cup && can.still > 0.15) {
+    // dipping into a colour cup: the can's water takes on its colour
+    dipT = 1;
+    if (can.dipK > 0.6) {
+      if (!can.inCup) { can.inCup = true; sfx.dip(cup.k); cup.slosh = 1; }
+      can.p[cup.k] = Math.min(3, can.p[cup.k] + dt * 0.9);
+      if (can.water < 0.3) can.water = Math.min(0.3, can.water + dt * 0.4);
+    }
+  } else if (held && !overLeaf && can.still > 0.25) {
+    // dipped into the pond: the can fills up (and any colour gets washed thinner)
+    dipT = 1;
+    if (can.dipK > 0.6 && can.water < 1) {
+      const w0 = can.water;
+      can.water = Math.min(1, can.water + dt * 0.6);
+      const k = w0 > 0 ? w0 / can.water : 0;
+      for (let i = 0; i < 3; i++) can.p[i] *= k;
+      can.glugT = (can.glugT || 0) - dt;
+      if (can.glugT <= 0) {
+        can.glugT = 0.32; sfx.glug();
+        const P = canLocal(0.05, 0.42);
+        addRipple(P[0] * SCALE, P[1] * SCALE, can.size * 0.4 * SCALE, null, 0.8);
+      }
+      if (rand() < dt * 18) { const P = canLocal(0.05 + (rand() - 0.5) * 0.3, -0.36); bubbles.push({ x: P[0], y: P[1], vy: -40 - rand() * 40, t: 0, r: 2 + rand() * 4 }); }
+    }
+  }
+  if (!cup) can.inCup = false;
+  if (wasPouring !== can.pouring) sfx.pour(can.pouring ? 1 : 0);
+  can.ang += (angT - can.ang) * Math.min(1, dt * 8);
+  can.dipK += (dipT - can.dipK) * Math.min(1, dt * 7);
+  can.wig = Math.max(0, can.wig - dt * 1.6);
+  // left alone after a while, the can gives a little hop to say "use me"
+  if (!held && st.idle > 9 && (st.phase === 'after' || st.L < 0.3 * VREF)) {
+    can.hopT = (can.hopT || 0) - dt;
+    if (can.hopT <= 0) { can.wig = 1; can.hopT = 6; cups[(rand() * 3) | 0].slosh = 1; }
+  }
+  for (const b of bubbles) { b.t += dt; b.y += b.vy * dt; }
+  if (bubbles.length) bubbles = bubbles.filter((b) => b.t < 0.6);
+}
+
+// water falling from the can's rose (screen space, css px)
+function stepStream(dt) {
+  if (!stream.length) return;
+  for (const q of stream) {
+    q.vy += 2600 * dt; q.y += q.vy * dt;
+    if (q.y >= q.ty) {
+      q.done = true;
+      const [u, v] = toLeaf(q.x, q.ty);
+      if (Math.hypot(u, v) < 0.97 && st.phase !== 'spill') {
+        landWater(u, v, q.V, q.p);
+      } else {
+        const X = q.x * SCALE, Y = (q.ty + RCSS * 0.25) * SCALE;
+        addRipple(X, Y, 6 * SCALE, null, 0.7);
+        const col = colOf(q.p);
+        if (col && rand() < 0.3) addInk(X, Y, 18 * SCALE, col.rgb);
+        sfx.plop(false);
+      }
+    }
+  }
+  stream = stream.filter((q) => !q.done);
+}
+
+function landWater(u, v, V, pig) {
+  const r = Math.hypot(u, v), lim = 0.9;
+  if (r > lim) { u *= lim / r; v *= lim / r; }
+  if (drops.length > 420) {
+    // plenty of beads already: add the water to the nearest one
+    let best = null, bd = 1e9;
+    for (const d of drops) { const q = Math.hypot(d.u - u, d.v - v); if (q < bd) { bd = q; best = d; } }
+    if (best) { merge(best, makeDrop(u, v, aOf(V), pig)); drops = drops.filter((d) => !d.dead); }
+  } else {
+    const d = makeDrop(u, v, aOf(V), pig);
+    d.z = 0.004; d.vz = -2.2 - rand();
+    drops.push(d);
+  }
+  st.round.poured += V;
+  wake();
+}
+
+// rain comes back when the leaf has (almost) no water left, so the game never stops
+function stepRain(dt) {
+  if (!st.rain) {
+    const ok = st.phase === 'play' && st.L < 0.3 * VREF && can.held == null && !stream.length && st.pourCool <= 0;
+    st.emptyT = ok ? st.emptyT + dt : 0;
+    if (st.emptyT > (st.touched ? 6 : 3)) {
+      const list = genRadii(Math.max(0.2 * VREF, VREF - st.L));
+      for (let i = list.length - 1; i > 0; i--) { const j = (rand() * (i + 1)) | 0; [list[i], list[j]] = [list[j], list[i]]; }
+      st.rain = { t: 0, dur: 3.4, list, n: 0, pond: 0 };
+      st.sunTarget = 0.16; st.emptyT = 0;
+    }
+    return;
+  }
+  const R = st.rain;
+  R.t += dt;
+  const want = Math.min(R.list.length, Math.floor(R.list.length * R.t / R.dur));
+  while (R.n < want) {
+    const r = R.list[R.n++];
+    const ang = rand() * TAU, rr = Math.sqrt(rand()) * (0.86 - r);
+    const d = makeDrop(Math.cos(ang) * rr, Math.sin(ang) * rr, r);
+    d.z = 0.9 + rand() * 0.8; d.vz = -2.4;
+    drops.push(d);
+  }
+  // and on the pond around the leaf
+  R.pond += dt * 14;
+  while (R.pond >= 1) {
+    R.pond -= 1;
+    addRipple(rand() * canvas.width, (0.1 + rand() * 0.9) * canvas.height, 4 * SCALE, null, 0.6);
+  }
+  can.water = Math.min(1, can.water + dt * 0.12);       // the rain fills the can, too
+  if (R.t > R.dur + 1.2) {
+    st.rain = null; st.sunTarget = 0.32; st.t = 0; st.gathering = false; st.gather = 0;
+    newRound();
+    discover('rain');
+  }
+}
+
+// drops that went over the edge fall into the pond
+function stepFallers(dt) {
+  for (const f of fallers) {
+    f.vh -= G * dt; f.u += f.vu * dt; f.v += f.vv * dt; f.h += f.vh * dt;
+    if (f.h <= -0.55) {
+      f.done = true;
+      const X = CX + f.u * RPX, Y = CY - (f.v * COSP - 0.55 * SINP) * RPX;
+      addRipple(X, Y, Math.max(4 * SCALE, f.a * RPX), f.col && f.col.s > 0.2 ? f.col.rgb : null, clamp(f.a * 25, 0.6, 2.4));
+      if (f.col && f.col.s > 0.25) addInk(X, Y, Math.max(14 * SCALE, f.a * RPX * 2.5), f.col.rgb);
+      sfx.plop(f.a > 0.06);
+    }
+  }
+  if (fallers.length) fallers = fallers.filter((f) => !f.done);
+  for (const r of ripples) r.t += dt;
+  if (ripples.length) ripples = ripples.filter((r) => r.t < r.life);
+  for (const k of inks) k.t += dt;
+  if (inks.length) inks = inks.filter((k) => k.t < 9);
 }
 
 function startPearl() {
   st.phase = 'pearl'; st.pt = 0; st.pearlAt = st.t; st.cycles++;
-  st.sunTarget = 1;
   const b = drops[0];
+  // what kind of pearl is it?
+  const Lr = b.V / VREF, kept = b.V / (b.V + st.round.lost);
+  const col = b.col && b.col.s > 0.3 ? b.col : null;
+  let kind;
+  if (Lr >= 1.45) kind = col ? 'jelly' : 'giant';
+  else if (col) kind = col.mud ? 'mud' : 'gem';
+  else if (kept >= 0.93 && st.t <= 31 && Lr >= 0.85) kind = 'great';
+  else if (kept >= 0.7 && Lr >= 0.6) kind = 'good';
+  else kind = 'poor';
+  st.ending = kind; st.endingAt = st.clock; st.round.done = true;
+  st.sunTarget = kind === 'poor' ? 0.62 : kind === 'mud' ? 0.8 : 1;
   excite(b, 0.3, 0.2); excite(b, 1.4, 0.12);
   b.hv += 3;
   st.glint = 0;
-  sfx.chime();
-  sparkTimes = [0.25, 0.7, 1.2, 1.7, 2.3, 3.1, 3.9, 4.8];
+  if (kind === 'great') { sfx.chime(); sfx.tada([2093, 2637, 3136, 4186], 0.11, 0.03); sparkTimes = [0.2, 0.45, 0.7, 1.0, 1.3, 1.6, 1.9, 2.3, 2.7, 3.1, 3.6, 4.1, 4.6, 5.2]; }
+  else if (kind === 'good') { sfx.chime(); sparkTimes = [0.25, 0.7, 1.2, 1.7, 2.3, 3.1, 3.9, 4.8]; }
+  else if (kind === 'poor') { sfx.tada([784, 659], 0.3, 0.05); sparkTimes = [0.6, 2.2, 4.0]; }
+  else if (kind === 'gem') { sfx.chime(); sfx.tada([1175, 1397, 1760], 0.14, 0.03); sparkTimes = [0.25, 0.6, 1.0, 1.5, 2.0, 2.6, 3.3, 4.0, 4.8, 5.5]; }
+  else if (kind === 'mud') { sfx.tada([392, 330, 262, 330, 392, 523], 0.13, 0.06); sparkTimes = [0.8, 2.0, 3.5, 5.0]; }
+  else { sfx.giant(); setTimeout(() => sfx.chime(), 600); b.hv += 5; excite(b, 0.9, 0.3); sparkTimes = [0.3, 0.6, 1.0, 1.4, 1.9, 2.4, 3.0, 3.6, 4.3, 5.0, 5.6];
+    // the heavy leaf bobs: rings spread on the pond all around it
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU; addRipple(CX + Math.cos(a) * RPX * 1.02, CY - (Math.sin(a) * COSP - 0.5 * SINP) * RPX, 12 * SCALE, null, 2.2); }
+  }
+  discover(kind, col ? col.rgb : null);
 }
 
-function splitBig() {
-  const b = drops[0];
+function splitBig(b) {
+  b = b || largest();
+  const whole = drops.length === 1 || st.phase === 'after';
   const rs = genRadii(b.V * 0.995);
-  drops = [];
+  drops = drops.filter((d) => d !== b);
   for (const r of rs) {
     const ang = rand() * TAU, off = Math.sqrt(rand()) * b.a * 0.75;
-    const d = makeDrop(b.u + Math.cos(ang) * off, b.v + Math.sin(ang) * off, r);
+    const d = makeDrop(b.u + Math.cos(ang) * off, b.v + Math.sin(ang) * off, r, b.p);
     const sp = 0.4 + rand() * 1.9, va = ang + (rand() - 0.5) * 0.8;
     d.vu = Math.cos(va) * sp; d.vv = Math.sin(va) * sp;
     d.z = 0.002; d.vz = 1.2 + rand() * 2.4; d.nm = 0.5;
     excite(d, rand() * TAU, 0.2);
     drops.push(d);
   }
-  st.phase = 'play'; st.t = 0; st.pt = 0; st.sunTarget = 0.32; st.taps = [];
-  st.V0 = b.V; st.gathering = false; st.gather = 0;
-  st.hint.next = st.clock + 8;
+  b.dead = true;
+  if (whole) {
+    st.phase = 'play'; st.t = 0; st.pt = 0; st.sunTarget = 0.32; st.taps = [];
+    st.V0 = totalVolume(); st.gathering = false; st.gather = 0; st.ending = null;
+    newRound();
+    st.hint.next = st.clock + 8;
+  } else { st.t = Math.min(st.t, 25); st.gathering = false; st.gather = 0; }
   sfx.splash();
+  discover('split', b.col ? b.col.rgb : null);
 }
+function newRound() { st.round = { lost: 0, flyT: [], poured: 0 }; }
 
 // ---- sparkles ----
 let sparkTimes = [];
@@ -1004,7 +1696,7 @@ function updateSparks(dt) {
   if (st.phase === 'pearl') {
     while (sparkTimes.length && st.pt >= sparkTimes[0]) {
       sparkTimes.shift();
-      const d = drops[0];
+      const d = largest();
       if (d) {
         const ang = Math.PI * (1.05 + rand() * 0.8);
         const onRim = rand() < 0.5;
@@ -1016,8 +1708,8 @@ function updateSparks(dt) {
       }
     }
     if (st.glint >= 0) st.glint += dt;
-  } else if (st.phase === 'after' && drops[0] && rand() < dt * 0.35) {
-    sparks.push({ d: drops[0], ox: -0.38, oy: -0.5, t: 0, life: 1.0, s: 0.35 + rand() * 0.3, rot: rand() * 0.6 });
+  } else if (st.phase === 'after' && drops.length && rand() < dt * (st.ending === 'poor' ? 0.12 : 0.35)) {
+    sparks.push({ d: largest(), ox: -0.38, oy: -0.5, t: 0, life: 1.0, s: 0.35 + rand() * 0.3, rot: rand() * 0.6 });
   }
   for (const s of sparks) s.t += dt;
   sparks = sparks.filter((s) => s.t < s.life && !s.d.dead);
@@ -1061,6 +1753,8 @@ function render() {
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'low';
   if (!SKIP.has('bg')) c.drawImage(bgCanvas, 0, 0);
   computeProjection();
+  drawPond(c);
+  drawFallers(c, true);
 
   // the leaf
   setLeafTransform(c);
@@ -1078,15 +1772,21 @@ function render() {
     d.key = d.fy;
   }
   if (!SKIP.has('shadows')) drawShadows(c);
-  if (st.pearl > 0.02 && drops.length === 1) drawHalo(c, drops[0]);
+  if (st.pearl > 0.02 && (st.phase === 'pearl' || st.phase === 'after') && drops.length) drawHalo(c, largest());
   drops.sort((p, q) => p.key - q.key);
   if (!SKIP.has('drops')) for (const d of drops) {
     if (d.hold > 0) continue;
     if (d.rx > 22 * SCALE) drawBigDrop(c, d);
     else drawSmallDrop(c, d);
   }
+  drawFallers(c, false);
+  drawStream(c);
   drawSparks(c);
+  drawCups(c);
+  drawCan(c);
+  drawCarried(c);
   drawHint(c);
+  drawFound(c);
   if (st.fade > 0) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = `rgba(6,14,12,${st.fade})`; c.fillRect(0, 0, canvas.width, canvas.height);
@@ -1149,7 +1849,8 @@ function drawShadows(c) {
     const L = d.a * TR * 1.25 * fl, Wd = d.a * TR * 0.85 * fl;
     c.globalAlpha = (0.22 + 0.6 * sun) / (fl * fl);
     c.setTransform(a * L, b * L, cc * Wd, dd * Wd, LA.a * X + LA.c * Y + LA.e, LA.b * X + LA.d * Y + LA.f);
-    c.drawImage(causticSprite, -0.5, -0.5, 1, 1);
+    // light through coloured water throws coloured light on the leaf
+    c.drawImage(d.col && d.col.s > 0.2 ? colGlow(d.col) : causticSprite, -0.5, -0.5, 1, 1);
   }
   c.globalCompositeOperation = 'source-over';
   c.globalAlpha = 1;
@@ -1158,18 +1859,29 @@ function drawShadows(c) {
 function drawHalo(c, d) {
   // light gathered by the pearl glows on the leaf around it, pulsing with its wobble
   const pul = 1 + 0.25 * Math.hypot(d.m[0], d.m[1]) * 4 + 0.15 * d.h;
-  const k = st.pearl * (0.55 + 0.45 * st.sun);
+  const k = st.pearl * (0.55 + 0.45 * st.sun) * (st.ending === 'poor' ? 0.5 : 1);
   const off = d.c * SHD[2] * 0.9;
   const u = d.u + SHD[0] * off, v = d.v + SHD[1] * off;
   const X = TC + u * TR, Y = TC - v * TR;
+  const col = d.col && d.col.s > 0.2 ? d.col : null;
   setLeafTransform(c);
   c.globalCompositeOperation = 'lighter';
-  const R1 = d.a * TR * 2.1 * pul;
-  c.globalAlpha = 0.16 * k;
-  c.drawImage(glowSprite, X - R1, Y - R1, R1 * 2, R1 * 2);
+  const R1 = Math.min(d.a, 0.3) * TR * 2.1 * pul;
+  c.globalAlpha = (col ? 0.3 : 0.16) * k;
+  c.drawImage(col ? colGlow(col) : glowSprite, X - R1, Y - R1, R1 * 2, R1 * 2);
   const R2 = d.a * TR * 0.75 * pul;
   c.globalAlpha = 0.35 * k;
-  c.drawImage(causticSprite, X - R2, Y - R2, R2 * 2, R2 * 2);
+  c.drawImage(col ? colGlow(col) : causticSprite, X - R2, Y - R2, R2 * 2, R2 * 2);
+  if (st.ending === 'great') {
+    // the best pearl: a faint rainbow ring of light around it on the leaf
+    const R = d.a * TR * (1.75 + 0.1 * Math.sin(st.clock * 1.7)) * pul, w = d.a * TR * 0.09;
+    const RB = ['255,90,90', '255,170,60', '255,240,90', '110,230,120', '90,170,255', '170,110,255'];
+    for (let i = 0; i < RB.length; i++) {
+      c.globalAlpha = 0.22 * k;
+      c.strokeStyle = `rgb(${RB[i]})`; c.lineWidth = w;
+      c.beginPath(); c.arc(X, Y, R + (i - 2.5) * w * 0.95, 0, TAU); c.stroke();
+    }
+  }
   c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
 }
 
@@ -1178,23 +1890,31 @@ function pickSprite(px) {
   return dropSprites[dropSprites.length - 1];
 }
 
+function pickFrom(chain, px) {
+  for (const s of chain) if (s.width >= px) return s;
+  return chain[chain.length - 1];
+}
 function drawSmallDrop(c, d) {
   const m = d.m, A = Math.hypot(m[0], m[1]);
   const spr = pickSprite(d.rx * 2.2);
+  const cs = d.col ? pickFrom(colSprites(d.col), d.rx * 2.2) : null;
   if (d.z > 0.004 && d.vz < -0.6) {
     // a falling drop is drawn a little stretched (motion)
     const s = 1 + Math.min(0.55, -d.vz * 0.14), w = 1 / Math.sqrt(s);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(spr, d.sx - d.rx * w, d.sy - d.ry * s, d.rx * 2 * w, d.ry * 2 * s);
+    if (cs) { c.globalAlpha = d.col.s; c.drawImage(cs, d.sx - d.rx * w, d.sy - d.ry * s, d.rx * 2 * w, d.ry * 2 * s); c.globalAlpha = 1; }
   } else if (A < 0.006) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(spr, d.sx - d.rx, d.sy - d.ry, d.rx * 2, d.ry * 2);
+    if (cs) { c.globalAlpha = d.col.s; c.drawImage(cs, d.sx - d.rx, d.sy - d.ry, d.rx * 2, d.ry * 2); c.globalAlpha = 1; }
   } else {
     const al = 0.5 * Math.atan2(m[1], m[0]), ca = Math.cos(al), sa = Math.sin(al);
     const p = 1 + A, q = 1 - A;
     const w00 = ca * ca * p + sa * sa * q, w01 = ca * sa * (p - q), w11 = sa * sa * p + ca * ca * q;
     c.setTransform(w00 * d.rx, w01 * d.rx, w01 * d.ry, w11 * d.ry, d.sx, d.sy);
     c.drawImage(spr, -1, -1, 2, 2);
+    if (cs) { c.globalAlpha = d.col.s; c.drawImage(cs, -1, -1, 2, 2); c.globalAlpha = 1; }
   }
 }
 
@@ -1236,13 +1956,48 @@ function drawBigDrop(c, d) {
     c.setTransform(w00 * rx, w01 * rx, w01 * ry, w11 * ry, sx, sy);
   }
   c.fillStyle = 'rgba(16,44,40,0.26)'; c.fillRect(-1.5, -1.5, 3, 3);
+  // coloured water (blending over a few seconds while a new colour swirls in)
+  let crgb = d.col ? d.col.rgb : null, cs = d.col ? d.col.s : 0;
+  if (d.swirl) {
+    const q = smooth(0.2, 2.6, d.swirl.t), o = d.swirl.old || crgb || d.swirl.rgb;
+    if (crgb) crgb = [lerp(o[0], crgb[0], q), lerp(o[1], crgb[1], q), lerp(o[2], crgb[2], q)];
+    cs = lerp(d.swirl.oldS, cs, q);
+  }
+  if (crgb && cs > 0.02) {
+    const k = 0.8 * cs;
+    c.globalCompositeOperation = 'multiply';
+    c.fillStyle = rgbStr([lerp(255, crgb[0], k), lerp(255, crgb[1], k), lerp(255, crgb[2], k)], 1);
+    c.fillRect(-1.5, -1.5, 3, 3);
+    c.globalCompositeOperation = 'source-over';
+    const g0 = c.createRadialGradient(0.1, 0.35, 0, 0, 0.1, 1.05);
+    g0.addColorStop(0, rgbStr([lerp(crgb[0], 255, 0.35), lerp(crgb[1], 255, 0.35), lerp(crgb[2], 255, 0.35)], 0.5 * cs));
+    g0.addColorStop(1, rgbStr(crgb, 0.18 * cs));
+    c.fillStyle = g0; c.fillRect(-1.5, -1.5, 3, 3);
+  }
+  if (d.swirl) {
+    // a ribbon of the new colour curls round inside before it blends
+    const sw = d.swirl, al = 1 - smooth(0.4, 2.8, sw.t);
+    c.save(); c.rotate(sw.ang + sw.t * 2.4); c.lineCap = 'round';
+    for (let arm = 0; arm < 2; arm++) {
+      for (let k = 0; k < 28; k++) {
+        const t0 = k / 28, t1 = (k + 1) / 28;
+        const sp = 0.25 + 0.75 * smooth(0, 1.4, sw.t);
+        const th0 = t0 * TAU * 1.3 + arm * Math.PI, th1 = t1 * TAU * 1.3 + arm * Math.PI;
+        c.strokeStyle = rgbStr(sw.rgb, 0.75 * al * (1 - t0 * 0.6));
+        c.lineWidth = 0.16 * (1 - t0 * 0.75) * (0.6 + 0.4 * sp);
+        c.beginPath(); c.moveTo(Math.cos(th0) * (0.06 + 0.78 * t0 * sp), Math.sin(th0) * (0.06 + 0.78 * t0 * sp));
+        c.lineTo(Math.cos(th1) * (0.06 + 0.78 * t1 * sp), Math.sin(th1) * (0.06 + 0.78 * t1 * sp)); c.stroke();
+      }
+    }
+    c.restore();
+  }
   // inverted sky: darker top, bright silver bottom
   let g = c.createLinearGradient(0, -1, 0, 1);
   g.addColorStop(0, 'rgba(8,26,24,0.42)'); g.addColorStop(0.45, 'rgba(10,30,28,0.05)');
   g.addColorStop(0.75, 'rgba(210,226,222,0.12)'); g.addColorStop(1, 'rgba(232,242,238,0.55)');
   c.fillStyle = g; c.fillRect(-1.5, -1.5, 3, 3);
   // silver band where light is totally reflected by the air film under the drop
-  const sil = 0.55 + 0.3 * pearl + 0.1 * sun;
+  const sil = (0.55 + 0.3 * pearl + 0.1 * sun) * (1 - 0.45 * cs);
   g = c.createRadialGradient(0, -0.06, 0, 0, 0.02, 1.0);
   g.addColorStop(0, 'rgba(220,232,230,0)'); g.addColorStop(0.55, 'rgba(220,232,230,0)');
   g.addColorStop(0.85, `rgba(214,228,226,${0.3 * sil})`); g.addColorStop(1, `rgba(230,240,238,${0.4 * sil})`);
@@ -1331,17 +2086,21 @@ function drawSparks(c) {
 }
 
 function drawHint(c) {
-  // a soft "ghost fingertip" that presses the leaf and slides along the edge
+  // a soft "ghost fingertip": slides along the edge (tilt the leaf), or presses the raised side of a tipped leaf
   const h = st.hint;
   if (h.alpha <= 0.01) return;
   c.setTransform(1, 0, 0, 1, 0, 0);
   const r = 32 * SCALE, A = h.alpha;
   const pos = (t) => {
+    if (h.mode === 'right') {
+      const u = -st.spillDir[0] * 0.62, v = -st.spillDir[1] * 0.62;
+      return [(CXCSS + u * RCSS) * SCALE, (CYCSS - v * RCSS * COSP) * SCALE];
+    }
     const ang = h.a0 + t * 0.62;
     return [(CXCSS + Math.cos(ang) * 0.66 * RCSS) * SCALE, (CYCSS - Math.sin(ang) * 0.66 * RCSS * COSP) * SCALE];
   };
   // fading trail
-  for (let k = 6; k >= 1; k--) {
+  if (h.mode !== 'right') for (let k = 6; k >= 1; k--) {
     const t = h.t - k * 0.07; if (t < 0.3) continue;
     const [x, y] = pos(t);
     c.globalAlpha = A * 0.12 * (1 - k / 7);
@@ -1349,7 +2108,8 @@ function drawHint(c) {
   }
   const [x, y] = pos(h.t);
   // press ripples
-  for (const t0 of [0.05, 0.35]) {
+  const presses = h.mode === 'right' ? [0.1, 0.9, 1.7] : [0.05, 0.35];
+  for (const t0 of presses) {
     const q = (h.t - t0) / 0.9;
     if (q > 0 && q < 1) {
       c.globalAlpha = A * 0.55 * (1 - q);
@@ -1365,6 +2125,217 @@ function drawHint(c) {
   c.globalAlpha = A * 0.9;
   c.lineWidth = 3 * SCALE; c.strokeStyle = '#ffffff'; c.stroke();
   c.globalAlpha = 1;
+}
+
+// ---- pond: colour clouds and rings ----
+function drawPond(c) {
+  if (!ripples.length && !inks.length) return;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  for (const k of inks) {
+    const R = k.r * (1 + 2.2 * smooth(0, 6, k.t)), a = 0.4 * (1 - smooth(3, 9, k.t)) * smooth(0, 0.3, k.t);
+    if (a < 0.01) continue;
+    c.save(); c.translate(k.x, k.y); c.scale(1, COSP * 0.9);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, rgbStr(k.rgb, a)); g.addColorStop(0.6, rgbStr(k.rgb, a * 0.55)); g.addColorStop(1, rgbStr(k.rgb, 0));
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fill();
+    c.restore();
+  }
+  for (const r of ripples) {
+    const q = r.t / r.life, R = r.r0 + q * (28 + 46 * q) * SCALE * r.k;
+    const a = Math.pow(1 - q, 1.5) * 0.5;
+    c.strokeStyle = r.rgb ? rgbStr(r.rgb, a) : `rgba(214,236,230,${a})`;
+    c.lineWidth = (0.6 + 1.8 * (1 - q)) * SCALE;
+    for (const f of [1, 0.6]) {
+      c.beginPath(); c.ellipse(r.x, r.y, R * f, R * f * COSP * 0.8, 0, 0, TAU); c.stroke();
+    }
+  }
+}
+
+function drawFallers(c, far) {
+  if (!fallers.length) return;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  for (const f of fallers) {
+    if ((f.v > 0.1) !== far) continue;
+    const X = CX + f.u * RPX, Y = CY - (f.v * COSP + f.h * SINP) * RPX;
+    const r = Math.max(1.5 * SCALE, f.a * RPX), s = 1 + Math.min(0.6, -f.vh * 0.12), w = 1 / Math.sqrt(s);
+    c.drawImage(pickSprite(r * 2.2), X - r * w, Y - r * s, r * 2 * w, r * 2 * s);
+    if (f.col) { c.globalAlpha = f.col.s; c.drawImage(pickFrom(colSprites(f.col), r * 2.2), X - r * w, Y - r * s, r * 2 * w, r * 2 * s); c.globalAlpha = 1; }
+  }
+}
+
+function drawStream(c) {
+  if (!stream.length) return;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  for (const q of stream) {
+    const r = aOf(q.V) * RPX * 0.85, X = q.x * SCALE, Y = q.y * SCALE, s = 1 + Math.min(0.7, q.vy * 0.0006);
+    c.drawImage(pickSprite(r * 2.2), X - r / s, Y - r * s, r * 2 / s, r * 2 * s);
+    if (q.col === undefined) q.col = colOf(q.p);
+    if (q.col) { c.globalAlpha = q.col.s; c.drawImage(pickFrom(colSprites(q.col), r * 2.2), X - r / s, Y - r * s, r * 2 / s, r * 2 * s); c.globalAlpha = 1; }
+  }
+}
+
+// ---- colour cups (morning-glory water in little glasses) ----
+function drawCups(c) {
+  for (const cp of cups) {
+    const r = cp.r * SCALE, x = cp.x * SCALE, y = cp.y * SCALE, col = POT_RGB[cp.k];
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    // soft shadow on the water
+    c.fillStyle = 'rgba(0,10,8,0.35)';
+    c.beginPath(); c.ellipse(x + r * 0.15, y + r * 0.95, r * 0.95, r * 0.3, 0, 0, TAU); c.fill();
+    const top = y - r * 0.95, bot = y + r * 0.9, wt = r * 0.82, wb = r * 0.62;
+    const glass = new Path2D();
+    glass.moveTo(x - wt, top); glass.lineTo(x - wb, bot); glass.quadraticCurveTo(x, bot + r * 0.18, x + wb, bot); glass.lineTo(x + wt, top); glass.closePath();
+    c.fillStyle = 'rgba(210,236,232,0.16)'; c.fill(glass);
+    // coloured water inside, its surface sloshing
+    const sl = cp.slosh * Math.sin(st.clock * 14) * 0.25;
+    const lv = top + r * 0.55, ww = lerp(wt, wb, 0.55 / 1.85);
+    c.save(); c.clip(glass);
+    const g = c.createLinearGradient(0, lv, 0, bot);
+    g.addColorStop(0, rgbStr(col, 0.92)); g.addColorStop(1, rgbStr([col[0] * 0.6, col[1] * 0.6, col[2] * 0.6], 0.95));
+    c.fillStyle = g;
+    c.beginPath(); c.moveTo(x - ww * 1.2, lv + sl * r); c.lineTo(x + ww * 1.2, lv - sl * r); c.lineTo(x + ww * 1.2, bot + r); c.lineTo(x - ww * 1.2, bot + r); c.fill();
+    c.restore();
+    c.fillStyle = rgbStr([lerp(col[0], 255, 0.45), lerp(col[1], 255, 0.45), lerp(col[2], 255, 0.45)], 0.9);
+    c.beginPath(); c.ellipse(x, lv, ww * 0.98, r * 0.13, -sl * 0.5, 0, TAU); c.fill();
+    // glass rim and shine
+    c.strokeStyle = 'rgba(235,250,246,0.7)'; c.lineWidth = 1.6 * SCALE; c.stroke(glass);
+    c.beginPath(); c.ellipse(x, top, wt, r * 0.16, 0, 0, TAU); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.45)';
+    c.beginPath(); c.moveTo(x - wt * 0.7, top + r * 0.2); c.lineTo(x - wb * 0.62, bot - r * 0.2); c.lineTo(x - wb * 0.42, bot - r * 0.2); c.lineTo(x - wt * 0.5, top + r * 0.2); c.fill();
+  }
+}
+
+// ---- the watering can ----
+function drawCan(c) {
+  const s = can.size * SCALE;
+  const hop = Math.sin(can.wig * Math.PI) * 0.18 * s;
+  const X = can.x * SCALE, Y = (can.y + can.dipK * can.size * 0.18) * SCALE - hop;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  if (can.held == null) {
+    c.fillStyle = 'rgba(0,10,8,0.35)';
+    c.beginPath(); c.ellipse(X + s * 0.08, can.y * SCALE + s * 0.42, s * 0.55, s * 0.14, 0, 0, TAU); c.fill();
+  } else if (can.dipK > 0.3) {
+    c.fillStyle = `rgba(200,230,224,${0.25 * can.dipK})`;
+    c.beginPath(); c.ellipse(X, Y + s * 0.3, s * 0.6, s * 0.16, 0, 0, TAU); c.fill();
+  }
+  const rot = can.ang + Math.sin(can.wig * 14) * 0.12 * can.wig;
+  c.setTransform(Math.cos(rot) * s, Math.sin(rot) * s, -Math.sin(rot) * s, Math.cos(rot) * s, X, Y);
+  const lw = 1 / s;
+  // spout + rose
+  let g = c.createLinearGradient(-1.1, -0.4, -0.4, 0.2);
+  g.addColorStop(0, '#5fae9f'); g.addColorStop(1, '#3f8478');
+  c.fillStyle = g;
+  c.beginPath(); c.moveTo(-0.42, 0.24); c.lineTo(-1.06, -0.36); c.lineTo(-1.1, -0.44); c.lineTo(-0.42, 0.02); c.closePath(); c.fill();
+  c.save(); c.translate(-1.13, -0.45); c.rotate(-0.75);
+  c.fillStyle = '#4c978a'; c.beginPath(); c.ellipse(0, 0, 0.07, 0.12, 0, 0, TAU); c.fill();
+  c.fillStyle = '#8fd6c8'; c.beginPath(); c.ellipse(-0.02, 0, 0.045, 0.1, 0, 0, TAU); c.fill();
+  c.fillStyle = 'rgba(30,70,64,0.8)';
+  for (const [a, b] of [[-0.02, -0.05], [-0.02, 0], [-0.02, 0.05], [-0.03, -0.025], [-0.03, 0.025]]) { c.beginPath(); c.arc(a, b, 0.009, 0, TAU); c.fill(); }
+  c.restore();
+  // handle
+  c.strokeStyle = '#3f8478'; c.lineWidth = 0.085; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(-0.12, -0.36); c.quadraticCurveTo(0.4, -0.95, 0.52, -0.08); c.stroke();
+  c.strokeStyle = 'rgba(190,240,230,0.5)'; c.lineWidth = 0.025;
+  c.beginPath(); c.moveTo(-0.1, -0.4); c.quadraticCurveTo(0.36, -0.9, 0.47, -0.12); c.stroke();
+  // body
+  g = c.createLinearGradient(-0.5, 0, 0.5, 0);
+  g.addColorStop(0, '#a6e3d6'); g.addColorStop(0.35, '#7cc8ba'); g.addColorStop(1, '#4b968a');
+  c.fillStyle = g;
+  c.beginPath();
+  c.moveTo(-0.42, -0.34); c.lineTo(0.42, -0.34); c.lineTo(0.48, 0.3); c.quadraticCurveTo(0.48, 0.4, 0.38, 0.4);
+  c.lineTo(-0.38, 0.4); c.quadraticCurveTo(-0.48, 0.4, -0.48, 0.3); c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(30,80,72,0.6)'; c.lineWidth = 2 * lw * SCALE; c.stroke();
+  // band and shine
+  c.fillStyle = 'rgba(255,255,255,0.32)';
+  c.beginPath(); c.moveTo(-0.33, -0.26); c.lineTo(-0.24, -0.26); c.lineTo(-0.28, 0.32); c.lineTo(-0.37, 0.32); c.fill();
+  c.fillStyle = 'rgba(40,100,90,0.35)'; c.fillRect(-0.45, 0.12, 0.92, 0.05);
+  // opening: shows the water inside (its colour and how full it is)
+  c.fillStyle = '#25524b'; c.beginPath(); c.ellipse(0, -0.34, 0.42, 0.085, 0, 0, TAU); c.fill();
+  if (can.water > 0.01) {
+    const wc = colOf(can.p), base = [150, 200, 214];
+    const col = wc ? [lerp(base[0], wc.rgb[0], wc.s), lerp(base[1], wc.rgb[1], wc.s), lerp(base[2], wc.rgb[2], wc.s)] : base;
+    const k = 0.35 + 0.65 * can.water;
+    c.fillStyle = rgbStr(col, 0.4 + 0.55 * can.water);
+    c.beginPath(); c.ellipse(0, -0.34 + 0.02 * (1 - can.water), 0.38 * k, 0.07 * k, 0, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.35)';
+    c.beginPath(); c.ellipse(-0.1 * k, -0.35, 0.12 * k, 0.02 * k, 0, 0, TAU); c.fill();
+  }
+  c.strokeStyle = '#3d867a'; c.lineWidth = 0.04;
+  c.beginPath(); c.ellipse(0, -0.34, 0.42, 0.085, 0, 0, TAU); c.stroke();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  // bubbles while it drinks
+  for (const b of bubbles) {
+    c.globalAlpha = 0.7 * (1 - b.t / 0.6);
+    c.strokeStyle = '#e6f6f2'; c.lineWidth = 1.2 * SCALE;
+    c.beginPath(); c.arc(b.x * SCALE, b.y * SCALE, b.r * SCALE, 0, TAU); c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+
+// a coloured bead carried on a fingertip from a cup
+function drawCarried(c) {
+  for (const p of pointers.values()) {
+    if (p.role !== 'bead') continue;
+    const col = colOf((() => { const q = [0, 0, 0]; q[p.k] = 30; return q; })());
+    const r = 0.034 * RPX, X = p.x * SCALE, Y = (p.y - 0.06 * RCSS) * SCALE;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(pickSprite(r * 2.2), X - r, Y - r, r * 2, r * 2);
+    c.globalAlpha = col.s; c.drawImage(pickFrom(colSprites(col), r * 2.2), X - r, Y - r, r * 2, r * 2); c.globalAlpha = 1;
+  }
+}
+
+// ---- the little row of things found so far (saved between visits) ----
+function iconCol(rgb) {
+  const key = 'i' + ((rgb[0] >> 4) << 8 | (rgb[1] >> 4) << 4 | (rgb[2] >> 4));
+  return { key, rgb, s: 1 };
+}
+function drawFound(c) {
+  const r = clamp(Math.min(W, H) * 0.011, 6, 11) * SCALE, step = r * 2.9;
+  const land = W > H * 1.08;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  ENDINGS.forEach((id, i) => {
+    const x = (land ? 20 * SCALE + r : 20 * SCALE + r + i * step), y = (land ? 20 * SCALE + r + i * step : 20 * SCALE + r);
+    const f = found[id];
+    if (!f) {
+      c.globalAlpha = 0.16; c.strokeStyle = '#e8f4ef'; c.lineWidth = 1.4 * SCALE;
+      c.beginPath(); c.arc(x, y, r * 0.7, 0, TAU); c.stroke(); c.globalAlpha = 1;
+      return;
+    }
+    const age = st.clock - (beadPop[id] ?? -9);
+    const pop = age >= 0 && age < 0.7 ? 1 + 0.7 * Math.sin(Math.PI * age / 0.7) : 1;
+    const R = r * pop;
+    const spr = (rr, xx, yy, col, sy) => {
+      const sp = pickSprite(rr * 2.2);
+      c.drawImage(sp, xx - rr, yy - rr * (sy || 1), rr * 2, rr * 2 * (sy || 1));
+      if (col) { c.drawImage(pickFrom(colSprites(iconCol(col)), rr * 2.2), xx - rr, yy - rr * (sy || 1), rr * 2, rr * 2 * (sy || 1)); }
+    };
+    const fc = f.c || [255, 96, 168];
+    c.strokeStyle = 'rgba(230,246,240,0.7)'; c.lineWidth = 1.3 * SCALE;
+    switch (id) {
+      case 'great': spr(R, x, y);
+        ['255,90,90', '255,220,80', '110,220,120', '100,160,255'].forEach((q, k) => { c.strokeStyle = `rgba(${q},0.8)`; c.beginPath(); c.arc(x, y, R * (1.25 + k * 0.12), 0, TAU); c.stroke(); }); break;
+      case 'good': spr(R, x, y); break;
+      case 'poor': spr(R * 0.55, x, y + R * 0.3); break;
+      case 'gem': spr(R, x, y, fc); break;
+      case 'mud': spr(R, x, y, [140, 104, 80]); break;
+      case 'giant': spr(R * 1.3, x, y); break;
+      case 'jelly': spr(R * 1.3, x, y, fc); break;
+      case 'spill':
+        c.save(); c.translate(x, y); c.rotate(0.5); c.fillStyle = '#5f9a6a'; c.beginPath(); c.ellipse(0, 0, R * 1.1, R * 0.45, 0, 0, TAU); c.fill(); c.restore();
+        spr(R * 0.35, x + R * 0.9, y + R * 0.9); break;
+      case 'scatter': spr(R * 0.4, x - R * 0.6, y - R * 0.3); spr(R * 0.35, x + R * 0.5, y - R * 0.5); spr(R * 0.45, x, y + R * 0.5); break;
+      case 'marble': spr(R, x, y); c.strokeStyle = rgbStr(fc, 0.95); c.lineWidth = R * 0.25;
+        c.beginPath(); c.arc(x, y, R * 0.45, 0.2, 3.6); c.stroke(); break;
+      case 'split': for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU; spr(R * 0.3, x + Math.cos(a) * R * 0.8, y + Math.sin(a) * R * 0.8); } break;
+      case 'bounce': spr(R * 0.75, x, y - R * 0.4); c.beginPath(); c.ellipse(x, y + R * 0.8, R * 0.8, R * 0.2, 0, 0, Math.PI); c.stroke(); break;
+      case 'squash': spr(R * 1.15, x, y + R * 0.2, null, 0.5); break;
+      case 'pond': c.strokeStyle = rgbStr(fc, 0.9); for (const q of [1, 0.55]) { c.beginPath(); c.ellipse(x, y, R * 1.1 * q, R * 0.5 * q, 0, 0, TAU); c.stroke(); } break;
+      case 'rain': for (let k = 0; k < 3; k++) { c.beginPath(); c.moveTo(x - R * 0.7 + k * R * 0.6, y - R); c.lineTo(x - R * 0.9 + k * R * 0.6, y - R * 0.2); c.stroke(); }
+        spr(R * 0.4, x, y + R * 0.55); break;
+      case 'dry': c.strokeStyle = 'rgba(160,214,204,0.85)'; c.lineWidth = 2 * SCALE; c.beginPath(); c.ellipse(x, y - R * 0.2, R * 0.8, R * 0.3, 0, 0, TAU); c.stroke();
+        spr(R * 0.25, x, y + R * 0.6); break;
+    }
+  });
 }
 
 function drawDebug(c) {
@@ -1420,9 +2391,17 @@ window.__f66 = {
   skip: SKIP,
   get drawMs() { return lastDrawMs; },
   get scale() { return SCALE; },
-  setPointer(x, y) { if (x == null) pointers.delete(999); else pointers.set(999, { x, y, x0: x, y0: y, t0: performance.now(), moved: 99 }); st.idle = 0; st.touched = true; },
+  setPointer(x, y) { if (x == null) pointers.delete(999); else pointers.set(999, { x, y, x0: x, y0: y, t0: performance.now(), c0: st.clock, moved: 99, role: 'leaf', cand: null }); st.idle = 0; st.touched = true; },
   tap(x, y) { tap(x, y); },
-  totalVolume,
+  // full pointer simulation (id, css px) for scripted play
+  down(id, x, y) { pointerDown(id, x, y); },
+  move(id, x, y) { pointerMove(id, x, y); },
+  up(id) { pointerUp(id, true); },
+  totalVolume, largest, can, cups, VREF,
+  get found() { return found; },
+  get fallers() { return fallers; }, get ripples() { return ripples; }, get stream() { return stream; },
+  resetFound() { found = {}; try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* */ } },
+  toLeafCss(u, v) { return [CXCSS + u * RCSS, CYCSS - v * RCSS * COSP]; },
 };
 
 // paint something dark immediately, build the heavy stuff on the next frame
