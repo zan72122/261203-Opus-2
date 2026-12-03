@@ -120,7 +120,7 @@
     G.bloom = 0; G.dim = 0; G.beamA = 0; G.bounceT = -9;
     G.zoom = G.zoomTo = 1;
     G.brush.vis = 0; G.brush.on = false;
-    G.tool = 'lac'; G.trayA = 0; G.st = null; G.suggest = 'lac'; G.touchedWork = false;
+    G.tool = 'lac'; G.trayA = 0; G.st = null; G.suggest = 'lac'; G.sugT = 0; G.sugRank = 0; G.touchedWork = false;
     G.beamCol = [255, 232, 192];
     G.log = [];
     if (!haze) { haze = F.mkCanvas(HZ, HZ); hazeG = haze.getContext('2d'); }
@@ -283,6 +283,7 @@
     if (p === 'joined') { A.join(); G.zoomTo = 1.15; G.zoomRate = 1.4; }
     if (p === 'work') {
       G.lastInput = G.t;
+      G.sugT = G.t;
       G.tool = 'lac';
       G.brush.tool = 'lac';
       G.brush.x = G.bc.x + G.R0 * 2.4;
@@ -655,7 +656,8 @@
       on: false, x: G.brush.x, y: G.brush.y, P: { demo: true, speed: 1, still: 0, doodle: null },
       dur: tray ? 3.1 : 2.4,
       // 一度でも自分で直し始めた子には、見せるだけ（結果は変えない）。長く触らないときだけ手伝う
-      ghost: G.touchedWork && G.t - G.lastTouch < 12,
+      // 同じ段階で長く止まっているときも手伝う
+      ghost: G.touchedWork && G.t - G.lastTouch < 12 && G.t - G.sugT < 25,
     };
   }
 
@@ -722,7 +724,9 @@
       B.x = active.x; B.y = active.y;
       B.tool = active.tool;
     } else {
-      if (!G.demo && idle > 3.5 && G.suggest !== 'wait' && G.st) G.demo = makeDemo(G.suggest);
+      // 長く同じ段階にいるときは、少し手を止めただけでも手本が出る
+      const wait0 = now - G.sugT > 25 ? 1.8 : 3.5;
+      if (!G.demo && idle > wait0 && G.suggest !== 'wait' && G.st) G.demo = makeDemo(G.suggest);
       if (G.demo) runDemo(G.demo, dt);
       else {
         B.on = false;
@@ -751,6 +755,9 @@
       const prev = G.suggest;
       G.st = st;
       G.suggest = Seam.suggest(st);
+      // いちばん先まで進んだ段階から、どれだけ経ったか（行ったり来たりでは戻さない）
+      const rank = { lac: 0, pow: 1, wait: 1, cloth: 2 }[G.suggest];
+      if (rank > G.sugRank) { G.sugRank = rank; G.sugT = now; }
       G.dryProg = G.suggest === 'wait' ? (st.unset > 0.08 ? 1 - st.unset / Math.max(0.01, st.gold) : 1 - st.wetShare) : 0;
       if (prev === 'wait' && G.suggest !== 'wait') { A.ready(); note('ready'); }
       if (!G.flashReady && st.pol >= 0.6 && st.gold >= 0.5) G.flashReady = now + 0.7;
