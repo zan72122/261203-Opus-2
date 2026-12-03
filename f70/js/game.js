@@ -28,7 +28,7 @@
     geo: null, tex: null, pieces: [], strands: [], cracks: [], chip: null, specks: [],
     paths: null, pathsDirty: true, pathsT: 0,
     fronts: [], parts: [], motes: [], sched: [],
-    lastInput: 0, lastGold: -9, lastChime: -9, maxD0: 1,
+    lastInput: 0, lastTouch: 0, lastGold: -9, lastChime: -9, maxD0: 1,
     brush: { x: 0, y: 0, vx: 0, tilt: 0, on: false, press: 0, vis: 0, tool: 'lac' },
     demo: null, hint: 0, hintPiece: null,
     tool: 'lac', colorIdx: 1, trayA: 0, suggest: 'lac', idle: 0, dryProg: 0, st: null, statT: 0,
@@ -655,7 +655,7 @@
       on: false, x: G.brush.x, y: G.brush.y, P: { demo: true, speed: 1, still: 0, doodle: null },
       dur: tray ? 3.1 : 2.4,
       // 一度でも自分で直し始めた子には、見せるだけ（結果は変えない）。長く触らないときだけ手伝う
-      ghost: G.touchedWork && G.t - G.lastInput < 12,
+      ghost: G.touchedWork && G.t - G.lastTouch < 12,
     };
   }
 
@@ -707,7 +707,7 @@
       active = P;
       const a = toBowl(P.px, P.py), b = toBowl(P.x, P.y);
       const dist = Math.hypot(b.x - a.x, b.y - a.y);
-      P.speed += (dist / Math.max(dt, 1e-3) - P.speed) * Math.min(1, dt * 10);
+      P.speed += (dist / Math.max(dt, G.realDt || dt, 1e-3) - P.speed) * Math.min(1, dt * 10);
       if (dist < 0.004) P.still += dt; else P.still = 0;
       applyTool(P.tool, a, b, P, dt);
       if ((P.tool === 'gold' || P.tool === 'color') && dist > 0) {
@@ -896,7 +896,7 @@
       moved: 0, speed: 0, still: 0, vx: 0, vy: 0, lastT: performance.now(), tool: G.tool, tray: false, doodle: null,
     };
     ptrs.set(e.pointerId, P);
-    G.lastInput = G.t;
+    G.lastInput = G.lastTouch = G.t;
     switch (G.phase) {
       case 'intro':
       case 'assemble': {
@@ -944,7 +944,7 @@
     P.lsx = e.clientX; P.lsy = e.clientY; P.lastT = tn;
     P.moved = Math.max(P.moved, Math.hypot(e.clientX - P.dx0, e.clientY - P.dy0));
     P.x = w.x; P.y = w.y;
-    G.lastInput = G.t;
+    G.lastInput = G.lastTouch = G.t;
     if ((G.phase === 'assemble' || G.phase === 'intro') && !P.tray) {
       const p = P.cand;
       if (!P.drag && P.onPiece && p && p.state === 'scattered' && P.moved > 14) {
@@ -960,7 +960,7 @@
     A.unlock();
     const P = ptrs.get(e.pointerId);
     ptrs.delete(e.pointerId);
-    G.lastInput = G.t;
+    G.lastInput = G.lastTouch = G.t;
     if (!P) return;
     if (G.phase === 'work' && !P.tray) Seam.lacRelease(P);
     if ((G.phase === 'assemble' || G.phase === 'intro') && !P.tray) {
@@ -1332,6 +1332,8 @@
     let dt = lastTs ? (ts - lastTs) / 1000 : 1 / 60;
     lastTs = ts;
     if (!(dt > 0)) dt = 1 / 60;
+    // 指の速さは実際の経過時間で測る（コマ落ちしたときに「速すぎ」と誤解しないように）
+    G.realDt = Math.min(0.25, dt);
     if (dt > 0.05) dt = 0.05;
     const t0 = performance.now();
     G.frameDt = dt;

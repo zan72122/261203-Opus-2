@@ -769,7 +769,7 @@
         const p = (s.pol[k] + s.pol[k + 1]) / 2;
         const polQ = p < 0.3 ? 0.72 : p < K.POL_OK ? 0.86 : p > 1.6 ? 0.8 : 1;
         const d = (s.dull[k] + s.dull[k + 1]) / 2;
-        q += l * amtQ * polQ * (1 - 0.45 * d);
+        q += l * amtQ * polQ * (1 - 0.6 * d);
         if (d > 0.5) dull += l;
         if (g < K.G_THIN) sparse += l;
         if (p >= K.POL_OK) pol += l;

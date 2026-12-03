@@ -300,7 +300,9 @@
     for (let i = 0; i < nL; i++) {
       const a = (i / nL) * TAU + rnd() * 0.8;
       const ci = e.c[i % e.c.length];
-      ctx.strokeStyle = css(C[ci === 5 ? 5 + i : ci].base);
+      const cc = C[ci === 5 ? 5 + i : ci].base;
+      // くすんだ器は、にごった色で
+      ctx.strokeStyle = e.b & 32 ? `rgb(${(cc[0] * 0.55 + 50) | 0},${(cc[1] * 0.5 + 40) | 0},${(cc[2] * 0.45 + 30) | 0})` : css(cc);
       ctx.lineWidth = e.b & 1 ? 2.8 : 1.5;
       ctx.setLineDash(e.b & 16 ? [1.5, 2.5] : []);
       ctx.beginPath();
