@@ -102,7 +102,7 @@
       lightAz: -0.7, fingerAz: 0, fingerOn: 0,
       restartA: 0, fade: 1, resetting: false, flash: 0, hintT: 0, afterTouched: false,
       st: { wide: 0, wideDir: 0, twist: 0, jig: 0 },
-      spawnClk: 0, seg: 0, lastLiftT: -9, yankT: -9, splashCd: 0,
+      spawnClk: 0, twR: 0, styleL: null, seg: 0, lastLiftT: -9, lowerT: -9, yankT: -9, splashCd: 0,
       vis: true, cLo: 0, cHi: 0,
       stuck: false, strain: 0, tugs: 0, tugArm: false, plate: null, plateScr: null,
       bare: false,
@@ -270,7 +270,7 @@
   function crustSector(a) { return ((Math.floor((a + Math.PI) / TAU * NSEC) % NSEC) + NSEC) % NSEC; }
 
   // ---------- 入力 ----------
-  var ptr = { id: -1, down: false, x: 0, y: 0, lx: 0, ly: 0, sx: 0, sy: 0, t0: 0, moved: 0, mode: '', lastMoveT: 0, lts: 0, ang: null, revT: -9, revTy: -9, lastSx: 0, lastSy: 0, idx: -1 };
+  var ptr = { id: -1, down: false, x: 0, y: 0, lx: 0, ly: 0, sx: 0, sy: 0, t0: 0, moved: 0, mode: '', lastMoveT: 0, lts: 0, ang: null, revT: -9, revTy: -9, lastSx: 0, lastSy: 0, idx: -1, segDx: 0, segDy: 0, segT0: 0, segX0: 0 };
   function potView() {
     return S.zoom < 0.25 && (S.phase === 'intro' || S.phase === 'cool' || S.phase === 'pull' || S.phase === 'return');
   }
@@ -365,6 +365,7 @@
     ptr.x = ptr.lx = ptr.sx = e.clientX; ptr.y = ptr.ly = ptr.sy = e.clientY;
     ptr.t0 = S.t; ptr.moved = 0; ptr.lastMoveT = S.t; ptr.lts = e.timeStamp; ptr.ang = null;
     ptr.lastSx = ptr.lastSy = 0; ptr.hist = [{ t: S.t, y: e.clientY }];
+    ptr.segDx = ptr.segDy = 0; ptr.segT0 = S.t; ptr.segX0 = e.clientX;
     S.idle = 0; S.touched = true;
     ptr.mode = pickMode(e.clientX, e.clientY);
     var w;
@@ -415,7 +416,7 @@
       case 'knob': if (!S.knob.ramped) knobTap(); S.knob.held = false; break;
       case 'dish': if (ptr.moved < 10) dishTap(); break;
       case 'spoon': spoonRelease(); break;
-      case 'lift': if (tap && S.phase === 'pull') liftTap(); break;
+      case 'lift': wideSeg(); if (tap && S.phase === 'pull') liftTap(); break;
       case 'crystal':
         if (S.after.mode === '' && tap) crystalTap(ptr.x, ptr.y);
         if (S.after.mode === 'polish') S.afterTouched = true;
@@ -462,40 +463,72 @@
 
   // --- わっか（引き上げ） ---
   function liftMove(dx, dy, vUp, x, y) {
-    var pxw = potCam.scale * Math.cos(potCam.pitch);
-    if (dy < 0) S.pend = Math.min(0.6, S.pend + (-dy) / pxw);
-    else if (dy > 0) S.pend = Math.max(-0.6, S.pend - dy / pxw);
-    if (vUp > 1.5 && S.phase === 'pull') S.yankT = S.t;
-    var st = S.st;
-    if (Math.abs(dx) > 1.3 * Math.abs(dy)) { st.wide += Math.abs(dx) / potCam.scale; st.wideDir += dx / potCam.scale; S.swingV += dx * 0.0015; }
-    var rc = S.ringScreen;
+    var pxw = potCam.scale * Math.cos(potCam.pitch), st = S.st;
+    // わっかのまわりをぐるぐる（ねじり）
+    var rc = S.ringScreen, da = 0;
     if (rc) {
       var ax = x - rc.x, ay = y - rc.y, d = hyp(ax, ay);
       if (d > rc.r * 1.1) {
         var a = Math.atan2(ay, ax);
         if (ptr.ang !== null) {
-          var da = a - ptr.ang;
+          da = a - ptr.ang;
           if (da > Math.PI) da -= TAU; if (da < -Math.PI) da += TAU;
-          if (Math.abs(da) < 0.6) { st.twist += da; S.spin -= da * 0.35; }
+          if (Math.abs(da) < 0.6) { st.twist += da; S.spin -= da * 0.35; S.twR += Math.abs(da); } else da = 0;
         }
         ptr.ang = a;
       } else ptr.ang = null;
     }
-    // ゆさゆさ（向きの切り返し）
+    // 上下：ぐるぐる回している間は、ほとんど上がり下がりしない
+    var kl = S.twR > 0.5 ? 0.15 : 1;
+    if (dy < 0) S.pend = Math.min(0.6, S.pend + (-dy) / pxw * kl);
+    else if (dy > 0) S.pend = Math.max(-0.6, S.pend - dy / pxw * kl);
+    if (vUp > 1.5 && S.phase === 'pull' && kl === 1) S.yankT = S.t;
+    // 横：ひと振りごとにまっすぐ横に動いたかを見る（ぐるぐるや小刻みは数えない）
+    ptr.segDx += Math.abs(dx); ptr.segDy += Math.abs(dy);
+    if (Math.abs(dx) > 1.3 * Math.abs(dy)) S.swingV += dx * 0.0015;
     var sx = Math.abs(dx) > 2.5 ? (dx > 0 ? 1 : -1) : 0;
-    if (sx && ptr.lastSx && sx !== ptr.lastSx) { if (S.t - ptr.revT < 0.35) { st.jig += 1; S.swingV += sx * 0.25; } ptr.revT = S.t; }
+    if (sx && ptr.lastSx && sx !== ptr.lastSx) {
+      wideSeg();
+      // ゆさゆさ（すばやい切り返し）
+      if (S.t - ptr.revT < 0.35) { st.jig += 1; S.swingV += sx * 0.25; }
+      ptr.revT = S.t;
+    }
     if (sx) ptr.lastSx = sx;
     var sy = Math.abs(dy) > 2.5 ? (dy > 0 ? 1 : -1) : 0;
     if (sy && ptr.lastSy && sy !== ptr.lastSy) { if (S.t - ptr.revTy < 0.35) st.jig += 1; ptr.revTy = S.t; }
     if (sy) ptr.lastSy = sy;
   }
+  function wideSeg() {
+    var sdx = ptr.segDx, sdy = ptr.segDy, dur = S.t - ptr.segT0;
+    if (sdx > 40 && sdx > 2.2 * sdy && dur > 0.2 && S.twR < 0.5) {
+      S.st.wide += sdx / potCam.scale; S.st.wideDir += (ptr.x > ptr.segX0 ? 1 : -1) * sdx / potCam.scale;
+    }
+    ptr.segDx = ptr.segDy = 0; ptr.segT0 = S.t; ptr.segX0 = ptr.x;
+  }
   function liftTap() { S.pend = Math.min(0.6, S.pend + 0.16); sfx('click'); }
+  // すくい方は一度決まると、別のすくい方をするまで続く
   function curStyle() {
-    var st = S.st;
-    if (st.jig >= 3) return 'cluster';
-    if (Math.abs(st.twist) >= 4.0) return 'spiral';
-    if (st.wide >= 1.2) return 'wide';
-    return 'normal';
+    var st = S.st, sNow = null;
+    if (st.jig >= 3) sNow = 'cluster';
+    else if (Math.abs(st.twist) >= 4.0) sNow = 'spiral';
+    else if (st.wide >= 1.2) sNow = 'wide';
+    if (sNow) {
+      // 決まったすくい方以外のたまりは消す（ぐるぐるの横成分などで切りかわらないように）
+      if (sNow === 'cluster') { st.twist = Math.min(Math.abs(st.twist), 2) * (st.twist < 0 ? -1 : 1); st.wide = Math.min(st.wide, 0.5); }
+      else if (sNow === 'spiral') st.wide = Math.min(st.wide, 0.5);
+      if (sNow !== S.styleL) { S.styleL = sNow; if (S.phase === 'pull' || S.phase === 'return') styleFx(sNow); }
+    }
+    return S.styleL || 'normal';
+  }
+  // すくい方が変わった合図：わっかのまわりに小さな光（形のちがいが目で分かるように）
+  function styleFx(sn) {
+    var r = S.ringScreen; if (!r) return;
+    var col = sn === 'spiral' ? [190, 150, 255] : sn === 'wide' ? [120, 210, 255] : [255, 200, 120];
+    for (var k = 0; k < 10; k++) {
+      var a = k / 10 * TAU;
+      S.sfxP.push({ type: 'spark', x: r.x + Math.cos(a) * r.r * 1.2, y: r.y + Math.sin(a) * r.r * 1.2, vx: Math.cos(a) * 90, vy: Math.sin(a) * 90, g: 0, age: 0, life: 0.6, size: 5, col: col });
+    }
+    sfx('tink');
   }
 
   // --- スプーン ---
@@ -563,6 +596,27 @@
       if (d.flowerOn) d.burst = 1;
       sfx('swish');
     } else sfx('tink', 0);
+  }
+  // こんろの上で、画面の中に見えていて、つまみ・小皿に重ならない場所をさがす
+  function spotOk(x, y) {
+    var q = F.proj(potCam, x, y, POT.stoveZ), m = Math.max(48, Math.min(W, H) * 0.06);
+    if (q[0] < m || q[0] > W - m || q[1] < m || q[1] > H - m) return false;
+    if (hyp(q[0] - UI.knob.x, q[1] - UI.knob.y) < UI.knob.r + 46) return false;
+    if (hyp(q[0] - UI.dish.x, q[1] - UI.dish.y) < UI.dish.r + 46) return false;
+    for (var i = 0; i < S.puddles.length; i++) if (!S.puddles[i].hop && hyp(S.puddles[i].x - x, S.puddles[i].y - y) < 0.42) return false;
+    return true;
+  }
+  function stoveSpot(ang, pr) {
+    for (var k = 0; k < 40; k++) {
+      var da = (k >> 2) * 0.16 * ((k & 1) ? -1 : 1), rr = pr * (1 - 0.06 * ((k >> 1) & 1));
+      var a = ang + da;
+      if (a > -0.1) a = -0.1; if (a < -Math.PI + 0.1) a = -Math.PI + 0.1;   // 手前側だけ
+      var x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      if (rr >= POT.Ro * 1.08 && spotOk(x, y)) return [x, y];
+    }
+    // 見つからないとき：鍋のすぐ横
+    var sx = Math.cos(ang) < 0 ? -1 : 1;
+    return [sx * POT.Ro * 1.2, -POT.Ro * 0.25];
   }
   function hopPuddle(i) {
     var p = S.puddles[i];
@@ -717,7 +771,7 @@
     for (i = 0; i < NSEC; i++) sum += S.crust[i];
     S.fz = sum / NSEC;
     // 膜はだんだん厚くなる（熱いほど早い）。結晶が通るあいだ、真ん中はかき乱されて育ちにくい
-    var fr = 0.004 + 0.03 * S.T;
+    var fr = 0.003 + 0.021 * S.T;
     var near = (S.phase === 'pull' || S.phase === 'return') && S.h > 0.25;
     for (j = 0; j < FG; j++) for (i = 0; i < FG; i++) {
       var r2 = cellR2(i, j);
@@ -754,8 +808,8 @@
       var sp = S.spills[i];
       sp.p += dt / 0.9;
       if (sp.p >= 1) {
-        var pr = POT.Ro * 1.32;
-        S.puddles.push({ x: Math.cos(sp.ang) * pr, y: Math.sin(sp.ang) * pr, z: POT.stoveZ, r: sp.r * 1.6, t0: S.t });
+        var spot = stoveSpot(sp.ang, POT.Ro * 1.32);
+        S.puddles.push({ x: spot[0], y: spot[1], z: POT.stoveZ, r: sp.r * 1.6, t0: S.t });
         S.spills.splice(i, 1);
         discover('puddle'); sfx('plop', -1);
       }
@@ -765,9 +819,8 @@
       var d = S.flyDrops[i];
       d.vz -= 9.8 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
       if (d.z <= POT.stoveZ + 0.02 && d.vz < 0) {
-        var rr2 = hyp(d.x, d.y);
-        if (rr2 < POT.Ro * 1.25) { var kx = POT.Ro * 1.25 / Math.max(0.01, rr2); d.x *= kx; d.y *= kx; }
-        S.puddles.push({ x: d.x, y: d.y, z: POT.stoveZ, r: d.r * 1.8, t0: S.t });
+        var spot2 = stoveSpot(Math.atan2(d.y, d.x), Math.max(POT.Ro * 1.25, hyp(d.x, d.y)));
+        S.puddles.push({ x: spot2[0], y: spot2[1], z: POT.stoveZ, r: d.r * 1.8, t0: S.t });
         S.flyDrops.splice(i, 1);
         discover('puddle'); sfx('plop', -1);
       }
@@ -819,6 +872,7 @@
         return true;
       }
     };
+    if (st === 'spiral') o.bound = 2.7;
     if (st === 'wide') {
       // 指を動かした向き（画面の左右）に近い結晶の軸へ広げる
       var w = [0.7, 0.7, 0.7, 0.7, 0.05, 0.3], best = 0, bv = -1e9, sgn = S.st.wideDir >= 0 ? 1 : -1;
@@ -843,7 +897,7 @@
     if (c.dips > 0) tA += 35 + 20 * Math.min(3, c.dips);
     if (S.t - S.yankT < 1.2) tA -= 55;
     c.tA = tA; c.seg = S.seg;
-    c.cloud = clamp((filmCenter() - 0.28) / 0.45, 0, 1);
+    c.cloud = clamp((filmCenter() - 0.3) / 0.42, 0, 1);
     if (S.plate) c.cloud = Math.min(1, c.cloud + 0.25);
   }
 
@@ -884,7 +938,8 @@
         c.emerged = true; c.emergeT = S.t; emergeColor(c);
         if (S.phase === 'pull') addRipple((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.6, 0.8);
       } else if (c.emerged && c.wz0 < L - 0.08) {
-        c.emerged = false; c.dips++;
+        c.emerged = false;
+        if (S.t - S.lowerT < 0.6 && S.t - c.emergeT > 0.8) c.dips++;   // じぶんで沈めたときだけ「もう一度ひたした」
       }
       if (c.emerged) { if (c.ox < 0.14) c.ox = Math.max(c.ox, 0.14 * (1 - Math.exp(-(S.t - c.emergeT) / 2.6))); }
       else c.ox = Math.max(0, c.ox - dt * 0.8);
@@ -906,7 +961,7 @@
     // 何も付いていない針金は、しばらくすると自分で液にもどる
     if (S.bare && !ptr.down && S.idle > 2.5 && S.T < 0.82) step = Math.min(step, -0.5 * dt);
     // 固まって抜けない：引くと「ぐっ」とつっぱる
-    if (S.stuck && step > 0) { S.strain = Math.min(1.05, S.strain + step * 2.4); step = 0; }
+    if (S.stuck && step > 0) { S.strain = Math.min(1.05, S.strain + step * 1.25); step = 0; }
     else S.strain = Math.max(0, S.strain - dt * 1.3);
     var prev = S.h;
     S.h = clamp(S.h + step, 0, HMAX);
@@ -914,7 +969,7 @@
     if (dh > 0.0004) {
       if (S.t - S.lastLiftT > 0.8 && anyEmerged()) S.seg++;
       S.lastLiftT = S.t; S.everPulled = true;
-    }
+    } else if (dh < -0.0004) S.lowerT = S.t;
     S.swingV += dh * 3.5 * (Math.sin(S.t * 2.3) > 0 ? 1 : -1);
     S.splashCd -= dt;
     if (dh / dt > 0.8 && S.splashCd <= 0 && S.vis && S.cLo < POT.L + 0.35) { spawnSplash(); S.splashCd = 1.4; }
@@ -1008,7 +1063,7 @@
 
   function startReturn() {
     setPhase('return');
-    sfx('swish');
+    sfx('swish'); S.styleL = null; S.st.wide = S.st.twist = S.st.jig = 0;
     S.fire = 0; S.heat = 0; S.T = 0.5; frontDirty = true;
     for (var i = 0; i < NSEC; i++) S.crust[i] = 0.02 + 0.02 * Math.max(0, S.crustN[i]);
     for (i = 0; i < S.film.length; i++) S.film[i] = 0.12 + 0.03 * Math.random();
@@ -1028,6 +1083,7 @@
     // 指の動きの名残（数秒で消える）
     var dec = Math.exp(-dt / 2.2), st = S.st;
     st.wide *= dec; st.wideDir *= dec; st.twist *= Math.exp(-dt / 2.5); st.jig *= dec;
+    S.twR *= Math.exp(-dt / 0.3);
     // 熱い液面のゆらぎ（対流）：ときどき小さな波紋
     if (S.T > 0.85 && Math.random() < dt * (S.T > 0.95 ? 1.6 : 0.8)) {
       var ra = Math.random() * 6.283, rr = Math.sqrt(Math.random()) * POT.Ri * 0.75;
@@ -1046,7 +1102,7 @@
       if (S.pt > 2.9) setPhase('pull');
     } else if (S.phase === 'pull') {
       updateCrystal(dt);
-      S.stuck = S.fz >= 0.8 && S.vis && S.cLo < POT.L - 0.02;
+      S.stuck = S.fz >= 0.8 && S.vis && S.cLo < POT.L - 0.02 && (S.stuck || S.h < 0.45);
       updateLift(dt);
       if (S.strain > 0.35 && !S.tugArm) { S.tugArm = true; S.tugs++; sfx('stretch'); for (i = 0; i < 3; i++) crumbFx((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.2, 1); }
       if (S.strain < 0.12) S.tugArm = false;
@@ -1778,14 +1834,14 @@
     if (A.iconsA > 0) {
       var list = F.KIND_LIST, n = list.length;
       var gap = Math.min(W * 0.92 / n, 70), s = Math.min(gap * 0.36, 22);
-      var x0 = W / 2 - gap * (n - 1) / 2, y0 = Math.max(s * 2, H * 0.045);
+      var x0 = W / 2 - gap * (n - 1) / 2, y0 = Math.max(s * 2.3, H * 0.06);
       g.save(); g.globalAlpha = A.iconsA * 0.95;
       for (i = 0; i < n; i++) {
         var kd = list[i], x = x0 + i * gap, now = !!S.kinds[kd], seen = !!store.seen[kd];
         var sc = 1;
         if (now && S.newKinds[kd]) { var ta = S.pt - 1.2 - i * 0.05; sc = 1 + 0.35 * Math.max(0, Math.sin(Math.min(Math.PI, ta * 4))) + 0.08 * Math.sin(S.t * 4); }
         if (now) {
-          g.fillStyle = 'rgba(255,236,180,0.16)'; g.beginPath(); g.arc(x, y0, s * 1.55 * sc, 0, TAU); g.fill();
+          g.fillStyle = 'rgba(255,236,180,0.16)'; g.beginPath(); g.arc(x, y0, s * 1.45 * Math.min(sc, 1.12), 0, TAU); g.fill();
         }
         F.drawKind(g, kd, x, y0, s * sc, seen, S.t);
         if (now && S.newKinds[kd]) { g.save(); g.globalCompositeOperation = 'lighter'; F.smallStar(g, x + s * 1.1, y0 - s * 1.1, s * 0.45 * (0.8 + 0.2 * Math.sin(S.t * 6))); g.restore(); }
@@ -1898,6 +1954,7 @@
     render: render,
     potCam: function () { return potCam; }, cam: function () { return cam; },
     proj: function (x, y, z) { return F.proj(potCam, x, y, z); },
+    spawnTest: function (st) { var o = spawnOpts(st, crystalXform(false)), why = { okFail: 0, calls: 0 }, ok0 = o.ok; o.ok = function (a, b) { why.calls++; var r = ok0(a, b); if (!r) why.okFail++; return r; }; var nc = F.addCube(S.X, o); if (nc) F.removeCube(S.X, nc); return { made: !!nc, why: why, seed: S.X.cubes[0] && { cF: S.X.cubes[0].cF, R: S.X.cubes[0].R, s: S.X.cubes[0].s, lo: S.X.cubes[0].lo } }; },
     info: function () {
       return { phase: S.phase, t: +S.t.toFixed(2), h: +S.h.toFixed(3), T: +S.T.toFixed(3), fz: +S.fz.toFixed(3), fire: S.fire, n: S.X.cubes.length, mass: +mass().toFixed(3), rel: +growth().rel.toFixed(2), n5: growth().n, size: sizeClass(), cloud: +cloudAvg().toFixed(3), film: +filmCenter().toFixed(3), grade: S.grade, kinds: Object.keys(S.kinds), stuck: S.stuck, bare: S.bare, plate: !!S.plate, style: curStyle(), seg: S.seg, puddles: S.puddles.length, dish: S.dish.skims, extent: +S.extent.toFixed(2) };
     }

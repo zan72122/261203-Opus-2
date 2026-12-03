@@ -242,26 +242,31 @@ var F58 = window.F58 || (window.F58 = {});
   // ---------- 固まり（縁から伸びる、四角い小さな結晶の集まり） ----------
   F58.makeCrustTex = function (tw, th) {
     var c = document.createElement('canvas');
-    c.width = Math.max(16, Math.round(tw)); c.height = Math.max(16, Math.round(th));
+    var W = Math.max(32, Math.min(512, Math.round(tw))), H = Math.max(16, Math.min(512, Math.round(th)));
+    c.width = W; c.height = H;
     var g = c.getContext('2d');
-    var W = c.width, H = c.height, sy = H / W;
-    // つやの消えた灰色の地に、ごく浅い四角い段（固まりはじめのビスマス）
-    var bg = g.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, '#74777c'); bg.addColorStop(0.5, '#7e8186'); bg.addColorStop(1, '#717479');
-    g.fillStyle = bg; g.fillRect(0, 0, W, H);
-    var rnd = F58.rng(77);
-    for (var i = 0; i < 34; i++) {
-      var s = W * (0.04 + rnd() * 0.08), x = rnd() * W, y = rnd() * H, v = rnd();
-      var tint = rnd() < 0.18 ? filmCol(30 + rnd() * 140, 0.16, 1.0) : null;
+    // つやの消えた灰色の地：ゆるいまだら（固まりはじめのビスマス）
+    var img = g.createImageData(W, H), d = img.data, n2 = F58.makeNoise(53);
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+      var u = x / W, v = y / H;
+      var a = n2(u * 4, v * 4, 4) * 0.55 + n2(u * 9 + 5, v * 9, 9) * 0.3 + n2(u * 22, v * 22 + 7, 22) * 0.15;
+      var gv = 104 + a * 34;
+      var i4 = (y * W + x) * 4;
+      d[i4] = gv; d[i4 + 1] = gv + 2; d[i4 + 2] = gv + 6; d[i4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // ところどころ、ごく浅い四角い段（数は少なく、うすく）
+    var rnd = F58.rng(77), sy = H / W;
+    for (var i = 0; i < 9; i++) {
+      var s = W * (0.05 + rnd() * 0.07), x0 = rnd() * W, y0 = rnd() * H;
+      var tint = rnd() < 0.35 ? filmCol(60 + rnd() * 120, 0.1, 1.0) : null;
       for (var ox = -1; ox <= 1; ox++) for (var oy = -1; oy <= 1; oy++) {
-        var px = x + ox * W, py = y + oy * H;
+        var px = x0 + ox * W, py = y0 + oy * H;
         if (px + s < 0 || px - s > W || py + s * sy < 0 || py - s * sy > H) continue;
-        g.fillStyle = v < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
-        g.fillRect(px - s, py - s * sy, s * 2, s * 2 * sy);
-        g.strokeStyle = 'rgba(30,30,35,0.22)'; g.lineWidth = 1;
+        g.strokeStyle = 'rgba(40,40,46,0.13)'; g.lineWidth = 1;
         g.strokeRect(px - s * 0.6, py - s * 0.6 * sy, s * 1.2, s * 1.2 * sy);
-        g.strokeStyle = 'rgba(255,255,255,0.1)';
-        g.strokeRect(px - s * 0.28, py - s * 0.28 * sy, s * 0.56, s * 0.56 * sy);
+        g.strokeStyle = 'rgba(255,255,255,0.07)';
+        g.strokeRect(px - s * 0.3, py - s * 0.3 * sy, s * 0.6, s * 0.6 * sy);
         if (tint) { g.fillStyle = tint; g.fillRect(px - s * 0.6, py - s * 0.6 * sy, s * 1.2, s * 1.2 * sy); }
       }
     }

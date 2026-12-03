@@ -120,7 +120,10 @@ var F58 = window.F58 || (window.F58 = {});
           dir = SIDE_RING[k];
           if (o.twistDir < 0 && dir >= 2) dir = dir ^ 1; // 逆回り（y を反転）
         } else {
+          // 鎖が切れたら：種か、らせんの段のどれかから、また回りはじめる
           P = cs[0];
+          if (tr >= 4) { var sp = []; for (i = 0; i < cs.length; i++) if (cs[i].spiralIdx >= 0 && cs[i].s > 0.8 && (!o.parentOk || o.parentOk(cs[i]))) sp.push(cs[i]); if (sp.length && rnd() < 0.7) P = sp[(rnd() * sp.length) | 0]; }
+          if (P.s < 0.8) continue;
           dir = tr < 4 ? (o.twistDir < 0 ? [0, 3, 1, 2][tr] : [0, 2, 1, 3][tr]) : (rnd() * 4) | 0;
         }
       } else {
@@ -140,7 +143,7 @@ var F58 = window.F58 || (window.F58 = {});
       if (!P || P.R < Math.min(pMin, 0.2)) continue;
       var axis = dir >> 1, sg = (dir & 1) ? -1 : 1;
       var R = Math.max(minR, P.R * (rMul[0] + rnd() * (rMul[1] - rMul[0])));
-      if (style === 'spiral') R = Math.max(0.3, Math.min(R, 0.62));
+      if (style === 'spiral') R = Math.max(0.3, Math.min(R, 0.55));
       var Rv = [R, R, R];
       if (rnd() < (o.elong === undefined ? 0.4 : o.elong)) { var ea = (rnd() * 3) | 0; Rv[ea] = R * (1.15 + rnd() * 0.45); }
       var cF = [P.cF[0], P.cF[1], P.cF[2]];
@@ -152,7 +155,7 @@ var F58 = window.F58 || (window.F58 = {});
         if (oa === 2 && style === 'wide') {
           cF[2] = P.cF[2] + (rnd() < 0.65 ? 1 : -1) * Math.abs(PR - CR);          // 上か下の面をそろえて平たく
         } else if (oa === 2 && style === 'spiral') {
-          cF[2] = P.cF[2] + (PR - CR) - CR * (0.75 + rnd() * 0.35);              // 一段ずつ下りる
+          cF[2] = P.cF[2] + (PR - CR) - CR * (0.4 + rnd() * 0.25);               // 一段ずつ下りる
         } else if (style === 'spiral') {
           var toC = cs[0].cF[oa] - P.cF[oa];
           cF[oa] = P.cF[oa] + (toC >= 0 ? 1 : -1) * Math.abs(PR - CR);           // 種の側にそろえる（輪になる）
@@ -465,7 +468,7 @@ var F58 = window.F58 || (window.F58 = {});
       CX = cube._sx; CY = cube._sy; CZ = cube._wz;
       clipOn = cube._clip; clip2On = cube._clip2;
       var oxf = cube.ox, tAd = cube.tA || 0;
-      gCloud = gMir ? 0 : (cube.cloud || 0);
+      gCloud = gMir ? 0 : 0.84 * (cube.cloud || 0);
       var eps = 0.65 / (R * pxPerUnit);
       var bigEnough = R * s * pxPerUnit > 22;
       for (var f = 0; f < 6; f++) {
