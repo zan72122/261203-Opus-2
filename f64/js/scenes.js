@@ -85,7 +85,9 @@
     L.vatRatio = L.vatRY / L.vatRX;
     L.liqDY = L.vatRY * 0.3;
     L.dipSc = Math.min(H * 0.36, (L.vatRX * 0.72) / (0.14 * 1.04));
-    L.dipTopY = Math.max(L.railY + H * 0.1, H * 0.215);
+    // ろうそくは槽のすぐ上に吊るす（縦長画面でも間延びしないように）
+    L.dipTopY = Math.max(H * 0.2, L.cabTop - L.dipSc * F.CE - H * 0.075);
+    L.railY = Math.max(H * 0.1, L.dipTopY - L.dipSc * 0.1 - H * 0.075);
     L.dotY = H * 0.045;
     L.dotR = Math.max(7, L.m * 0.016);
     L.dotGap = L.dotR * 3.1;
@@ -95,7 +97,8 @@
     L.peelCx = W * 0.5;
     L.tableY = L.peelTopY + L.peelSc * F.CE + H * 0.07;
     // 余韻
-    L.finTable = H * 0.69;
+    L.port = H > W * 1.1;
+    L.finTable = L.port ? H * 0.56 : H * 0.69;
     L.btnR = Math.max(34, L.m * 0.055);
     L.btnX = W - L.btnR * 1.75;
     L.btnY = H - L.btnR * 1.75;
@@ -713,7 +716,7 @@
 
   const BT = { s: 1, ox: 0, oy: 0 };
   function bt() {
-    BT.s = F.DPR;
+    BT.s = F.TDPR;
     return BT;
   }
   F.bt = bt;
@@ -931,9 +934,11 @@
     addRipple(n) {
       for (let k = 0; k < n; k++) this.ripples.push({ x: this.x, vat: this.vat, r: 0, life: -k * 0.18, dur: 0.9, w: 1 });
     },
+    drawBG(gb) {
+      gb.drawImage(F.getBG('dip'), 0, 0, L.W, L.H);
+    },
     draw(g) {
       const W = L.W, H = L.H;
-      g.drawImage(F.getBG('dip'), 0, 0, W, H);
       const t = this.time;
       // 槽のゆらめき・選択の光
       for (let i = 0; i < 7; i++) {
@@ -990,7 +995,7 @@
       }
       const v = { cx, topY, sc, rot: 0, wickTop: hookY };
       F.renderCandle(g, cd, v, bt());
-      g.setTransform(F.DPR, 0, 0, F.DPR, 0, 0);
+      g.setTransform(F.TDPR, 0, 0, F.TDPR, 0, 0);
       // 吊り下がる滴
       if (this.hang > 0.05 && !inVat) {
         const by = this.bottomY() + sc * 0.004;
@@ -1195,6 +1200,7 @@
       if (this.phase === 'zoom') {
         this.pt += dt / 1.3;
         this.swing0 *= Math.pow(0.05, dt);
+        F.bgDirty = true; // 背景を切り替え中
         if (this.pt >= 1) {
           this.pt = 0;
           this.phase = 'trim';
@@ -1324,18 +1330,21 @@
         if (this.pt >= 1) F.go('finale', { cd });
       }
     },
+    drawBG(gb) {
+      const W = L.W, H = L.H;
+      if (this.phase === 'zoom') {
+        const e = F.easeInOut(this.pt);
+        if (F.bg.dip) gb.drawImage(F.getBG('dip'), 0, 0, W, H);
+        gb.globalAlpha = e;
+        gb.drawImage(F.getBG('peel'), 0, 0, W, H);
+        gb.globalAlpha = 1;
+      } else {
+        gb.drawImage(F.getBG('peel'), 0, 0, W, H);
+      }
+    },
     draw(g) {
       const W = L.W, H = L.H;
       const cd = this.cd;
-      if (this.phase === 'zoom') {
-        const e = F.easeInOut(this.pt);
-        if (F.bg.dip) g.drawImage(F.getBG('dip'), 0, 0, W, H);
-        g.globalAlpha = e;
-        g.drawImage(F.getBG('peel'), 0, 0, W, H);
-        g.globalAlpha = 1;
-      } else {
-        g.drawImage(F.getBG('peel'), 0, 0, W, H);
-      }
       const v = this.view();
       // 机の上の影
       const bl = F.getBlob();
@@ -1383,7 +1392,7 @@
       v.wickTop = hookY;
       cd.burnt = false;
       F.renderCandle(g, cd, v, bt());
-      g.setTransform(F.DPR, 0, 0, F.DPR, 0, 0);
+      g.setTransform(F.TDPR, 0, 0, F.TDPR, 0, 0);
       g.restore();
       // 底を切るナイフ
       if (this.phase === 'trim') {
@@ -1483,16 +1492,18 @@
       this.btnA = 0;
       this.idle = 0;
       this.sparks = [];
+      this.baked = false; // 全部灯ったら、ろうそく・映り込み・壁の明かりを下層に焼き込む
       this.layoutItems();
     },
     layoutItems() {
       const W = L.W, H = L.H;
-      const heroSc = Math.min(H * 0.42, W * 0.3);
+      const heroSc = L.port ? Math.min(H * 0.34, W * 0.38) : Math.min(H * 0.42, W * 0.3);
       const xs = [0.12, 0.31, 0.5, 0.69, 0.88];
+      const b0 = L.port ? 0.72 : 0.85, b1 = L.port ? 0.675 : 0.8, b2 = L.port ? 0.645 : 0.765;
       for (const it of this.items) {
         const k = it.k;
         const sc = it.hero ? heroSc : heroSc * (k === 1 || k === 3 ? 0.8 : 0.7);
-        const base = it.hero ? H * 0.85 : H * (k === 1 || k === 3 ? 0.8 : 0.765);
+        const base = H * (it.hero ? b0 : k === 1 || k === 3 ? b1 : b2);
         it.sc = sc;
         it.x = W * xs[k];
         it.sp = F.candleSprite(it.cd, sc, F.DPR, 0.35 + k * 0.9);
@@ -1509,6 +1520,7 @@
     },
     resize() {
       this.layoutItems();
+      for (const it of this.items) if (it.lit > 0) it.lit = 1;
     },
     onDown(x, y) {
       this.idle = 0;
@@ -1558,11 +1570,26 @@
         F.sparks.add(this.sparks, h.x + (Math.random() - 0.5) * h.sc * 0.6, h.top + h.sp.baseY - h.sc * Math.random() * 0.8, 1, L.m * 0.15, null);
       }
       F.sparks.upd(this.sparks, dt);
+      if (!this.baked && this.t > 3.6) {
+        let all = true;
+        for (const it of this.items) if (it.lit < 1 || it.bob > 0) all = false;
+        if (all) {
+          this.baked = true;
+          F.bgDirty = true;
+        }
+      }
+    },
+    drawBG(gb) {
+      gb.drawImage(F.getBG('finale'), 0, 0, L.W, L.H);
+      if (this.baked) this.drawStatic(gb, true);
     },
     draw(g) {
+      if (!this.baked) this.drawStatic(g, false);
+      this.drawLive(g);
+    },
+    drawStatic(g, baked) {
       const W = L.W, H = L.H;
-      g.drawImage(F.getBG('finale'), 0, 0, W, H);
-      const t = this.t;
+      const t = baked ? 0 : this.t;
       // 壁を照らす灯り
       g.save();
       g.globalCompositeOperation = 'lighter';
@@ -1585,11 +1612,12 @@
         g.restore();
       }
       // 映り込みを机の色でぼかす
-      const lg = g.createLinearGradient(0, H * 0.78, 0, H);
+      const ry0 = L.finTable + (H - L.finTable) * 0.3;
+      const lg = g.createLinearGradient(0, ry0, 0, H);
       lg.addColorStop(0, 'rgba(30,18,10,0)');
       lg.addColorStop(1, 'rgba(20,12,7,0.85)');
       g.fillStyle = lg;
-      g.fillRect(0, H * 0.78, W, H * 0.22);
+      g.fillRect(0, ry0, W, H - ry0);
       // ろうそく
       for (const it of this.drawOrder) {
         const sp = it.sp;
@@ -1597,7 +1625,10 @@
         if (it.hero && it.bob > 0) dy = -Math.sin(it.bob * Math.PI) * H * 0.02;
         g.drawImage(sp.canvas, it.left, it.top + dy, sp.w, sp.h);
       }
-      // 炎
+    },
+    drawLive(g) {
+      const t = this.t;
+      // 炎のまわりの明かり（小さくゆらぐ）
       for (const it of this.drawOrder) {
         if (it.lit <= 0) continue;
         const k = F.easeOutBack(it.lit, 2.2);

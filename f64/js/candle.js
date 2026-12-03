@@ -678,10 +678,20 @@
     const has = cd.tex && cd.petals.length;
     if (has) {
       buildQuads(cd, v);
+      // 本体の後ろに完全に隠れる小片は描かない
+      const hx0 = v.cx - v.sc * cd.Rvis * 0.96, hx1 = v.cx + v.sc * cd.Rvis * 0.96;
+      const hy0 = v.topY + v.sc * (domeH(cd) + 0.01), hy1 = v.topY + v.sc * CE * 0.98;
       for (let k = 0; k < nq; k++) {
         const q = quads[k];
-        if (q.z < 0) backList.push(q);
-        else frontList.push(q);
+        if (q.z < 0) {
+          if (
+            q.x00 > hx0 && q.x00 < hx1 && q.x01 > hx0 && q.x01 < hx1 &&
+            q.x10 > hx0 && q.x10 < hx1 && q.x11 > hx0 && q.x11 < hx1 &&
+            q.y00 > hy0 && q.y00 < hy1 && q.y01 > hy0 && q.y01 < hy1 &&
+            q.y10 > hy0 && q.y10 < hy1 && q.y11 > hy0 && q.y11 < hy1
+          ) continue;
+          backList.push(q);
+        } else frontList.push(q);
       }
       backList.sort(byDepth);
       frontList.sort(byDepth);
@@ -697,7 +707,7 @@
       drawQuadList(g, frontList, bt);
       g.setTransform(bt.s, 0, 0, bt.s, bt.ox, bt.oy);
     }
-    return nq;
+    return backList.length + frontList.length;
   };
 
   // 表面上の点（ナイフ位置など）
