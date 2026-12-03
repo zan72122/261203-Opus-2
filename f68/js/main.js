@@ -11,10 +11,10 @@
 
   // 光：昼下がり → 夕方
   var LIGHT0 = { az: Math.atan2(-0.6, -0.8), elev: 0.54, sun: [0.84, 0.82, 0.77], sky: [0.56, 0.575, 0.62], shade: [150, 158, 186] };
-  var LIGHT1 = { az: Math.atan2(-0.2, -0.98), elev: 0.34, sun: [1.0, 0.8, 0.58], sky: [0.5, 0.5, 0.58], shade: [140, 136, 170] };
+  var LIGHT1 = { az: Math.atan2(-0.2, -0.98), elev: 0.32, sun: [1.45, 1.1, 0.6], sky: [0.36, 0.37, 0.47], shade: [112, 124, 168] };
   var NOTES = [587.3, 659.3, 784.0, 880.0, 987.8, 1174.7];
 
-  var L, G, sand, island, rocks, band, RK, leafSp, canopy, dcv, dctx, glints, vignette, REST;
+  var L, G, sand, island, rocks, band, RK, leafSp, canopy, glints, vignette, REST;
   var leaves = [], ripples = [];
   var S = {
     phase: 'play', T: 0, phaseT: 0, firstTouch: -1, lastInput: 0, pending: -1,
@@ -81,27 +81,87 @@
     island.sp.cursor = 0; island.relight(S.light, island.sp.h);
     rocks.sp.cursor = 0; rocks.relight(S.light, rocks.sp.h);
     rocks.buildShadow(S.light);
+    recolorCanopy(S.light.shade);
   }
 
-  // ---------------- 木漏れ日（左上の木の影）とガラスのきらめき ----------------
+  // ---------------- 木漏れ日（左上のもみじの木の影）とガラスのきらめき ----------------
+  // 葉の層を高さ別に3枚の影マスクとして作り、太陽の向き・高さに合わせて別々にずらす（視差で模様が移ろう）
   function setupCanopy() {
     var rnd = U.rng(seed + 99), Sm = L.S;
-    canopy = { blobs: [], cx: -0.42 * Sm, cy: -0.36 * Sm, h: 0.25 * Sm, R: 0.6 * Sm };
-    for (var c = 0; c < 34; c++) {
-      var a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 0.48 * Sm;
-      var ccx = Math.cos(a) * r, ccy = Math.sin(a) * r * 0.85, cr = Sm * (0.03 + rnd() * 0.035);
-      var nl = 6 + ((rnd() * 7) | 0);
-      for (var i = 0; i < nl; i++) {
-        var a2 = rnd() * Math.PI * 2, r2 = Math.sqrt(rnd()) * cr;
-        var rx = Sm * (0.011 + rnd() * 0.017);
-        canopy.blobs.push({
-          x: ccx + Math.cos(a2) * r2, y: ccy + Math.sin(a2) * r2, rx: rx, ry: rx * (0.45 + rnd() * 0.4), rot: rnd() * 3,
-          ph: c * 1.7 + rnd() * 0.8, w: 0.55 + (c % 5) * 0.12, amp: Sm * (0.002 + rnd() * 0.004)
-        });
+    canopy = { cx: -0.40 * Sm, cy: -0.34 * Sm, layers: [], col: null, recolT: 0 };
+    var specs = [{ h: 0.20, q: 1.5, a: 0.9 }, { h: 0.25, q: 1.9, a: 0.85 }, { h: 0.30, q: 2.4, a: 0.8 }];
+    var half = 0.62 * Sm;
+    canopy.lim = 0.56 * Sm;
+    for (var li = 0; li < specs.length; li++) {
+      var sp = specs[li], q = sp.q;
+      var n = Math.ceil(2 * half / q);
+      var c = U.makeCanvas(n, n), x = c.getContext('2d');
+      x.setTransform(1 / q, 0, 0, 1 / q, n / 2, n / 2);
+      x.fillStyle = '#000'; x.strokeStyle = '#000'; x.lineCap = 'round'; x.lineJoin = 'round';
+      // 枝：幹（中心）から放射状にのび、先で分かれる
+      var nb = 5 + ((rnd() * 3) | 0), a0 = rnd() * 6.28;
+      for (var b = 0; b < nb; b++) {
+        var ang = a0 + b * 6.28 / nb + (rnd() - 0.5) * 0.6;
+        growBranch(x, rnd, 0, 0, ang, Sm * (0.40 + rnd() * 0.08), Sm * 0.0065, 0, Sm);
+      }
+      canopy.layers.push({ cv: c, ctx: x, n: n, q: q, half: half, h: sp.h * Sm, a: sp.a,
+        w: 0.5 + li * 0.17 + rnd() * 0.1, ph: rnd() * 6.28, amp: Sm * (0.0025 + li * 0.0012) });
+    }
+    recolorCanopy(LIGHT0.shade);
+  }
+
+  // 枝を一本描き、節ごとに葉のかたまりをつけ、先で二股に分かれる
+  function growBranch(x, rnd, px, py, ang, len, wid, depth, Sm) {
+    var steps = 6, seg = len / steps, curl = (rnd() - 0.5) * 0.25;
+    for (var i = 0; i < steps; i++) {
+      ang += curl + (rnd() - 0.5) * 0.35;
+      var nx = px + Math.cos(ang) * seg, ny = py + Math.sin(ang) * seg;
+      if (Math.hypot(nx, ny) > canopy.lim) return;
+      x.lineWidth = Math.max(Sm * 0.0012, wid * (1 - i / steps * 0.5));
+      x.beginPath(); x.moveTo(px, py); x.lineTo(nx, ny); x.stroke();
+      px = nx; py = ny;
+      // 幹に近いところは葉がうすく、外側ほどこんもり
+      var rr = Math.hypot(px, py) / (Sm * 0.45);
+      var nLeaf = Math.round((1 + rr * 5) * (0.6 + rnd() * 0.8));
+      for (var j = 0; j < nLeaf; j++) {
+        var la = ang + (rnd() - 0.5) * 2.6, ld = Sm * (0.008 + rnd() * 0.03);
+        var lx = px + Math.cos(la) * ld, ly = py + Math.sin(la) * ld;
+        if (Math.hypot(lx, ly) > canopy.lim) continue;
+        x.lineWidth = Sm * 0.0011;
+        x.beginPath(); x.moveTo(px, py); x.lineTo(lx, ly); x.stroke();
+        mapleLeaf(x, lx, ly, Sm * (0.008 + rnd() * 0.006), la + Math.PI / 2 + (rnd() - 0.5) * 0.8);
+      }
+      if (depth < 2 && i >= 2 && rnd() < 0.42) {
+        growBranch(x, rnd, px, py, ang + (rnd() < 0.5 ? -1 : 1) * (0.45 + rnd() * 0.5), len * (0.45 + rnd() * 0.2), wid * 0.6, depth + 1, Sm);
       }
     }
-    dcv = U.makeCanvas(Math.ceil(L.W / 4), Math.ceil(L.H / 4));
-    dctx = dcv.getContext('2d');
+  }
+
+  // もみじの葉の影（5〜7裂の星形）
+  function mapleLeaf(x, cx, cy, r, rot) {
+    var lob = [-2.2, -1.25, -0.55, 0, 0.55, 1.25, 2.2], ln = [0.45, 0.82, 0.95, 1.0, 0.95, 0.82, 0.45];
+    x.beginPath();
+    x.moveTo(cx + Math.cos(rot + Math.PI) * r * 0.15, cy + Math.sin(rot + Math.PI) * r * 0.15);
+    for (var i = 0; i < lob.length; i++) {
+      var a = rot - Math.PI / 2 + lob[i], va = a - (i === 0 ? 0.4 : (lob[i] - lob[i - 1]) * 0.5);
+      x.lineTo(cx + Math.cos(va) * r * 0.36, cy + Math.sin(va) * r * 0.36);
+      x.lineTo(cx + Math.cos(a - 0.12) * r * ln[i] * 0.8, cy + Math.sin(a - 0.12) * r * ln[i] * 0.8);
+      x.lineTo(cx + Math.cos(a) * r * ln[i], cy + Math.sin(a) * r * ln[i]);
+      x.lineTo(cx + Math.cos(a + 0.12) * r * ln[i] * 0.8, cy + Math.sin(a + 0.12) * r * ln[i] * 0.8);
+    }
+    x.closePath(); x.fill();
+  }
+
+  function recolorCanopy(sh) {
+    var col = 'rgb(' + (sh[0] | 0) + ',' + (sh[1] | 0) + ',' + (sh[2] | 0) + ')';
+    for (var i = 0; i < canopy.layers.length; i++) {
+      var ly = canopy.layers[i];
+      ly.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ly.ctx.globalCompositeOperation = 'source-in';
+      ly.ctx.fillStyle = col; ly.ctx.fillRect(0, 0, ly.n, ly.n);
+      ly.ctx.globalCompositeOperation = 'source-over';
+    }
+    canopy.col = sh.slice();
   }
 
   function setupGlints() {
@@ -422,6 +482,12 @@
     rocks.relight(S.light, Math.ceil(rocks.sp.h / 16));
     S.shadowT += dt;
     if (S.shadowT > 0.3) { S.shadowT = 0; rocks.buildShadow(S.light); }
+    canopy.recolT += dt;
+    if (canopy.recolT > 1) {
+      canopy.recolT = 0;
+      var c = canopy.col, d = S.light.shade;
+      if (Math.abs(c[0] - d[0]) + Math.abs(c[1] - d[1]) + Math.abs(c[2] - d[2]) > 3) recolorCanopy(d);
+    }
     S.restartA = U.smooth(9, 11, S.calmT);
     if (S.calmT > S.nextLeaf) {
       S.nextLeaf = S.calmT + 9 + Math.random() * 7;
@@ -620,29 +686,20 @@
   }
 
   function drawCanopy() {
-    var k = L.k, q = 4;
-    var sv = shadowVec(canopy.h);
-    var cx = canopy.cx + sv[0], cy = canopy.cy + sv[1], R = canopy.R;
-    var x0 = Math.max(0, cx - R), y0 = Math.max(0, cy - R), x1 = Math.min(L.W, cx + R), y1 = Math.min(L.H, cy + R);
-    if (x1 <= x0 || y1 <= y0) return;
-    var X0 = Math.floor(x0 / q), Y0 = Math.floor(y0 / q), X1 = Math.min(dcv.width, Math.ceil(x1 / q)), Y1 = Math.min(dcv.height, Math.ceil(y1 / q));
-    dctx.setTransform(1, 0, 0, 1, 0, 0);
-    dctx.fillStyle = '#fff'; dctx.fillRect(X0, Y0, X1 - X0, Y1 - Y0);
-    dctx.setTransform(1 / q, 0, 0, 1 / q, 0, 0);
-    var sh = S.light.shade;
-    var m = 0.5 - 0.06 * S.lightU;
-    dctx.fillStyle = 'rgb(' + ((255 - (255 - sh[0]) * m) | 0) + ',' + ((255 - (255 - sh[1]) * m) | 0) + ',' + ((255 - (255 - sh[2]) * m) | 0) + ')';
-    dctx.beginPath();
-    for (var i = 0; i < canopy.blobs.length; i++) {
-      var b = canopy.blobs[i];
-      var sw = Math.sin(S.T * b.w + b.ph) * b.amp, sw2 = Math.cos(S.T * b.w * 0.7 + b.ph) * b.amp * 0.6;
-      var bx = cx + b.x + sw, by = cy + b.y + sw2;
-      dctx.moveTo(bx + b.rx * Math.cos(b.rot), by + b.rx * Math.sin(b.rot));
-      dctx.ellipse(bx, by, b.rx, b.ry, b.rot, 0, Math.PI * 2);
-    }
-    dctx.fill();
+    var k = L.k, W = L.W, H = L.H;
     ctx.globalCompositeOperation = 'multiply';
-    ctx.drawImage(dcv, X0, Y0, X1 - X0, Y1 - Y0, X0 * q * k, Y0 * q * k, (X1 - X0) * q * k, (Y1 - Y0) * q * k);
+    for (var i = 0; i < canopy.layers.length; i++) {
+      var ly = canopy.layers[i], sv = shadowVec(ly.h), t = S.T * ly.w + ly.ph;
+      var ox = canopy.cx + sv[0] - ly.half + Math.sin(t) * ly.amp + Math.sin(t * 2.7) * ly.amp * 0.3;
+      var oy = canopy.cy + sv[1] - ly.half + Math.cos(t * 0.8) * ly.amp * 0.6;
+      // 画面に重なる部分だけを描く
+      var x0 = Math.max(0, ox), y0 = Math.max(0, oy), x1 = Math.min(W, ox + 2 * ly.half), y1 = Math.min(H, oy + 2 * ly.half);
+      if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+      var sx = (x0 - ox) / ly.q, sy = (y0 - oy) / ly.q, sw = (x1 - x0) / ly.q, sh = (y1 - y0) / ly.q;
+      ctx.globalAlpha = ly.a;
+      ctx.drawImage(ly.cv, sx, sy, sw, sh, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k);
+    }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
 
