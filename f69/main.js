@@ -105,6 +105,10 @@ const SHK = 1 / 6;
 // light and shade of the folds of the hanging cloth: another small canvas, smoothed by CSS upscaling
 const sdc = document.getElementById('shade');
 const sdg = sdc.getContext('2d');
+// the swatch board (見本帳): a small canvas of its own between the background and the shadows
+const bkc = document.createElement('canvas');
+bkc.style.position = 'fixed';
+document.body.insertBefore(bkc, shc);
 const SDK = 1 / 3;
 let shadeDirty = false;
 const qs = new URLSearchParams(location.search);
@@ -1734,8 +1738,10 @@ function updateMishaps(dt) {
   S.hintA = clamp(S.hintA + (show ? dt * 2.5 : -dt * 5), 0, 1);
   if (ft && idle > 14) { autoFix(); S.lastInput = S.T - 10; }
 }
+function handDone() { return S.rows.length >= S.handTarget || S.pt >= 42; }
 function updateHand(dt) {
   const idle = S.T - S.lastInput;
+  if (handDone()) S.queue = 0;
   if (S.queue > 0 && !busy() && !blocked() && !S.weft.on) { S.queue--; startPass(0.42, { hurried: true, tangle: S.queueTangle }); S.queueTangle = false; }
   if (idle > 6.5 && !busy() && !S.weft.on && !blocked() && !S.broken && S.yarn > 0) { startPass(1.0); S.lastInput = S.T - 3.2; }
   if (S.yarn <= 0 && idle > 4.5 && !busy() && !S.weft.on && !pendingSwap()) autoRefill();
@@ -1744,7 +1750,7 @@ function updateHand(dt) {
     const p = S.ptr[id];
     if (p.kind === 'ball' && !p.long && p.moved < 18 && S.T - p.t > 0.65) { p.long = true; rainbowYarn(); }
   }
-  const want = S.rows.length >= S.handTarget || S.pt >= 42;
+  const want = handDone();
   const stuck = blocked() || !!S.broken;
   if (want && stuck && S.pt >= 50) autoFix();
   if (S.pt >= 42 && S.sh.drag) releaseDrag();
@@ -2311,15 +2317,19 @@ function buildBoard() {
       for (let j = 0; j < 3; j++) { const fx = x + cw * (j + 0.5) / 3; g.beginPath(); g.moveTo(fx, y0 + 2 + ch); g.lineTo(fx, y0 + ch + cw * 0.3); g.stroke(); }
     });
   }
-  A.board = { c, x: B.x - pad, y: B.y - pad, w, h };
+  // the board lives on its own small canvas element: the compositor shows it, no per-frame cost
+  bkc.width = c.width; bkc.height = c.height;
+  bkc.getContext('2d').drawImage(c, 0, 0);
+  bkc.style.left = (B.x - pad) + 'px'; bkc.style.top = (B.y - pad) + 'px';
+  bkc.style.width = w + 'px'; bkc.style.height = h + 'px';
+  A.board = { x: B.x - pad, y: B.y - pad, w, h };
   A.boardDirty = false;
 }
+let boardOp = -1;
 function drawBoard() {
   if (A.boardDirty || !A.board) buildBoard();
-  const b = A.board;
-  ctx.globalAlpha = S.phase === 'reset' ? 1 - sstep(S.pt / 0.6) : 1;
-  ctx.drawImage(b.c, b.x, b.y, b.w, b.h);
-  ctx.globalAlpha = 1;
+  const op = S.phase === 'reset' ? Math.round((1 - sstep(S.pt / 0.6)) * 20) / 20 : 1;
+  if (op !== boardOp) { boardOp = op; bkc.style.opacity = String(op); }
 }
 function drawPops() {
   for (const p of S.pops) {
@@ -3101,6 +3111,7 @@ function requestPass() {
   while (S.tapLog.length && S.T - S.tapLog[0] > 1.4) S.tapLog.shift();
   if (S.reedOff) { bumpShuttle(); return; } // the reed hangs in the way: コツン
   if (S.tangle || S.drop) return;
+  if (handDone()) { S.queue = 0; return; } // the loom is about to take over
   if (S.tapLog.length >= 6 && S.yarn > 0) { // far too fast: the yarn gets in a tangle
     S.tapLog.length = 0;
     const sh = S.sh;
