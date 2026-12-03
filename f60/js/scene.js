@@ -252,9 +252,11 @@
     const cols = land ? 6 : 4, rows = land ? 4 : 6;
     const m = U * 5;
     const frame = U * 2.4;
-    const cs = Math.min((W - m * 2 - frame * 2) / cols, (H - m * 2 - frame * 2) / rows);
+    // 右下に「もういちど」ボタンの場所をあける（長い辺の方向にずらす）
+    const rsv = U * 9;
+    const cs = Math.min((W - m * 2 - frame * 2 - (land ? rsv : 0)) / cols, (H - m * 2 - frame * 2 - (land ? 0 : rsv)) / rows);
     const tw = cs * cols + frame * 2, th = cs * rows + frame * 2;
-    const tx = (W - tw) / 2, ty = (H - th) / 2;
+    const tx = (W - tw) / 2 - (land ? rsv / 2 : 0), ty = (H - th) / 2 - (land ? 0 : rsv / 2);
     const cells = [];
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) cells.push({ x: tx + frame + cs * (i + 0.5), y: ty + frame + cs * (j + 0.5) });
     return { cols, rows, cs, frame, x: tx, y: ty, w: tw, h: th, cells };

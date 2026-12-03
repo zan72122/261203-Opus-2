@@ -4,6 +4,7 @@
   const M = F60.U;
   const { clamp, lerp, smooth, rng, mix, mul, lighten, css, wetColor, canvas, TAU } = M;
   const NP = 7; // 繊維1本あたりの点数
+  const LOOSE = 1.45; // 転がし途中のゆるい玉の大きさ（仕上がりに対する比）
 
   // 繊維の生成（正規化座標：半径1 ≒ かたまりの半径）
   function genFibers(r, n, bundles, accentFrac, hasAccent) {
@@ -244,10 +245,10 @@
     }
 
     // ジョブキュー用：玉スプライト
-    *fuzzySteps() { this.fuzzy = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR * 1.25, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss }); }
+    *fuzzySteps() { this.fuzzy = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR * LOOSE, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss }); }
     *finalSteps() { this.final = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 0, seed: this.seed + 5, ss: this.ss }); }
     buildFuzzy() {
-      this.fuzzy = F60.S.renderFelt({ shape: 'ball', r: this.ballR * 1.25, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss });
+      this.fuzzy = F60.S.renderFelt({ shape: 'ball', r: this.ballR * LOOSE, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss });
     }
     buildFinal() {
       this.final = F60.S.renderFelt({ shape: 'ball', r: this.ballR, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 0, seed: this.seed + 5, ss: this.ss });
@@ -375,7 +376,7 @@
 
     sphereR() {
       const F = this.F;
-      const base = lerp(this.R * 0.78, this.ballR * 1.25, smooth(0, 1, F));
+      const base = lerp(this.R * 0.78, this.ballR * LOOSE, smooth(0, 1, F));
       if (this.shrink <= 0) return base;
       return this.shrinkR(base);
     }
@@ -383,7 +384,9 @@
       // ぎゅっ：ふわ玉 → 一度縮みすぎてから ぷっくり戻る
       const s = this.shrink;
       const target = this.ballR;
-      if (s < 0.45) return lerp(base, target * 0.86, M.easeInOut(s / 0.45));
+      // ふくらんで（ため）→ 一気に縮む
+      if (s < 0.12) return base * (1 + 0.05 * Math.sin(s / 0.12 * Math.PI / 2));
+      if (s < 0.45) return lerp(base * 1.05, target * 0.86, M.easeInOut((s - 0.12) / 0.33));
       const t = (s - 0.45) / 0.55;
       return target * (0.86 + 0.14 * M.easeOutBack(t, 3.2));
     }
@@ -445,12 +448,12 @@
         const sc = lerp(1, rs / R, smooth(0, 0.7, F));
         const hs = R * this.cloudExt * Rc / R * sc;
         ctx.globalAlpha = cloudA;
-        ctx.drawImage(img, -hs, -hs, hs * 2, hs * 2);
+        if (img) ctx.drawImage(img, -hs, -hs, hs * 2, hs * 2);
       }
       // 2) ふわ玉
       const fuzzA = smooth(0.18, 0.62, F) * (1 - this.finalA) * A;
       if (fuzzA > 0.01 && this.fuzzy) {
-        const fs = this.fuzzy.size / 2 * rs / (this.ballR * 1.25);
+        const fs = this.fuzzy.size / 2 * rs / (this.ballR * LOOSE);
         ctx.globalAlpha = fuzzA;
         ctx.drawImage(this.fuzzy.img, -fs, -fs, fs * 2, fs * 2);
       }
@@ -549,6 +552,15 @@
           }
         }
       }
+    }
+
+    // iOS Safari はキャンバスのメモリをすぐ返さないので、明示的に小さくする
+    dispose() {
+      const free = (c) => { if (c) { c.width = 1; c.height = 1; } };
+      free(this.cloudDry); free(this.cloudWet); free(this.comp); free(this.mask);
+      if (this.fuzzy) { free(this.fuzzy.img); free(this.fuzzy.gloss); }
+      if (this.final) { free(this.final.img); free(this.final.gloss); }
+      this.cloudDry = this.cloudWet = this.comp = this.mask = this.fuzzy = this.final = null;
     }
 
     // 画面上の見かけの半径（当たり判定用）

@@ -30,7 +30,7 @@
   let guide = { a: 0, x: 0, y: 0, ang: 0, idx: 0, t: 0, vx: 0, vy: 0, px: 0, py: 0 };
   let timeScale = params.has('speed') ? parseFloat(params.get('speed')) || 1 : 1;
   let splashAcc = 0, rippleAcc = 0, foamAcc = 0, soapAcc = 0, fluffSnd = 0, autoTarget = -1, autoAng = 0;
-  let turnInfo = null, compRR = 0;
+  let turnInfo = null, compRR = 0, pourTotal = 0;
   let paused = false;
   let workMs = 0;
   const FLAGS = {};
@@ -50,6 +50,7 @@
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
     S.buildShared(G.ss);
+    if (mat) { freeCanvas(mat.dry); freeCanvas(mat.wet); }
     mat = S.buildMat(W, H, G.U, dpr, 4242);
     resetBg();
     if (tufts.length && oldW) {
@@ -62,13 +63,18 @@
       if (jug) { jug.U = G.U; jug.rb = G.U * 8.6; jug.streamLen = G.U * 5.5; }
     }
     trayLay = SC.trayLayout(W, H, G.U, N_TUFT);
-    trayBg = null;
+    freeCanvas(trayBg); trayBg = null;
     if (state === 'after') { trayBg = SC.buildTray(W, H, G.U, dpr, trayLay, seed); retargetItems(); }
     else if (tufts.length) jobs.push(trayJob);
   }
 
   // ------------------------------------------------------------ セッション
+  function freeCanvas(c) { if (c) { c.width = 1; c.height = 1; } }
   function newSession(sd) {
+    // 前回のスプライトを解放
+    for (const t of tufts) t.dispose();
+    for (const d of dispSprites) if (d) { freeCanvas(d.img); freeCanvas(d.gloss); }
+    freeCanvas(trayBg); trayBg = null;
     seed = sd;
     const r = rng(seed);
     const specs = SC.sessionColors(r, N_TUFT);
@@ -102,7 +108,7 @@
     items = []; trayA = 0;
     resetBg();
     replay.a = 0; guide.a = 0; turnInfo = null;
-    sessT = 0; touchAmt = 0; lastInput = 0;
+    sessT = 0; touchAmt = 0; lastInput = 0; pourTotal = 0;
     for (const k in marks) delete marks[k];
     setState('fluff');
   }
@@ -177,6 +183,7 @@
 
   // ------------------------------------------------------------ マットの濡れ（背景に少しずつ焼き込む）
   function resetBg() {
+    freeCanvas(bgCanvas);
     bgCanvas = M.canvas(cv.width, cv.height);
     bgCanvas.getContext('2d').drawImage(mat.dry, 0, 0);
     wetQueue = [];
@@ -441,6 +448,16 @@
       const ix = jug.px, iy = jug.py;
       let onWool = false;
       for (const t of tufts) if (t.pour(ix, iy, dt * 0.85)) onWool = true;
+      // マットの上を水が流れて、近くの羊毛のふちから染みていく
+      pourTotal += dt;
+      for (const t of tufts) {
+        const dx = ix - t.x, dy = iy - t.y, d = Math.hypot(dx, dy);
+        if (d < t.R * 1.4) continue;
+        const reach = U * 38 + pourTotal * U * 4;
+        if (d > reach) continue;
+        const ex = t.x + dx / d * t.R * 0.85, ey = t.y + dy / d * t.R * 0.85;
+        t.pour(ex, ey, dt * 0.3 * (1 - d / reach));
+      }
       addMatWet(ix, iy, U * 7, 0.18);
       splashAcc += dt; rippleAcc += dt; foamAcc += dt; soapAcc += dt;
       while (splashAcc > 0.035) {
@@ -482,7 +499,7 @@
     const U = G.U;
     for (const t of tufts) if (!t.fuzzy && t.F > 0.12) t.buildFuzzy();
     let maxSp = 0;
-    const K = U * 330;
+    const K = U * 290;
     const rollers = [];
     for (const p of pointers.values()) rollers.push({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, k: 1 });
     // 見本の指（放っておくと自分で転がす）
@@ -505,7 +522,7 @@
         const d = Math.hypot(t.x - p.x, t.y - p.y);
         const vr = t.visR();
         const prox = 1 - smooth(vr * 0.7, vr * 2.6, d);
-        const w = (0.2 + 0.8 * prox) * p.k;
+        const w = (0.3 + 0.7 * prox) * p.k;
         const vx = p.vx * Math.min(1, U * 250 / Math.max(1, sp)), vy = p.vy * Math.min(1, U * 250 / Math.max(1, sp));
         const s = t.roll(vx, vy, w, dt);
         t.F = Math.min(0.97, t.F + s * dt / K);
@@ -535,7 +552,7 @@
       if (stateT > T.rollMax - 6 || sessT > T.turnBy - 6) inc += dt * 0.2;
       t.F = Math.min(0.97, t.F + inc);
     }
-    if ((stateT > T.rollMin && (mn >= 0.86 || avg > 0.92)) || stateT > T.rollMax || sessT > T.turnBy) setState('turn');
+    if ((stateT > T.rollMin && (mn >= 0.86 || (avg > 0.88 && mn > 0.75))) || stateT > T.rollMax || sessT > T.turnBy) setState('turn');
   }
 
   function updateTurn(dt) {
