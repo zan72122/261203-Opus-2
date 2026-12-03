@@ -5,7 +5,7 @@
   const TAU = N.TAU, smooth = N.smooth, clamp = N.clamp, hash = N.hash;
   const DP = (N.deep = {});
   const PITCH = 0.024, DISC_H = 0.017, MEM = 0.0042; // µm (thylakoid stack geometry)
-  const MEMC = '#7cf5ad', LUMC = '#0e5a45', STROMA = '#06231a';
+  const MEMC = '#86f7b4', LUMC = '#1f8f62', STROMA = '#06231a';
   const A = {};
   let grana = null, lam = null, globs = null, ribo = null, starch = null;
 
@@ -189,12 +189,12 @@
       for (const p of hexPts) glowDot(g, p[0], p[1], 0.55, [40, 160, 255], 0.22);
       for (const p of hexPts) {
         for (let k = 0; k < 3; k++) {
-          const a = -Math.PI / 2 + (k * TAU) / 3, x = p[0] + Math.cos(a) * 0.15, y = p[1] + Math.sin(a) * 0.15;
-          const gr = g.createRadialGradient(x - 0.05, y - 0.05, 0.01, x, y, 0.15);
+          const a = -Math.PI / 2 + (k * TAU) / 3, x = p[0] + Math.cos(a) * 0.19, y = p[1] + Math.sin(a) * 0.19;
+          const gr = g.createRadialGradient(x - 0.06, y - 0.06, 0.01, x, y, 0.19);
           gr.addColorStop(0, '#c8ffd6'); gr.addColorStop(0.45, '#2fd07e'); gr.addColorStop(1, '#0d6d4a');
-          g.fillStyle = gr; g.beginPath(); g.arc(x, y, 0.145, 0, TAU); g.fill();
+          g.fillStyle = gr; g.beginPath(); g.arc(x, y, 0.185, 0, TAU); g.fill();
           for (let q = 0; q < 3; q++) {
-            const b = a + (q - 1) * 0.9, xx = x + Math.cos(b) * 0.07, yy = y + Math.sin(b) * 0.07;
+            const b = a + (q - 1) * 0.9, xx = x + Math.cos(b) * 0.09, yy = y + Math.sin(b) * 0.09;
             glowDot(g, xx, yy, 0.05, [230, 255, 120], 0.95);
           }
         }
@@ -233,8 +233,7 @@
     for (let j = -2; j <= 3; j++) for (let i = -2; i <= 3; i++) hc.push([i * S3 + (j % 2 ? S3 / 2 : 0), j * 1.5]);
     MOT[3] = makeMotif(S3, 3, [384, 192, 96, 48, 24], (g) => {
       for (const p of hc) {
-        const col = [[255, 120, 90], [255, 190, 70], [120, 200, 255]][((Math.round(p[1] / 1.5) % 3) + 3) % 3];
-        glowDot(g, p[0], p[1], 0.85, col, 0.18);
+        glowDot(g, p[0], p[1], 0.9, [255, 170, 60], 0.13);
       }
       g.strokeStyle = '#ffcf6e'; g.lineWidth = 0.07; g.lineJoin = 'round';
       for (const p of hc) {

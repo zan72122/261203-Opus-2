@@ -186,7 +186,7 @@
   // Level k is designed for zoom z0 + k*ln2; each level is drawn in
   // tiles spread over frames so nothing blocks the animation.
   // ---------------------------------------------------------------
-  const TILE = 384;
+  const TILE = 256;
   class Pyramid {
     constructor(opt) {
       Object.assign(this, opt); // name, z0, z1, draw(ctx, wrect, sc, lv), fullBase, fullBaseUntil

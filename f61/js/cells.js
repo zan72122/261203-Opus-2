@@ -27,7 +27,8 @@
   function cellData(i, j) {
     const c = G.cell(i, j);
     if (c.jw) return c;
-    const col = PAL[Math.floor(hash(i, j, 77) * PAL.length)];
+    const d = Math.floor(hash(i, j, 77) * 3) - 1;
+    const col = PAL[(((3 * i + 5 * j + d) % PAL.length) + PAL.length) % PAL.length];
     const Pin = c.P.map((p) => {
       const dx = p[0] - c.sx, dy = p[1] - c.sy, d = Math.hypot(dx, dy);
       const k = Math.max(0, 1 - GAP / d);
@@ -62,7 +63,7 @@
     let per = 0;
     const segL = [];
     for (let k = 0; k < Q.length; k++) { const a = Q[k], b = Q[(k + 1) % Q.length]; const l = Math.hypot(b[0] - a[0], b[1] - a[1]); segL.push(l); per += l; }
-    const n = 9 + Math.floor(hash(c.i, c.j, 55) * 5);
+    const n = Math.max(8, Math.round(per / (5.4 + 0.8 * hash(c.i, c.j, 55))));
     const off = hash(c.i, c.j, 56);
     const out = [];
     for (let m = 0; m < n; m++) {
@@ -75,8 +76,8 @@
       out.push({
         x, y,
         a: Math.atan2(b[1] - a[1], b[0] - a[0]) + (hash(c.i * 37 + m, c.j, 58) - 0.5) * 0.35,
-        l: 4.3 * (0.9 + 0.22 * hash(c.i * 37 + m, c.j, 59)),
-        w: 2.6 * (0.9 + 0.2 * hash(c.i * 37 + m, c.j, 60)),
+        l: 4.0 * (0.9 + 0.22 * hash(c.i * 37 + m, c.j, 59)),
+        w: 2.45 * (0.9 + 0.2 * hash(c.i * 37 + m, c.j, 60)),
         ph: hash(c.i * 37 + m, c.j, 61) * TAU,
       });
     }
@@ -99,8 +100,17 @@
       bg.addColorStop(0, '#f2ffc4'); bg.addColorStop(0.5, '#8ae352'); bg.addColorStop(1, '#2b8c2d');
       g.fillStyle = bg;
       g.beginPath(); g.ellipse(0, 0, ax, ay, 0, 0, TAU); g.fill();
-      g.fillStyle = 'rgba(30,110,40,0.45)';
-      for (let k = 0; k < 6; k++) { g.beginPath(); g.arc((k % 3 - 1) * ax * 0.45, (k < 3 ? -1 : 1) * ay * 0.3, ax * 0.1, 0, TAU); g.fill(); }
+      for (const q of CL.GRANA) {
+        g.fillStyle = 'rgba(35,120,45,0.3)';
+        g.beginPath(); g.arc(q[0] * ax * 0.95, q[1] * ay * 0.95, ay * 0.15, 0, TAU); g.fill();
+      }
+      g.save(); g.translate(-ax * 0.3, -ay * 0.45); g.scale(1, 0.4);
+      const hg = g.createRadialGradient(0, 0, 0, 0, 0, ax * 0.45);
+      hg.addColorStop(0, 'rgba(255,255,255,0.7)'); hg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = hg; g.beginPath(); g.arc(0, 0, ax * 0.45, 0, TAU); g.fill();
+      g.restore();
+      g.strokeStyle = 'rgba(225,255,190,0.6)'; g.lineWidth = 1.2;
+      g.beginPath(); g.ellipse(0, 0, ax - 0.6, ay - 0.6, 0, 0, TAU); g.stroke();
       g.restore();
       A.bead = c;
     }
@@ -207,7 +217,7 @@
     // cytoplasm granules streaming around the target cell
     const rnd = N.mulberry(99);
     CL.gran = [];
-    for (let k = 0; k < 46; k++) CL.gran.push({ r: 0.35 + 0.6 * rnd(), a0: rnd() * TAU, w: (0.012 + 0.02 * rnd()) * (rnd() < 0.5 ? 1 : 0.8), s: 0.25 + 0.35 * rnd(), ph: rnd() * TAU });
+    for (let k = 0; k < 90; k++) CL.gran.push({ r: 0.35 + 0.6 * rnd(), a0: rnd() * TAU, w: (0.012 + 0.02 * rnd()) * (rnd() < 0.5 ? 1 : 0.8), s: 0.25 + 0.35 * rnd(), ph: rnd() * TAU });
   };
 
   // ---------------------------------------------------------------- one jewel cell
@@ -222,9 +232,7 @@
       ctx.restore();
     } else {
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = N.rgba(col, 0.07); ctx.lineWidth = 8; ctx.stroke(path);
-      ctx.strokeStyle = N.rgba(col, 0.13); ctx.lineWidth = 4; ctx.stroke(path);
-      ctx.strokeStyle = N.rgba(col, 0.22); ctx.lineWidth = 1.8; ctx.stroke(path);
+      for (let k = 0; k < 8; k++) { ctx.strokeStyle = N.rgba(col, 0.045 + k * 0.006); ctx.lineWidth = 9 - k * 1.05; ctx.stroke(path); }
     }
     const g = ctx.createRadialGradient(c.sx - 0.32 * R, c.sy - 0.36 * R, 0.04 * R, c.sx - 0.05 * R, c.sy - 0.05 * R, 1.2 * R);
     g.addColorStop(0, N.rgba(N.mix(col, N.WHITE, 0.6)));

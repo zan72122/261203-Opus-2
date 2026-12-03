@@ -51,7 +51,7 @@
   const pet = [];
   for (let k = 0; k <= 16; k++) {
     const s = k / 16;
-    pet.push([-s * 0.17 * L + 300, -900 * Math.sin(s * 2.2) * s, lerp(1250, 880, s)]);
+    pet.push([-s * 0.17 * L + 400, -900 * Math.sin(s * 2.2) * s, lerp(1750, 1150, s)]);
   }
   function ribbon(pts, wfn, off) {
     // pts: [[x,y],...], wfn(k) width; off: lateral offset fn(k) (+ = left normal)
@@ -204,10 +204,10 @@
   // ---- shared pre-rendered assets ----
   const A = {};
   LF.initAssets = function () {
-    A.noise = N.noiseTile(256, 4, 5, 11, 1.4);
-    A.noiseF = N.noiseTile(128, 8, 3, 12, 1.8);
+    A.noise = mips(N.noiseTile(256, 4, 5, 11, 1.25));
+    A.noiseF = mips(N.noiseTile(128, 8, 3, 12, 1.5));
     A.puff = N.radialSprite(128, [[0, 'rgba(255,255,230,0.55)'], [0.55, 'rgba(255,255,230,0.18)'], [1, 'rgba(255,255,230,0)']]);
-    // epidermal bump: light top-left, darker rim
+    // epidermal bump: light top-left, darker rim (mean ~ neutral for 'overlay')
     {
       const s = 96, c = N.mkCanvas(s, s), g = c.getContext('2d');
       const gr = g.createRadialGradient(s * 0.38, s * 0.36, s * 0.02, s * 0.5, s * 0.5, s * 0.5);
@@ -219,7 +219,31 @@
       g.fillStyle = gr; g.fillRect(0, 0, s, s);
       A.bump = c;
     }
+    // periodic stand-in for far-away epidermal bumps (8x8 cells)
+    {
+      const n = 8, sp = 52, P = n * sp, px = 256, c = N.mkCanvas(px, px), g = c.getContext('2d');
+      g.fillStyle = '#808080'; g.fillRect(0, 0, px, px);
+      g.scale(px / P, px / P);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const x = (i + 0.5 + (hash(i, j, 401) - 0.5) * 0.8) * sp, y = (j + 0.5 + (hash(i, j, 402) - 0.5) * 0.8) * sp, r = sp * 0.62;
+        for (const ox of [-P, 0, P]) for (const oy of [-P, 0, P]) g.drawImage(A.bump, x + ox - r, y + oy - r, 2 * r, 2 * r);
+      }
+      A.bumpPat = mips(c);
+    }
     A.blob = N.radialSprite(64, [[0, 'rgba(38,112,32,0.85)'], [0.45, 'rgba(45,120,38,0.5)'], [1, 'rgba(50,125,40,0)']]);
+    // out-of-focus palisade layer (periodic, 20x20 blurred cells)
+    {
+      const n = 20, sp = 28, P = n * sp, px = 512, c = N.mkCanvas(px, px), g = c.getContext('2d');
+      g.fillStyle = '#b9d996'; g.fillRect(0, 0, px, px);
+      g.scale(px / P, px / P);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const x = (i + 0.5 + (hash(i, j, 411) - 0.5) * 0.8) * sp, y = (j + 0.5 + (hash(i, j, 412) - 0.5) * 0.8) * sp;
+        const r = 19 * (0.85 + 0.3 * hash(i, j, 5));
+        g.globalAlpha = 0.4 + 0.4 * hash(i, j, 6);
+        for (const ox of [-P, 0, P]) for (const oy of [-P, 0, P]) g.drawImage(A.blob, x + ox - r, y + oy - r, 2 * r, 2 * r);
+      }
+      A.blobPat = mips(c);
+    }
     A.lens = N.radialSprite(64, [[0, 'rgba(250,255,240,0.55)'], [0.6, 'rgba(240,255,225,0.2)'], [1, 'rgba(240,255,225,0)']]);
   };
   const patCache = new WeakMap();
@@ -231,7 +255,23 @@
     return p;
   }
   LF.pat = pat;
-  function noiseFill(ctx, la, img, period, alpha, op) {
+  // pattern fill with a mip chain so every texture level shows the same thing
+  function mips(img) {
+    const out = [img];
+    let c = img;
+    while (c.width > 16) {
+      const n = N.mkCanvas(c.width / 2, c.height / 2), g = n.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(c, 0, 0, n.width, n.height);
+      out.push(n); c = n;
+    }
+    return out;
+  }
+  LF.mips = mips;
+  function noiseFill(ctx, la, chain, period, alpha, op, sc) {
+    const T0 = performance.now();
+    let img = chain[chain.length - 1];
+    for (const m of chain) if ((period * sc) / m.width >= 0.7) { img = m; break; }
     const k = period / img.width;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -240,6 +280,8 @@
     ctx.fillStyle = pat(ctx, img);
     ctx.fillRect(la.x0 / k, la.y0 / k, (la.x1 - la.x0) / k, (la.y1 - la.y0) / k);
     ctx.restore();
+    const key = 'nf' + period + op + img.width;
+    N.prof = N.prof || {}; N.prof[key] = (N.prof[key] || 0) + performance.now() - T0;
   }
   function hit(a, b) { return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0; }
 
@@ -289,25 +331,28 @@
     ctx.fillStyle = g;
     ctx.fillRect(wr.x0, wr.y0, wr.x1 - wr.x0, wr.y1 - wr.y0);
     if (sc < 0.2) {
-      const G = 1300;
-      const k0 = Math.floor(wr.y0 / G) - 3, k1 = Math.floor(wr.y1 / G) + 3;
-      const step = Math.max(500, 3 / sc);
+      // wood grain: long, nearly parallel fibres that flow together
+      const G = 700;
+      const k0 = Math.floor(wr.y0 / G) - 4, k1 = Math.floor(wr.y1 / G) + 4;
+      const step = Math.max(400, 2.5 / sc);
       for (let k = k0; k <= k1; k++) {
         const h1 = hash(k, 0, 5), h2 = hash(k, 1, 5), h3 = hash(k, 2, 5);
+        const base = k * G + (h1 - 0.5) * G * 0.8;
         ctx.beginPath();
         let first = true;
         for (let x = wr.x0 - 2000; x <= wr.x1 + 2000; x += step) {
-          const y = k * G + 520 * Math.sin(x * 0.00011 + k * 1.3) + 260 * Math.sin(x * 0.00041 + k * 2.1) + 120 * Math.sin(x * 0.0013 + k * 0.7);
+          const y = base + 1400 * Math.sin(x * 0.000032 + base * 0.00004) + 260 * Math.sin(x * 0.00011 + k * 0.05) + 40 * Math.sin(x * 0.0009 + k * 1.9);
           if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y);
         }
-        if (h3 < 0.22) { ctx.lineWidth = 70 + 60 * h1; ctx.strokeStyle = 'rgba(120,78,40,' + (0.22 + 0.15 * h2) + ')'; }
-        else { ctx.lineWidth = 200 + 900 * h1; ctx.strokeStyle = 'rgba(150,100,55,' + (0.05 + 0.1 * h2) + ')'; }
+        if (h3 < 0.3) { ctx.lineWidth = 40 + 70 * h1; ctx.strokeStyle = 'rgba(115,72,35,' + (0.16 + 0.16 * h2) + ')'; }
+        else if (h3 < 0.75) { ctx.lineWidth = 150 + 500 * h1; ctx.strokeStyle = 'rgba(160,110,62,' + (0.04 + 0.07 * h2) + ')'; }
+        else { ctx.lineWidth = 200 + 600 * h1; ctx.strokeStyle = 'rgba(255,240,215,' + (0.05 + 0.07 * h2) + ')'; }
         ctx.stroke();
       }
     }
     const la = wr;
-    if (30000 * sc > 40) noiseFill(ctx, la, A.noise, 30000, 0.35, 'soft-light');
-    if (4000 * sc > 40) noiseFill(ctx, la, A.noise, 4000, 0.22 * smooth(40, 120, 4000 * sc), 'soft-light');
+    noiseFill(ctx, la, A.noise, 30000, 0.3, 'soft-light', sc);
+    noiseFill(ctx, la, A.noise, 3000, 0.18, 'soft-light', sc);
   }
 
   function drawLeafA(ctx, wr, sc, lv) {
@@ -375,32 +420,32 @@
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     // mottling
-    noiseFill(ctx, la, A.noise, 26000, 0.45, 'soft-light');
-    if (5200 * sc > 30) noiseFill(ctx, la, A.noise, 5200, 0.35 * smooth(30, 100, 5200 * sc), 'soft-light');
-    if (900 * sc > 30) noiseFill(ctx, la, A.noiseF, 900, 0.3 * smooth(30, 100, 900 * sc), 'soft-light');
+    noiseFill(ctx, la, A.noise, 26000, 0.3, 'soft-light', sc);
+    noiseFill(ctx, la, A.noise, 4700, 0.22, 'soft-light', sc);
+    noiseFill(ctx, la, A.noiseF, 870, 0.16, 'soft-light', sc);
 
     // --- veins (fine to coarse) ---
-    const vA = (w) => clamp((w * sc - 0.25) / 0.9, 0, 1);
+    const vis = (w) => w * sc > 0.12;
     // quinary + veinlets + quaternary networks
-    if (vA(14) > 0) {
-      const nets = netPath(Q5, la, vA(10) > 0);
-      ctx.strokeStyle = 'rgba(20,50,12,' + 0.22 * vA(20) + ')';
+    if (vis(18)) {
+      const nets = netPath(Q5, la, vis(12));
+      ctx.strokeStyle = 'rgba(20,50,12,0.2)';
       ctx.lineWidth = 46; ctx.stroke(nets[0]);
-      ctx.strokeStyle = 'rgba(150,200,100,' + 0.5 * vA(18) + ')';
+      ctx.strokeStyle = 'rgba(150,200,100,0.5)';
       ctx.lineWidth = 18; ctx.stroke(nets[0]);
-      if (nets[1]) { ctx.strokeStyle = 'rgba(140,195,95,' + 0.45 * vA(12) + ')'; ctx.lineWidth = 12; ctx.stroke(nets[1]); }
+      if (nets[1]) { ctx.strokeStyle = 'rgba(140,195,95,0.45)'; ctx.lineWidth = 12; ctx.stroke(nets[1]); }
     }
-    if (vA(30) > 0) {
+    if (vis(36)) {
       const n4 = netPath(Q4, la, false)[0];
-      ctx.strokeStyle = 'rgba(20,50,12,' + 0.25 * vA(36) + ')';
+      ctx.strokeStyle = 'rgba(20,50,12,0.25)';
       ctx.lineWidth = 95; ctx.stroke(n4);
-      ctx.strokeStyle = 'rgba(160,205,105,' + 0.6 * vA(36) + ')';
+      ctx.strokeStyle = 'rgba(160,205,105,0.6)';
       ctx.lineWidth = 36; ctx.stroke(n4);
     }
     // tertiaries
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(18,45,10,' + 0.25 * vA(70) + ')'; ctx.lineWidth = 170; ctx.stroke(P.ter); ctx.stroke(P.inter);
-    ctx.strokeStyle = 'rgba(150,196,95,' + 0.85 * vA(70) + ')'; ctx.lineWidth = 66; ctx.stroke(P.ter);
+    ctx.strokeStyle = 'rgba(18,45,10,0.25)'; ctx.lineWidth = 170; ctx.stroke(P.ter); ctx.stroke(P.inter);
+    ctx.strokeStyle = 'rgba(150,196,95,0.85)'; ctx.lineWidth = 66; ctx.stroke(P.ter);
     ctx.lineWidth = 110; ctx.stroke(P.inter);
     // secondaries
     ctx.fillStyle = 'rgba(16,40,8,0.28)'; ctx.fill(P.secGroove);
@@ -412,37 +457,43 @@
     ctx.fillStyle = 'rgba(90,120,40,0.45)'; ctx.fill(P.midSh);
     ctx.fillStyle = 'rgba(250,255,225,0.7)'; ctx.fill(P.midHi);
 
-    // --- epidermal cells as tiny glossy bumps (fine levels)
+    // --- epidermal cells as tiny glossy bumps
     const cellPx = 52 * sc;
-    const ea = smooth(8, 16, cellPx);
-    if (ea > 0) {
-      const edges = new Path2D();
+    if (cellPx < 9) {
+      if (cellPx > 0.6) noiseFill(ctx, la, A.bumpPat, 416, 0.7, 'overlay', sc);
+    } else {
       ctx.globalCompositeOperation = 'overlay';
-      ctx.globalAlpha = 0.7 * ea;
+      ctx.globalAlpha = 0.7;
       const st = [];
+      const r = 52 * 0.62;
       EPI.forRange(la.x0 - 60, la.y0 - 60, la.x1 + 60, la.y1 + 60, (i, j) => {
-        const c = EPI.cell(i, j);
-        const r = c.R * 1.18;
-        ctx.drawImage(A.bump, c.sx - r, c.sy - r, 2 * r, 2 * r);
-        const Pp = c.P;
-        edges.moveTo(Pp[0][0], Pp[0][1]);
-        for (let k = 1; k < Pp.length; k++) edges.lineTo(Pp[k][0], Pp[k][1]);
-        edges.closePath();
-        if (isStoma(i, j)) st.push([i, j, c]);
+        const s0 = EPI.site(i, j);
+        ctx.drawImage(A.bump, s0[0] - r, s0[1] - r, 2 * r, 2 * r);
+        if (isStoma(i, j)) st.push([i, j, s0]);
       });
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = 'rgba(20,55,12,' + 0.3 * ea + ')';
-      ctx.lineWidth = 2.4;
-      ctx.stroke(edges);
-      for (const s of st) {
-        const c = s[2], ang = hash(s[0], s[1], 98) * Math.PI;
+      if (cellPx >= 14) {
+        const ea = smooth(14, 26, cellPx);
+        const edges = new Path2D();
+        EPI.forRange(la.x0 - 60, la.y0 - 60, la.x1 + 60, la.y1 + 60, (i, j) => {
+          const Pp = EPI.cell(i, j).P;
+          edges.moveTo(Pp[0][0], Pp[0][1]);
+          for (let k = 1; k < Pp.length; k++) edges.lineTo(Pp[k][0], Pp[k][1]);
+          edges.closePath();
+        });
+        ctx.strokeStyle = 'rgba(20,55,12,' + 0.28 * ea + ')';
+        ctx.lineWidth = 2.4;
+        ctx.stroke(edges);
+      }
+      for (const s1 of st) {
+        const p = s1[2], ang = hash(s1[0], s1[1], 98) * Math.PI;
         ctx.save();
-        ctx.translate(c.sx, c.sy); ctx.rotate(ang);
-        ctx.fillStyle = 'rgba(200,235,160,' + 0.35 * ea + ')';
+        ctx.translate(p[0], p[1]); ctx.rotate(ang);
+        ctx.fillStyle = 'rgba(200,235,160,0.25)';
         ctx.beginPath(); ctx.ellipse(0, 0, 12, 9.5, 0, 0, TAU); ctx.fill();
-        ctx.fillStyle = 'rgba(15,40,10,' + 0.55 * ea + ')';
-        ctx.beginPath(); ctx.ellipse(0, 0, 7, 1.8, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(15,40,10,0.35)';
+        ctx.beginPath(); ctx.ellipse(0, 0, 7, 1.6, 0, 0, TAU); ctx.fill();
         ctx.restore();
       }
     }
@@ -532,26 +583,17 @@
     ctx.rotate(V.theta);
     ctx.translate(-LF.target[0], -LF.target[1]);
     const la = N.localAABB(wr, V.theta, LF.target[0], LF.target[1]);
-    ctx.fillStyle = '#b9d996';
-    ctx.fillRect(la.x0, la.y0, la.x1 - la.x0, la.y1 - la.y0);
-    // out-of-focus palisade layer beneath
-    PALI.forRange(la.x0 - 30, la.y0 - 30, la.x1 + 30, la.y1 + 30, (i, j) => {
-      const s = PALI.site(i, j);
-      const r = 19 * (0.85 + 0.3 * hash(i, j, 5));
-      ctx.globalAlpha = 0.4 + 0.4 * hash(i, j, 6);
-      ctx.drawImage(A.blob, s[0] - r, s[1] - r, 2 * r, 2 * r);
-    });
-    ctx.globalAlpha = 1;
-    noiseFill(ctx, la, A.noise, 1500, 0.35, 'soft-light');
-    // out-of-focus veins (lighter channels)
+    // out-of-focus palisade layer beneath (periodic blurred texture)
+    noiseFill(ctx, la, A.blobPat, 560, 1, 'source-over', sc);
+    noiseFill(ctx, la, A.noise, 1500, 0.3, 'soft-light', sc);
+    noiseFill(ctx, la, A.noise, 9000, 0.3, 'soft-light', sc);
+    // out-of-focus veins (soft lighter channels)
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const n4 = netPath(Q4, la, false)[0];
-    const n5 = netPath(Q5, la, true);
-    ctx.strokeStyle = 'rgba(236,250,206,0.28)'; ctx.lineWidth = 110; ctx.stroke(n4);
-    ctx.strokeStyle = 'rgba(236,250,206,0.32)'; ctx.lineWidth = 55; ctx.stroke(n4);
-    ctx.strokeStyle = 'rgba(236,250,210,0.22)'; ctx.lineWidth = 48; ctx.stroke(n5[0]);
-    if (n5[1]) { ctx.lineWidth = 30; ctx.stroke(n5[1]); }
-    ctx.strokeStyle = 'rgba(240,252,214,0.3)'; ctx.lineWidth = 200; ctx.stroke(P.ter);
+    const n5 = netPath(Q5, la, false)[0];
+    for (const w of [150, 105, 70, 40]) { ctx.strokeStyle = 'rgba(236,250,206,0.09)'; ctx.lineWidth = w; ctx.stroke(n4); }
+    for (const w of [70, 45, 25]) { ctx.strokeStyle = 'rgba(236,250,210,0.08)'; ctx.lineWidth = w; ctx.stroke(n5); }
+    for (const w of [320, 220, 140]) { ctx.strokeStyle = 'rgba(240,252,214,0.1)'; ctx.lineWidth = w; ctx.stroke(P.ter); }
     // epidermal pavement cells
     const walls = new Path2D();
     const st = [];
