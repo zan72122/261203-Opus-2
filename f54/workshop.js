@@ -390,30 +390,27 @@
   }
 
   // 布より手前に来る縁。形だけ描いて、色は仕上がった背景（光の筋・周辺減光込み）から写す
+  // 必要な帯の高さだけのキャンバスに描く（全画面の大きさを作らない）
   WS.buildFrontLip = function (g, dpr, bg) {
-    const c = F.canvas(g.W * dpr, g.H * dpr), x = c.getContext('2d');
-    x.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawLip(x, g, true);
-    if (bg) {
-      x.setTransform(1, 0, 0, 1, 0, 0);
-      x.globalCompositeOperation = 'source-in';
-      x.drawImage(bg, 0, 0, c.width, c.height);
-      x.globalCompositeOperation = 'source-over';
-    }
-    // 必要な範囲だけ切り出す
     g.proj(0, 0, -g.lipOut, P);
-    const y1 = P[1] + 4;
-    const y0 = g.cy - 8;
+    const y0 = Math.floor((g.cy - 8) * dpr) / dpr, y1 = P[1] + 4;
     const out = F.canvas(g.W * dpr, (y1 - y0) * dpr), o = out.getContext('2d');
-    o.drawImage(c, 0, y0 * dpr, g.W * dpr, (y1 - y0) * dpr, 0, 0, g.W * dpr, (y1 - y0) * dpr);
-    out.y0 = y0; out.h = y1 - y0;
+    o.setTransform(dpr, 0, 0, dpr, 0, -y0 * dpr);
+    drawLip(o, g, true);
+    if (bg) {
+      o.setTransform(1, 0, 0, 1, 0, 0);
+      o.globalCompositeOperation = 'source-in';
+      o.drawImage(bg, 0, Math.round(y0 * dpr), out.width, out.height, 0, 0, out.width, out.height);
+      o.globalCompositeOperation = 'source-over';
+    }
+    out.y0 = y0; out.h = out.height / dpr; out.w = out.width / dpr;
     return out;
   };
 
   // ---------------------------------------------------------------- 液面テクスチャ
   WS.buildLiquid = function (g, dpr) {
     const R = g.R;
-    const N = 220;
+    const N = 300;
     const img = F.canvas(N, N), ix = img.getContext('2d');
     const data = ix.createImageData(N, N), d = data.data;
     for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
@@ -431,7 +428,10 @@
       const hi = Math.floor(hue) % 4, hf = hue - Math.floor(hue);
       const c0 = pal[hi], c1 = pal[hi + 1];
       const fr = F.lerp(c0[0], c1[0], hf), fg = F.lerp(c0[1], c1[1], hf), fb = F.lerp(c0[2], c1[2], hf);
-      r = F.lerp(r, fr, film * 0.42); gg = F.lerp(gg, fg, film * 0.42); b = F.lerp(b, fb, film * 0.42);
+      // 金属のような膜は、光を映す向き（奥）ほど照って見える
+      const sheen = Math.exp(-((u + 0.15) * (u + 0.15) * 1.6 + (v - 0.5) * (v - 0.5) * 5));
+      const fk = film * (0.36 + 0.5 * sheen);
+      r = F.lerp(r, fr, fk); gg = F.lerp(gg, fg, fk); b = F.lerp(b, fb, fk);
       // 膜のひび
       if (ridge > 0.94) { const k = (ridge - 0.94) * 16; r = F.lerp(r, 9, k * 0.35); gg = F.lerp(gg, 10, k * 0.35); b = F.lerp(b, 11, k * 0.35); }
       // 奥の窓の映り込み
@@ -452,7 +452,6 @@
     return c;
   };
 
-  // 泡（藍の華）一粒のスプライト。色味の違う数種類（青紫・赤紫・銅色がかったもの）
   // 藍の華の泡：中は暗く透け、膜の縁に虹色（銅色〜赤紫）の照り、窓の光が細く映る
   WS.buildBubbleSprites = function () {
     const vars = [
@@ -553,7 +552,7 @@
   }
 
   WS.addRipple = function (st, x, z, amp, speed, life) {
-    if (st.ripples.length > 60) st.ripples.shift();
+    if (st.ripples.length > 30) st.ripples.shift();
     st.ripples.push({ x, z, r: 0, v: speed, age: 0, life: life || 1.6, amp });
   };
 
@@ -582,14 +581,16 @@
           ax += dx / d * f; az += dz / d * f;
         }
       }
-      b.vx = (b.vx + ax * dt) * Math.exp(-dt * 2.2);
-      b.vz = (b.vz + az * dt) * Math.exp(-dt * 2.2);
+      // ねばりのある液なので、泡の揺れはすぐおさまる
+      b.vx = (b.vx + ax * dt) * Math.exp(-dt * 3.2);
+      b.vz = (b.vz + az * dt) * Math.exp(-dt * 3.2);
       b.x += b.vx * dt; b.z += b.vz * dt;
       const sp = Math.abs(b.vx) + Math.abs(b.vz); if (sp > vmax) vmax = sp;
       const d = Math.hypot(b.x, b.z), lim = R * 0.95 - b.r;
       if (d > lim) { b.x *= lim / d; b.z *= lim / d; }
     }
     st.foamStill = vmax < R * 0.004 ? (st.foamStill || 0) + dt : 0;
+    st.foamV = vmax;
     // しずく
     for (let i = st.drops.length - 1; i >= 0; i--) {
       const p = st.drops[i];
@@ -683,11 +684,11 @@
     const lw = Math.max(1, R * 0.006);
     for (const w of st.ripples) {
       const fl = 1 - w.age / w.life, a = w.amp * fl * fl * Math.min(1, w.age * 8);
-      if (a <= 0.01) continue;
+      if (a <= 0.03) continue;
       g.proj(w.x, g.surfY, w.z, P);
       const rx = w.r * P[2], ry = w.r * g.sin * P[2];
-      ctx.lineWidth = lw * 3;
-      ctx.strokeStyle = 'rgba(0,0,0,' + (0.26 * a).toFixed(3) + ')';
+      ctx.lineWidth = lw * 2.2;
+      ctx.strokeStyle = 'rgba(0,0,0,' + (0.3 * a).toFixed(3) + ')';
       ctx.beginPath(); ctx.ellipse(P[0], P[1] + lw, rx * 0.99, ry * 0.99, 0, 0, 6.283); ctx.stroke();
       ctx.lineWidth = lw * 1.2;
       ctx.strokeStyle = 'rgba(225,212,190,' + (0.15 * a).toFixed(3) + ')';
@@ -700,33 +701,46 @@
       const r = p.r * P[2] * Math.min(1, p.age * 6);
       ctx.drawImage(bubble, P[0] - r, P[1] - r * 0.9, r * 2, r * 1.8);
     }
-    // 藍の華（泡の集まり）。止まっている間は一枚の絵にしておく（軽くするため）
-    const fc = st.foamCache || (st.foamCache = { c: null, ok: false });
-    if (st.foamStill > 0.4) {
-      if (!fc.ok) {
+    // 藍の華（泡の集まり）。ほぼ止まっている間は一枚の絵にしておき、泡が少し（0.6px）動いたら描き直す（軽くするため）
+    const fc = st.foamCache || (st.foamCache = { c: null, ok: false, px: null, pz: null });
+    const foam = st.foam;
+    if ((st.foamV || 0) > R * 0.03) {
+      fc.ok = false;
+      drawFoam(ctx, g, foam, bubbles, base, 0, 0, true);
+    } else {
+      const settled = st.foamStill > 0.4;
+      let need = !fc.ok || (settled && fc.lite);
+      if (!need) {
+        const tol = 0.6;
+        for (let i = 0; i < foam.length; i++) {
+          if (Math.abs(foam[i].x - fc.px[i]) > tol || Math.abs(foam[i].z - fc.pz[i]) > tol) { need = true; break; }
+        }
+      }
+      if (need) {
         let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-        for (const b of st.foam) {
+        for (const b of foam) {
           g.proj(b.x, g.surfY - (b.lift || 0), b.z, P);
           const r = b.r * P[2] * 2.3;
           x0 = Math.min(x0, P[0] - r); x1 = Math.max(x1, P[0] + r); y0 = Math.min(y0, P[1] - r * 1.5); y1 = Math.max(y1, P[1] + r);
         }
-        const w = Math.ceil((x1 - x0) * dpr), h = Math.ceil((y1 - y0) * dpr);
-        if (!fc.c) fc.c = F.canvas(w, h);
-        fc.c.width = w; fc.c.height = h;
+        x0 -= 2; y0 -= 2; x1 += 2; y1 += 2;
+        const cw = Math.ceil((x1 - x0) * dpr), ch = Math.ceil((y1 - y0) * dpr);
+        if (!fc.c) fc.c = F.canvas(cw, ch);
+        fc.c.width = cw; fc.c.height = ch;
         const fx = fc.c.getContext('2d');
         fx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawFoam(fx, g, st.foam, bubbles, base, x0, y0);
-        fc.x = x0; fc.y = y0; fc.w = w / dpr; fc.h = h / dpr; fc.ok = true;
+        drawFoam(fx, g, foam, bubbles, base, x0, y0, !settled);
+        if (!fc.px || fc.px.length !== foam.length) { fc.px = new Float32Array(foam.length); fc.pz = new Float32Array(foam.length); }
+        // drawFoam は奥から順に並べ替えるので、並べ替えた後の位置を覚える
+        for (let i = 0; i < foam.length; i++) { fc.px[i] = foam[i].x; fc.pz[i] = foam[i].z; }
+        fc.x = x0; fc.y = y0; fc.w = cw / dpr; fc.h = ch / dpr; fc.ok = true; fc.lite = !settled;
       }
       ctx.drawImage(fc.c, fc.x, fc.y, fc.w, fc.h);
-    } else {
-      fc.ok = false;
-      drawFoam(ctx, g, st.foam, bubbles, base, 0, 0, true);
     }
   };
 
   WS.drawFrontLip = function (ctx, g, frontC) {
-    ctx.drawImage(frontC, 0, frontC.y0, g.W, frontC.h);
+    ctx.drawImage(frontC, 0, frontC.y0, frontC.w, frontC.h);
   };
 
   WS.drawDrops = function (ctx, g, st) {

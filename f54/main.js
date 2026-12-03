@@ -79,7 +79,8 @@
     bgCtx.drawImage(c, 0, 0, bgCanvas.width, bgCanvas.height);
   }
   function freeShop() { if (asset.front) { asset.front.width = 1; asset.front = null; } asset.shopBuilt = false; }
-  function freeYard() { asset.yardBuilt = false; }
+  function freeYard() { asset.yardBuilt = false; YD.unmountClouds(yst); cloudsFor = null; }
+  let cloudsFor = null, cloudsDpr = 0;
 
   // 木綿の地合い（ごく弱い糸むら：ところどころ太い糸、細かなざらつき）
   function buildGrain() {
@@ -403,25 +404,50 @@
     return flap;
   }
 
-  function drawClothGrain(view) {
+  function drawClothGrain(c, view) {
     if (!asset.grain) return;
-    ctx.save();
-    ctx.beginPath();
-    cloth.outline(ctx);
-    ctx.clip();
+    c.save();
+    c.beginPath();
+    cloth.outline(c);
+    c.clip();
     const b = cloth.bounds();
     if (view.clip) {
       // 液面より上だけ
       const P = [0, 0, 0]; gW.proj(0, gW.surfY, 0, P);
-      ctx.beginPath(); ctx.rect(0, 0, W, P[1] - gW.R * 0.02); ctx.clip();
-      if (b[1] > P[1]) { ctx.restore(); return; }
+      c.beginPath(); c.rect(0, 0, W, P[1] - gW.R * 0.02); c.clip();
+      if (b[1] > P[1]) { c.restore(); return; }
     }
     const ox = cloth.sx[0], oy = cloth.sy[0];
-    ctx.translate(ox, oy);
-    ctx.fillStyle = asset.grain;
-    ctx.globalAlpha = 0.8;
-    ctx.fillRect(b[0] - ox, b[1] - oy, b[2] - b[0], b[3] - b[1]);
-    ctx.restore();
+    c.translate(ox, oy);
+    c.fillStyle = asset.grain;
+    c.globalAlpha = 0.8;
+    c.fillRect(b[0] - ox, b[1] - oy, b[2] - b[0], b[3] - b[1]);
+    c.restore();
+  }
+
+  // 布は布の大きさだけの別キャンバスに少し粗めの解像度で描き、拡大して重ねる。
+  // 布の陰影はなめらかなので見た目はほぼ変わらず、いちばん重い「布の面の塗り」が半分以下になる
+  const clothC = F.canvas(2, 2), cctx = clothC.getContext('2d');
+  let lastView = null;
+  function drawClothLayer(view, grain) {
+    lastView = view;
+    const b = cloth.bounds(), pad = 3;
+    const x0 = Math.floor(Math.max(0, b[0] - pad)), y0 = Math.floor(Math.max(0, b[1] - pad));
+    const x1 = Math.ceil(Math.min(W, b[2] + pad)), y1 = Math.ceil(Math.min(H, b[3] + pad));
+    if (x1 <= x0 || y1 <= y0) { cloth.drawn = 0; return; }
+    if (Q.get('direct')) { cloth.draw(ctx, view); if (cloth.drawn > 0 && grain) drawClothGrain(ctx, view); return; }
+    const k = Math.min(dpr, +(Q.get('ck') || LEVELS[level].ck));
+    const cw = Math.ceil((x1 - x0) * k), ch = Math.ceil((y1 - y0) * k);
+    if (clothC.width < cw || clothC.height < ch) {
+      clothC.width = Math.max(clothC.width, cw + 64); clothC.height = Math.max(clothC.height, ch + 64);
+    }
+    cctx.setTransform(1, 0, 0, 1, 0, 0);
+    cctx.clearRect(0, 0, cw + 1, ch + 1);
+    cctx.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+    cloth.draw(cctx, view);
+    if (cloth.drawn === 0) return;
+    if (grain) drawClothGrain(cctx, view);
+    ctx.drawImage(clothC, 0, 0, cw, ch, x0, y0, cw / k, ch / k);
   }
 
   function render() {
@@ -444,8 +470,7 @@
       clip: clipBox, seam: 1.1, smooth: !Q.get('grad') && LEVELS[level].tex,
     };
     cloth.prepare(view);
-    if (on('cloth')) cloth.draw(ctx, view);
-    if (cloth.drawn > 0 && on('grain') && LEVELS[level].grain) drawClothGrain(view);
+    if (on('cloth')) drawClothLayer(view, on('grain') && LEVELS[level].grain);
     WS.drawFrontLip(ctx, g, asset.front);
     WS.drawRod(ctx, g, rodYNow(), cloth.ax, cloth.drawn > 0 ? topColor() : null);
     drawStreams(g);
@@ -513,6 +538,10 @@
   function renderYard() {
     const g = gY;
     ctx.clearRect(0, 0, W, H);
+    if (cloudsFor !== yst || cloudsDpr !== dpr) {
+      if (cloudsFor) YD.unmountClouds(cloudsFor);
+      YD.mountClouds(yst, dpr, canvas); cloudsFor = yst; cloudsDpr = dpr;
+    }
     YD.drawSky(ctx, g, yst);
     YD.drawBirds(ctx, g, yst);
     YD.drawPosts(ctx, g);
@@ -523,8 +552,7 @@
       clip: null, seam: 1.1, smooth: !Q.get('grad') && LEVELS[level].tex,
     };
     cloth.prepare(view);
-    cloth.draw(ctx, view);
-    if (LEVELS[level].grain) drawClothGrain(view);
+    drawClothLayer(view, LEVELS[level].grain);
     YD.drawPole(ctx, g, topColor().col);
     YD.drawGrass(ctx, g, yst);
     YD.drawLeaves(ctx, g, yst);
@@ -532,12 +560,13 @@
   }
 
   // ---------------------------------------------------------------- ループ
-  // 重いときは段階的に軽くする（解像度 → 布の地合い → 布の陰影の方式）
+  // 重いときは段階的に軽くする（画面の解像度 → 布の地合い・布の解像度）
   const LEVELS = [
-    { pix: 3.4e6, grain: true, tex: true },
-    { pix: 2.5e6, grain: true, tex: true },
-    { pix: 1.9e6, grain: false, tex: true },
-    { pix: 1.5e6, grain: false, tex: false },
+    // ck: 布を描く解像度（CSSピクセルあたり）。1 だと布目の模様が等倍で写せて速い
+    { pix: 3.4e6, grain: true, tex: true, ck: 1.0 },
+    { pix: 2.5e6, grain: true, tex: true, ck: 1.0 },
+    { pix: 1.9e6, grain: false, tex: true, ck: 0.9 },
+    { pix: 1.5e6, grain: false, tex: true, ck: 0.75 },
   ];
   level = Math.max(0, Math.min(3, +(Q.get('q') || 0)));
   maxPix = LEVELS[level].pix;
@@ -580,6 +609,17 @@
   F.debug = {
     get state() { return state; }, get scene() { return scene; }, get dips() { return dips; },
     meanL: () => cloth.meanL(), meanI: () => cloth.meanI(), get excess() { return excess; }, get streams() { return streamN; },
+    get cloth() { return cloth; }, get view() { return lastView; }, get liq() { return liq; },
     tap: (x, y) => onTap(x == null ? W / 2 : x, y == null ? H / 2 : y),
+    // n フレームを続けて描き、描画の実コスト（ラスタライズ込み）を ms/フレームで返す
+    bench: (n, reps) => {
+      n = n || 15; let best = 1e9;
+      for (let r = 0; r < (reps || 6); r++) {
+        const t0 = performance.now();
+        for (let i = 0; i < n; i++) { update(1 / 60); render(); ctx.getImageData(0, 0, 1, 1); }
+        best = Math.min(best, (performance.now() - t0) / n);
+      }
+      return best;
+    },
   };
 })(window.F54);

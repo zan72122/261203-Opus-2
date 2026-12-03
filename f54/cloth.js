@@ -390,9 +390,16 @@
       this.tcx.putImageData(this.img, 0, 0);
       this.bcx.clearRect(0, 0, this.big.width, this.big.height);
       this.bcx.drawImage(this.tc, 0, 0, this.big.width, this.big.height);
+      // 2種類の描き方：
+      //  ほぼ平行四辺形の四角 … 座標系ごとアフィン変換して矩形を塗る（速い）
+      //  ねじれた四角・液面で切れる四角 … 四隅を結ぶ形を塗る（正確）
       const pat = ctx.createPattern(this.big, 'no-repeat');
+      const patR = ctx.createPattern(this.big, 'no-repeat');
+      const B = ctx.getTransform();
+      const bA = B.a, bB = B.b, bC = B.c, bD = B.d, bE = B.e, bF = B.f;
       const M = this.mat, iK = 1 / K, grow = (view.seam || 1) * 0.75;
-      ctx.fillStyle = pat; ctx.strokeStyle = pat;
+      const tol = view.fastTol == null ? 0.4 : view.fastTol;
+      let cur = 0; // 1: 矩形方式, 2: 形方式
       for (let t = 0; t < q; t++) {
         const c = order[t];
         const i = c % (nx - 1), j = (c - i) / (nx - 1);
@@ -402,12 +409,25 @@
         const vx = (sx[d] - sx[a] + sx[e] - sx[b]) * 0.5 * iK, vy = (sy[d] - sy[a] + sy[e] - sy[b]) * 0.5 * iK;
         const cx = (sx[a] + sx[b] + sx[d] + sx[e]) * 0.25, cy = (sy[a] + sy[b] + sy[d] + sy[e]) * 0.25;
         const tx = (i + 1) * K, ty = (j + 1) * K; // 四角の中心（テクスチャ上）
-        M.a = ux; M.b = uy; M.c = vx; M.d = vy;
-        M.e = cx - (ux * tx + vx * ty); M.f = cy - (uy * tx + vy * ty);
+        const me = cx - (ux * tx + vx * ty), mf = cy - (uy * tx + vy * ty);
+        if (qa[c] === 1) {
+          const wx = (sx[a] - sx[b] + sx[e] - sx[d]) * 0.25, wy = (sy[a] - sy[b] + sy[e] - sy[d]) * 0.25;
+          const lu = Math.sqrt(ux * ux + uy * uy), lv = Math.sqrt(vx * vx + vy * vy);
+          if (wx * wx + wy * wy < tol * tol && lu > 0.05 && lv > 0.05) {
+            if (cur !== 1) { ctx.fillStyle = patR; cur = 1; }
+            ctx.setTransform(bA * ux + bC * uy, bB * ux + bD * uy, bA * vx + bC * vy, bB * vx + bD * vy,
+              bA * me + bC * mf + bE, bB * me + bD * mf + bF);
+            const gu = grow / lu, gv = grow / lv;
+            ctx.fillRect((i + 0.5) * K - gu, (j + 0.5) * K - gv, K + 2 * gu, K + 2 * gv);
+            continue;
+          }
+        }
+        if (cur !== 2) { ctx.setTransform(bA, bB, bC, bD, bE, bF); ctx.fillStyle = pat; ctx.strokeStyle = pat; cur = 2; }
+        M.a = ux; M.b = uy; M.c = vx; M.d = vy; M.e = me; M.f = mf;
         pat.setTransform(M);
         ctx.beginPath();
         if (qa[c] === 1) {
-          // 線で縁どる代わりに四隅を少し外へ広げて、すき間をふさぐ（描く回数が半分）
+          // 線で縁どる代わりに四隅を少し外へ広げて、すき間をふさぐ
           this._quadGrow(ctx, cx, cy, sx[a], sy[a], sx[b], sy[b], sx[e], sy[e], sx[d], sy[d], grow);
           ctx.fill();
         } else {
@@ -416,6 +436,7 @@
           ctx.fill(); ctx.stroke();
         }
       }
+      ctx.setTransform(bA, bB, bC, bD, bE, bF);
     }
 
     _quadGrow(ctx, cx, cy, x0, y0, x1, y1, x2, y2, x3, y3, gr) {

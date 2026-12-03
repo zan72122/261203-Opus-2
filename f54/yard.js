@@ -87,8 +87,10 @@
 
   // 雲の絵は、ふくらみが切れないよう周りに余白をとって描く
   const CPX = 0.15, CPY = 0.6;
-  Y.buildCloud = function (seed, w, h) {
-    const c = F.canvas(w * (1 + 2 * CPX), h * (1 + CPY + 0.1)), x = c.getContext('2d'), rnd = F.rng(seed);
+  Y.buildCloud = function (seed, w, h, s) {
+    s = s || 1;
+    const c = F.canvas(w * (1 + 2 * CPX) * s, h * (1 + CPY + 0.1) * s), x = c.getContext('2d'), rnd = F.rng(seed);
+    x.scale(s, s);
     x.translate(w * CPX, h * CPY);
     const blobs = [];
     for (let i = 0; i < 26; i++) {
@@ -121,7 +123,7 @@
     const clouds = [];
     for (let i = 0; i < 4; i++) {
       const cw = g.W * (0.28 + rnd() * 0.2), ch = cw * 0.38;
-      clouds.push({ c: Y.buildCloud(10 + i * 7, Math.ceil(cw), Math.ceil(ch)), x: rnd() * (g.W + cw) - cw, y: g.H * (0.04 + rnd() * 0.2), w: cw, h: ch, v: g.W * (0.004 + rnd() * 0.006) });
+      clouds.push({ seed: 10 + i * 7, x: rnd() * (g.W + cw) - cw, y: g.H * (0.04 + rnd() * 0.2), w: cw, h: ch, v: g.W * (0.004 + rnd() * 0.006) });
     }
     return { t: 0, grass, clouds, gust: 0, gustDir: 1, gustT: 2 + rnd() * 3, wind: 0, leaves: [], leafT: 0.5, birds: [], birdT: 3 };
   };
@@ -188,8 +190,32 @@
     }
   };
 
+  // 雲は1つずつ小さなキャンバス要素にして、背景と手前の層のあいだに置き、CSS で動かす
+  // （大きな半透明の絵を毎フレーム描き直さないので軽い）
+  Y.mountClouds = function (st, dpr, before) {
+    Y.unmountClouds(st);
+    for (const c of st.clouds) {
+      const cv = Y.buildCloud(c.seed, c.w, c.h, dpr);
+      const s = cv.style;
+      s.position = 'fixed'; s.left = '0'; s.top = '0'; s.pointerEvents = 'none';
+      s.width = (c.w * (1 + 2 * CPX)) + 'px'; s.height = (c.h * (1 + CPY + 0.1)) + 'px';
+      s.willChange = 'transform';
+      before.parentNode.insertBefore(cv, before);
+      c.el = cv; c.tx = null;
+    }
+  };
+  Y.unmountClouds = function (st) {
+    if (!st) return;
+    for (const c of st.clouds) if (c.el) { c.el.remove(); c.el.width = 1; c.el = null; }
+  };
   Y.drawSky = function (ctx, g, st) {
-    for (const c of st.clouds) ctx.drawImage(c.c, c.x - c.w * CPX, c.y - c.h * CPY, c.w * (1 + 2 * CPX), c.h * (1 + CPY + 0.1));
+    for (const c of st.clouds) {
+      if (!c.el) continue;
+      const tx = Math.round((c.x - c.w * CPX) * 4) / 4, ty = Math.round((c.y - c.h * CPY) * 4) / 4;
+      if (tx === c.tx) continue;
+      c.tx = tx;
+      c.el.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
+    }
   };
 
   // 物干しの柱（丸太）。雲や鳥より手前
