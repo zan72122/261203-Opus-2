@@ -22,7 +22,7 @@
 
   const st = {
     t: 0, last: -1,
-    holding: false, pid: null, sx: 0, sy: 0, pointers: new Map(),
+    holding: false, fingerUp: false, lingerT: 0, pid: null, sx: 0, sy: 0, pointers: new Map(),
     firstT: -1, relT: 0, idleT: 0,
     charge: 0, nClimax: 0, cState: 'none', ct: 0, ht: 0,
     climax: 0, climaxRise: 0, crownAmt: 0, crownR: 0.03, crownGain: 0.05, agit: 0, hint: 0,
@@ -79,7 +79,7 @@
     if (keep) return;
     const M = st.mag;
     M.x = V.home.x; M.y = V.home.y; M.z = 0; M.vx = M.vy = M.vz = 0; M.tilt = M.tv = 0;
-    st.holding = false; st.pointers.clear(); st.pid = null;
+    release(); st.pointers.clear();
     st.cState = 'none'; st.climax = 0; st.charge = Math.min(st.charge, 6);
     built = true;
   }
@@ -92,7 +92,7 @@
     st.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     st.pid = e.pointerId; setPointer(e);
     if (!st.holding) st.grabT = st.t;
-    st.holding = true; st.idleT = 0;
+    st.holding = true; st.idleT = 0; st.fingerUp = false; st.lingerT = 0;
     if (st.firstT < 0) st.firstT = st.t;
     try { stage.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
   }, { passive: false });
@@ -109,10 +109,16 @@
         let last = null;
         for (const [id, p] of st.pointers) last = [id, p];
         st.pid = last[0]; st.sx = last[1].x; st.sy = last[1].y;
-      } else {
-        st.holding = false; st.pid = null; st.relT = 0;
-      }
+      } else if (st.cState === 'rise' || (st.cState === 'hold' && st.ht < 1.2)) {
+        // a quick tap that set off the turn still gets to see the sculpture:
+        // the magnet waits a moment in place, then goes back and the sand collapses
+        st.pid = null; st.fingerUp = true;
+        st.lingerT = (st.cState === 'rise' ? Math.max(0, 1.7 - st.ct) : 0) + 2.2;
+      } else release();
     }
+  }
+  function release() {
+    st.holding = false; st.pid = null; st.relT = 0; st.fingerUp = false; st.lingerT = 0;
   }
   stage.addEventListener('pointerup', up);
   stage.addEventListener('pointercancel', up);
@@ -124,7 +130,7 @@
   document.addEventListener('gesturestart', stop, { passive: false });
   document.addEventListener('contextmenu', stop);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { st.holding = false; st.pointers.clear(); st.pid = null; }
+    if (document.hidden) { release(); st.pointers.clear(); }
     else if (AU.ctx && AU.ctx.state !== 'running') AU.ctx.resume();
   });
   let rsT = 0;
@@ -190,7 +196,7 @@
     switch (st.cState) {
       case 'none':
         st.climax = Math.max(0, st.climax - dt * 1.5);
-        if (st.holding && (st.charge >= need || forced) && M.z < 0.13 && near && (st.t - st.grabT) > 0.8) {
+        if (st.holding && (st.charge >= need || forced) && M.z < 0.15 && near && (st.t - st.grabT) > 0.5) {
           st.cState = 'rise'; st.ct = 0; AU.rise();
         }
         break;
@@ -262,6 +268,7 @@
     if (dt > 0.05) dt = 0.05; if (dt < 0) dt = 0;
     st.t += dt;
     const t0 = performance.now();
+    if (st.fingerUp) { st.lingerT -= dt; if (st.lingerT <= 0) release(); }
     updateMagnet(dt);
     updateStory(dt);
     buildMg(dt);
