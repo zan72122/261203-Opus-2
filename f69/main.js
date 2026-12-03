@@ -94,6 +94,11 @@ const bg1 = document.getElementById('bg1');
 const shc = document.getElementById('sh');
 const shg = shc.getContext('2d');
 const SHK = 1 / 6;
+// light and shade of the folds of the hanging cloth: another small canvas, smoothed by CSS upscaling
+const sdc = document.getElementById('shade');
+const sdg = sdc.getContext('2d');
+const SDK = 1 / 3;
+let shadeDirty = false;
 const qs = new URLSearchParams(location.search);
 const SPEED = clamp(parseFloat(qs.get('speed')) || 1, 0.1, 10);
 const LOCKQ = qs.has('q');
@@ -121,6 +126,9 @@ function computeLayout() {
   cv.style.width = W + 'px'; cv.style.height = H + 'px';
   shc.width = Math.ceil(W * SHK); shc.height = Math.ceil(H * SHK);
   shc.style.width = W + 'px'; shc.style.height = H + 'px';
+  sdc.width = Math.ceil(W * SDK); sdc.height = Math.ceil(H * SDK);
+  sdc.style.width = W + 'px'; sdc.style.height = H + 'px';
+  shadeDirty = true;
 
   const m = Math.min(W, H);
   let br = clamp(m * 0.045, 18, 50);
@@ -177,7 +185,7 @@ function setCanvasScale(sc) {
   cv.width = Math.round(W * CDPR); cv.height = Math.round(H * CDPR);
 }
 function N_changed() { return vibA.length !== L.N; }
-function setRowH() { L.rowH = Math.min(L.gap * 1.0, L.availCloth / S.maxRows); }
+function setRowH() { L.rowH = Math.min(L.gap * 1.4, L.availCloth / S.maxRows); }
 function fell() { return L.clothBot - S.rows.length * L.rowH; }
 function warpX(i) { return L.warpL + L.gap * (i + 0.5); }
 
@@ -949,7 +957,7 @@ function windOn(on) {
 // ============================================================
 // game state
 // ============================================================
-function computeMaxRows() { return Math.max(18, Math.floor(L.availCloth / (L.gap * 0.95))); }
+function computeMaxRows() { return clamp(Math.floor(L.availCloth / (L.gap * 0.95)), 18, 66); }
 function resetGame() {
   S.phase = 'intro'; S.pt = 0;
   if (S.T === undefined) S.T = 0;
@@ -1337,8 +1345,12 @@ function computeView1() {
   // leave room above the rod for the cord and the nail
   const ropeH = (M.cw + L.gap * 6) * 0.12;
   s1 = Math.min(s1, (H * 0.94) / (M.ch + fr + ropeH + L.gap * 4));
+  // the fringe must end above the skirting (cloth hangs on the wall, not on the floor)
+  const floorLim = L.wallY - H * 0.015;
+  s1 = Math.min(s1, (floorLim - H * 0.04) / (M.ch + fr + ropeH + L.gap * 1.5));
   const total = (M.ch + fr) * s1;
-  const top = Math.max(ropeH * s1 + H * 0.04, (H - total) * 0.45);
+  let top = Math.max(ropeH * s1 + H * 0.04, (H - total) * 0.45);
+  top = Math.min(top, floorLim - total - L.gap * 1.5 * s1);
   M.view1 = { s: s1, cx: W / 2, cy: top + M.ch * s1 / 2 };
 }
 function windAt(x, y, t) {
@@ -1445,6 +1457,11 @@ function render() {
   shg.setTransform(shc.width / W, 0, 0, shc.height / H, 0, 0);
   shg.clearRect(0, 0, W, H);
   shg.fillStyle = '#28140a';
+  if (shadeDirty) {
+    sdg.setTransform(sdc.width / W, 0, 0, sdc.height / H, 0, 0);
+    sdg.clearRect(0, 0, W, H);
+    shadeDirty = false;
+  }
   // background crossfade is done by the compositor
   const mix = Math.round(S.bgMix * 50) / 50;
   if (mix !== bgShown) {
@@ -1842,12 +1859,26 @@ function drawHanging() {
       ctx.setTransform(CDPR * exx, CDPR * exy, CDPR * eyx, CDPR * eyy, CDPR * ox, CDPR * oy);
       const tl = M.tiles[j * nx + i];
       ctx.drawImage(tl.c, tl.ox, tl.oy, tl.w, tl.h);
-      const sh = SKIP.shade ? 0 : M.shade[j * nx + i];
-      if (sh < -0.02) { ctx.fillStyle = SHADE_D[Math.min(40, (-sh * 1.4 * 40) | 0)]; ctx.fillRect(0, 0, 1, 1); }
-      else if (sh > 0.02) { ctx.fillStyle = SHADE_L[Math.min(40, (sh * 1.6 * 40) | 0)]; ctx.fillRect(0, 0, 1, 1); }
     }
   }
   ctx.setTransform(CDPR, 0, 0, CDPR, 0, 0);
+  // folds: light / shade per cell on the soft layer (exact quads, no seams after smoothing)
+  if (!SKIP.shade) {
+    sdg.globalAlpha = alpha;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const sh = M.shade[j * nx + i];
+        if (sh > -0.02 && sh < 0.02) continue;
+        sdg.fillStyle = sh < 0 ? SHADE_D[Math.min(40, (-sh * 1.5 * 40) | 0)] : SHADE_L[Math.min(40, (sh * 1.7 * 40) | 0)];
+        const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
+        sdg.beginPath();
+        sdg.moveTo(SX[a], SY[a]); sdg.lineTo(SX[b], SY[b]); sdg.lineTo(SX[d], SY[d]); sdg.lineTo(SX[c], SY[c]);
+        sdg.closePath(); sdg.fill();
+      }
+    }
+    sdg.globalAlpha = 1;
+    shadeDirty = true;
+  }
   // fringe with tassels at the bottom
   drawFringe(alpha);
   // rod

@@ -13,7 +13,8 @@
     -webkit-user-select: none; user-select: none;
     -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
   }
-  canvas { position: fixed; left: 0; top: 0; display: block; touch-action: none; }
+  canvas { position: fixed; left: 0; top: 0; display: block; touch-action: none; pointer-events: none; }
+  #c { pointer-events: auto; }
 </style>
 </head>
 <body>
@@ -21,6 +22,7 @@
 <canvas id="bg1" style="opacity:0"></canvas>
 <canvas id="sh" style="opacity:0.32"></canvas>
 <canvas id="c"></canvas>
+<canvas id="shade"></canvas>
 <script src="main.js"></script>
 </body>
 </html>
