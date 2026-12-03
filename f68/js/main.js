@@ -658,6 +658,7 @@
     var a = S.trans.frontA;
     if (a <= 0.01) return;
     ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, L.gW, L.gH); ctx.clip();
     ctx.globalCompositeOperation = 'screen';
     ctx.lineJoin = 'round';
     frontPath(S.trans.front - G.s * 0.6);
