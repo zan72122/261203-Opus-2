@@ -60,8 +60,11 @@
     else if (m > 2.5 || m < 0.42 || cv > 0.22) grade = 0;
     else {
       const neat = evenOK && depthOK && (!sm.open || sm.cmin >= 0.5);
-      const skill = (flags.slow || 0) + (flags.prewet ? 1 : 0) + (sm.clear ? 1 : 0) + (m >= 1.3 ? 1 : 0) + (bok ? 1 : 0);
-      grade = neat && skill >= 1 && !(flags.earlyDip > 1) ? 2 : 1;
+      // 腕前：ゆっくり引き上げた・先に水でぬらした・模様がくっきり・何度も重ねて深い色・ほどよくもんだ
+      // （放っておいて漬けすぎた濃さは腕前に数えない）
+      const skill = (flags.slow || 0) + (flags.prewet ? 1 : 0) + (sm.clear ? 1 : 0) + ((flags.dips || 0) >= 2 && m >= 1.3 ? 1 : 0) + (bok ? 1 : 0) + (flags.knead || 0);
+      const soaky = (flags.overSoak || 0) > 0 && !sm.clear;
+      grade = neat && skill >= 1 && !(flags.earlyDip > 1) && !soaky ? 2 : 1;
       if (type === 'asagi' && !sm.clear && !flags.slow && !flags.prewet) grade = 1;
     }
     return { type, grade, mean: m, cv, grad, sm };

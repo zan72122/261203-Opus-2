@@ -16,7 +16,7 @@
     const W = g.W, H = g.H, R = g.R, land = W > H;
     const L = {};
     // 手桶：左下の床の上
-    let [bx, bz] = floorAt(g, W * (land ? 0.12 : 0.14), H * (land ? 0.86 : 0.9));
+    let [bx, bz] = floorAt(g, W * (land ? 0.12 : 0.17), H * (land ? 0.86 : 0.9));
     const rB = 0.34 * R, d = Math.hypot(bx, bz), need = g.collar + rB + 0.08 * R;
     if (d < need) { bx *= need / d; bz *= need / d; }
     L.bx = bx; L.bz = bz; L.rB = rB; L.hB = 0.4 * R;
@@ -24,9 +24,15 @@
     g.proj(bx, 0, bz, P); L.bBot = [P[0], P[1], P[2]];
     // 筧（かけい）の口：手桶の真上
     g.proj(bx + rB * 0.25, -L.hB - 0.75 * R, bz, P); L.spout = [P[0], P[1]];
-    // 撹拌棒：床に置いた位置（もとの背景と同じ）
-    L.stick0 = [0.95 * R, -0.03 * R, -1.55 * R];
-    L.stick1 = [1.55 * R, -0.03 * R, -3.8 * R];
+    // 撹拌棒：床に置いた位置（横向きはもとの背景と同じ。縦向きは画面の右下に見えるように）
+    if (land) {
+      L.stick0 = [0.95 * R, -0.03 * R, -1.55 * R];
+      L.stick1 = [1.55 * R, -0.03 * R, -3.8 * R];
+    } else {
+      const [ax, az] = floorAt(g, W * 0.8, H * 0.865), [ex, ez] = floorAt(g, W * 0.99, H * 1.02);
+      L.stick0 = [ax, -0.03 * R, az];
+      L.stick1 = [ex, -0.03 * R, ez];
+    }
     // お日さま（外へ出るしるし）：窓の光がさしてくる左上
     L.sun = { x: Math.max(52, W * 0.07), y: Math.max(52, H * 0.085), r: Math.max(26, Math.min(W, H) * 0.045) };
     return L;

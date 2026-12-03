@@ -132,7 +132,7 @@
     cloth.whiten(); binder.reset();
     dips = 0; rodK = 0; rodBob = 0; bobV = 0; kickY = 0; excess = 0; water = 0;
     tiltA = 0; tiltV = 0; tiltTaps = 0; tiltHold = 0; inDip = false; holdSoak = false; pendRaise = -1;
-    flags = { slow: 0, fast: 0, washes: 0, earlyWash: 0, earlyDip: 0, overSoak: 0, dropped: false, prewet: false, partial: 0, momi: 0, wipes: 0, stir: 0, dilute: 0, binds: 0 };
+    flags = { slow: 0, fast: 0, washes: 0, earlyWash: 0, earlyDip: 0, overSoak: 0, dropped: false, prewet: false, partial: 0, momi: 0, wipes: 0, stir: 0, dilute: 0, binds: 0, knead: 0, dips: 0 };
     result = null; workId = 0;
     cloth.hang(0, rodYNow(), 0, gW.clothW, gW.clothH);
     for (let i = 0; i < 60; i++) cloth.step(1 / 120, shopEnv(0));
@@ -579,8 +579,9 @@
     if (raiseKind === 'fast') { cloth.mura(0.6, seed); flags.fast++; PR.spill(props, gW, 2, false); liq.disturb = 1; }
     else if (raiseKind === 'slow') { cloth.even(0.6); flags.slow++; }
     if (early) cloth.mura(0.32, seed + 11);
-    if (momi >= 3 && momi <= 10) cloth.even(0.3);
+    if (momi >= 3 && momi <= 16) { cloth.even(0.3); flags.knead++; }
     if (soakT > 8) flags.overSoak++;
+    flags.dips = dips;
     excess = 1; water = 0;
     raiseKind = 'normal';
   }
