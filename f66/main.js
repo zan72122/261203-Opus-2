@@ -2313,9 +2313,28 @@ function iconCol(rgb) {
   const key = 'i' + ((rgb[0] >> 4) << 8 | (rgb[1] >> 4) << 4 | (rgb[2] >> 4));
   return { key, rgb, s: 1 };
 }
+// the row is drawn into a small cached canvas, redrawn only when it changes or a bead pops
+let foundCache = null, foundKey = '';
 function drawFound(c) {
   const r = clamp(Math.min(W, H) * 0.011, 6, 11) * SCALE, step = r * 2.9;
   const land = W > H * 1.08;
+  const popping = Object.values(beadPop).some((t) => st.clock - t < 0.75);
+  const key = `${canvas.width}x${canvas.height}|${JSON.stringify(found)}`;
+  const span = 40 * SCALE + r * 2 + 15 * step + r * 2;
+  const cw = Math.ceil(land ? 40 * SCALE + r * 4 : span), ch = Math.ceil(land ? span : 40 * SCALE + r * 4);
+  if (!popping) {
+    if (key !== foundKey || !foundCache) {
+      if (!foundCache) foundCache = mk(cw, ch); else { foundCache.width = cw; foundCache.height = ch; }
+      paintFound(foundCache.getContext('2d'), r, step, land);
+      foundKey = key;
+    }
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(foundCache, 0, 0);
+    return;
+  }
+  paintFound(c, r, step, land);
+}
+function paintFound(c, r, step, land) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   ENDINGS.forEach((id, i) => {
     const x = (land ? 20 * SCALE + r : 20 * SCALE + r + i * step), y = (land ? 20 * SCALE + r + i * step : 20 * SCALE + r);
