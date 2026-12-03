@@ -48,7 +48,7 @@ const RES = [0.035, 0.025, 0.02];          // 原点に残る割合
 const RF  = [0.40, 0.68, 0.92];         // 移動率（Rf）
 // 各色素の吸光（R,G,B）
 const KA = [[0.95,0.18,0.03],[0.04,1.00,0.28],[0.00,0.06,0.90]];
-const SMIN = 0.55, SMAX = 1.0, KAPPA = 0.40, TAU_ABS = 0.45, VDROP = 0.11;
+const SMIN = 0.55, SMAX = 1.0, KAPPA = 0.40, TAU_ABS = 0.45, VDROP = 0.13;
 const F_TARGET = 0.835, W_TARGET = Math.PI*F_TARGET*F_TARGET*SMIN;
 const FMAX = 0.975;
 const KDIS = 1.3;
@@ -57,7 +57,7 @@ const KLO = Math.floor((RING_R - 0.075)/DR);
 const GAP = 0.30;                        // スポイト先端の高さ（画面上, R 単位）
 const FALL = 0.22;
 const T_DRY = 14;
-const IDLE_AUTO = 6, AUTO_INT = 2.2, HOLD_INT = 0.42;
+const IDLE_AUTO = 6, AUTO_INT = 2.0, HOLD_INT = 0.42;
 
 /* ---------------- 極座標フィールド ---------------- */
 const F = new Float32Array(NT), Fd = new Float32Array(NT), MOB = new Float32Array(NT);
@@ -504,16 +504,16 @@ function buildPaper(){
   g.globalCompositeOperation='multiply';
   [[36,0.07],[100,0.06],[240,0.04]].forEach(([n,a])=>{ g.globalAlpha=a; g.drawImage(noiseCanvas(n,rng,150,255),0,0,Sz,Sz); });
   g.globalAlpha=1; g.globalCompositeOperation='source-over';
-  const nf=Math.round(3000*k*k);
+  const nf=Math.round(5000*k*k);
   g.lineCap='round';
   for (let i=0;i<nf;i++){
     const a=rng()*TAU, rr=Math.sqrt(rng())*r, x=r+Math.cos(a)*rr, y=r+Math.sin(a)*rr;
-    const len=(3+rng()*11)*k*2, ang=rng()*TAU, bend=(rng()-0.5)*len*0.6;
+    const len=(2+rng()*6)*k*2, ang=rng()*TAU, bend=(rng()-0.5)*len*0.15;
     const x2=x+Math.cos(ang)*len, y2=y+Math.sin(ang)*len;
     g.beginPath(); g.moveTo(x,y);
     g.quadraticCurveTo((x+x2)/2+Math.cos(ang+1.57)*bend,(y+y2)/2+Math.sin(ang+1.57)*bend,x2,y2);
-    g.strokeStyle = rng()<0.6 ? `rgba(140,140,135,${0.04+rng()*0.05})` : `rgba(255,255,255,${0.25+rng()*0.3})`;
-    g.lineWidth=(0.5+rng()*0.9)*k*2; g.stroke();
+    g.strokeStyle = rng()<0.6 ? `rgba(140,140,135,${0.025+rng()*0.035})` : `rgba(255,255,255,${0.15+rng()*0.2})`;
+    g.lineWidth=(0.5+rng()*0.7)*k*2; g.stroke();
   }
   const lg=g.createLinearGradient(0,0,Sz,Sz);
   lg.addColorStop(0,'rgba(255,255,255,0)'); lg.addColorStop(1,'rgba(90,90,100,0.07)');
