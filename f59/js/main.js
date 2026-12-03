@@ -32,7 +32,7 @@
 
   const mg = {
     x: 0, y: 0, zf: 0.2, P: 1, a: A.MAG.a, R: 0.024,
-    align: 0, alignV: 15, rangeL: 0.34, rangeW: 0.03, rangeWave: 0.15, far: 0, farR: 0, gain: 0.03,
+    align: 0, alignV: 15, rangeL: 0.38, rangeW: 0.038, rangeWave: 0.11, far: 0, farR: 0, gain: 0.03,
     level: 0.02, settle: 0, c0: 0.5, c1: 1.2, cmax: 2.0, vmax: 11, G0: 4, Gh: 22,
   };
   F.mg = mg;
@@ -226,7 +226,8 @@
     mg.P = 1 + 1.6 * cl;
     const near = smooth(0.17, 0.08, M.z) * (st.holding ? 1 : 0);
     mg.align = cl;
-    mg.far = cl;
+    // the whole sea bristles at the turn, then calms so the sculpture stands out
+    mg.far = cl * (st.cState === 'rise' ? 1 : 0.45 + 0.55 * Math.exp(-st.ht / 1.6));
     if (st.cState === 'rise') mg.farR = 0.55 * Math.max(0, st.ct - 0.2);
     else if (cl > 0) mg.farR = Math.max(mg.farR, 1);
     else mg.farR = 0;
@@ -238,8 +239,8 @@
     mg.G0 = 4 * mg.P * mg.P;
     mg.alignV = 10;
     st.crownAmt = cl;
-    st.crownR = 0.036 + 0.024 * cl;
-    st.crownGain = 0.04 + 0.05 * cl;
+    st.crownR = 0.034 + 0.016 * cl;
+    st.crownGain = 0.04 + 0.07 * cl;
     const speed = Math.hypot(M.vx, M.vy);
     const agT = Math.min(1, speed * 1.5 + st.climaxRise * 0.8 + near * 0.25);
     st.agit += (agT - st.agit) * Math.min(1, dt * 4);

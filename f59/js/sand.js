@@ -16,7 +16,7 @@
     const f = () => new Float32Array(N);
     S.m = f(); S.vx = f(); S.vy = f();
     S.bx = f(); S.by = f(); S.bz = f(); S.E = f(); S.E2 = f();
-    S.T = f(); S.R = f(); S.fx = f(); S.fy = f();
+    S.T = f(); S.R = f(); S.fx = f(); S.fy = f(); S.MB = f(); S.tmp = f();
     S.srcX = new Float32Array(14); S.srcY = new Float32Array(14); S.srcW = new Float32Array(14);
     S.rOn = false;
     let sum = 0;
@@ -116,7 +116,8 @@
         const w = W * (1 + 0.3 * Math.cos(dx * 29 + 1.3));
         const q = (dy - yc) / w;
         const band = Math.exp(-q * q);
-        const crest = 0.6 + 0.4 * Math.cos(dx * k - t * 0.55);
+        let crest = 0.5 + 0.5 * Math.cos(dx * k - t * 0.55);
+        crest = 0.3 + 0.7 * crest * crest;   // peaks and saddles
         let f = (L - ax) / 0.1; f = f > 1 ? 1 : f * f * (3 - 2 * f);
         R[kk] = band * crest * f;
       }
@@ -243,8 +244,34 @@
   };
 
   // ---- spike target length (world units) per cell ----
+  // box-blurred mass: a spike stands on the heap it grows out of, so a narrow heap still
+  // carries a band of spikes on both sides (the heap's volume lives in the spikes)
+  function blurMass(r) {
+    const NX = S.NX, NY = S.NY, m = S.m, tmp = S.tmp, out = S.MB, inv = 1 / (2 * r + 1);
+    for (let j = 0; j < NY; j++) {
+      const o = j * NX;
+      let acc = 0;
+      for (let i = -r; i <= r; i++) acc += m[o + (i < 0 ? 0 : i)];
+      for (let i = 0; i < NX; i++) {
+        tmp[o + i] = acc * inv;
+        const ia = i + r + 1, ir = i - r;
+        acc += m[o + (ia > NX - 1 ? NX - 1 : ia)] - m[o + (ir < 0 ? 0 : ir)];
+      }
+    }
+    for (let i = 0; i < NX; i++) {
+      let acc = 0;
+      for (let j = -r; j <= r; j++) acc += tmp[(j < 0 ? 0 : j) * NX + i];
+      for (let j = 0; j < NY; j++) {
+        out[j * NX + i] = acc * inv;
+        const ja = j + r + 1, jr = j - r;
+        acc += tmp[(ja > NY - 1 ? NY - 1 : ja) * NX + i] - tmp[(jr < 0 ? 0 : jr) * NX + i];
+      }
+    }
+  }
+
   S.target = function (mg) {
-    const NX = S.NX, NY = S.NY, cx = S.cx, cy = S.cy, E = S.E, m = S.m, T = S.T, R = S.R;
+    blurMass(3);
+    const NX = S.NX, NY = S.NY, cx = S.cx, cy = S.cy, E = S.E, m = S.m, T = S.T, R = S.R, MB = S.MB;
     const far = mg.far, farR = mg.farR, gain = mg.gain;
     const al = S.rOn ? mg.align : 0;
     const a = mg.a, nX = mg.x - a, sX = mg.x + a, py = mg.y, zf = mg.zf;
@@ -266,13 +293,18 @@
           }
         }
         let s = (e - 0.2) / 1.25; s = s < 0 ? 0 : (s > 1 ? 1 : s); s = s * s * (3 - 2 * s);
-        let mt = (m[k] - 0.35) / 1.0; mt = mt < 0 ? 0 : (mt > 1.5 ? 1.5 : mt);
+        const mb = MB[k] > m[k] ? MB[k] : m[k];
+        let mt = (mb - 0.35) / 1.0; mt = mt < 0 ? 0 : (mt > 1.5 ? 1.5 : mt);
+        // the range stands even where its heap is thin (the sand is up in the spikes)
+        if (al > 0) { const fl = 0.8 * al * R[k]; if (mt < fl) mt = fl; }
         let tl = gain * s * mt;
-        if (al > 0) tl *= 1 - 0.6 * al + 1.45 * al * R[k];
+        // soft ceiling; along the mountain range the ceiling itself rises and falls → wavy crest line
+        let Tm = 0.052;
+        if (al > 0) { const r = R[k]; tl *= 1 - 0.5 * al + 1.3 * al * r; Tm += al * (0.05 * r - 0.008); }
+        tl = Tm * (1 - Math.exp(-tl / Tm));
         const dN = (x - nX) * (x - nX) + dy2, dS = (x - sX) * (x - sX) + dy2;
         const cap = 0.8 * zf + 0.9 * Math.sqrt(dN < dS ? dN : dS);
         if (tl > cap) tl = cap;
-        if (tl > 0.052) tl = 0.052;
         T[k] = tl;
       }
     }

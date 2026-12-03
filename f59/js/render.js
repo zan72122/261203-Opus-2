@@ -47,7 +47,7 @@
     R.floor = V.rrPts(0, 0, V.W, V.D, V.cornerR, V.t0, 12);
     R.grain = R.ctx.createPattern(A.grainTile, 'repeat');
     // ---- needle anchors (jittered hex grid, sorted far → near) ----
-    const sp = quality > 1 ? 0.0142 : (quality > 0 ? 0.0155 : 0.017), dyRow = sp * 0.866, pts = [];
+    const sp = quality > 1 ? 0.0124 : (quality > 0 ? 0.014 : 0.0162), dyRow = sp * 0.866, pts = [];
     for (let r = 0; ; r++) {
       const y = V.D - (r + 0.5) * dyRow;
       if (y < 0) break;
@@ -193,6 +193,7 @@
     const ca = st.crownAmt, Rc = st.crownR;
     const c0 = R.crowns[0], c1 = R.crowns[1];
     const rise = 0.6 + 1.6 * st.climax;
+    const wf = 0.27 + 0.05 * st.climax;   // climax spikes are fatter clumps
     for (let a = 0; a < n; a++) {
       const k = ak[a], k2 = k + NX;
       const W0 = w0[a], W1 = w1[a], W2 = w2[a], W3 = w3[a];
@@ -239,7 +240,7 @@
       }
       const el = 1 / (Math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-9);
       const zb = (m[k] * W0 + m[k + 1] * W1 + m[k2] * W2 + m[k2 + 1] * W3) * t0;
-      emit(x, y, zb, ex * el, ey * el, ez * el, L * (1 - 0.3 * fl), vr[a], 0.27, y);
+      emit(x, y, zb, ex * el, ey * el, ez * el, L * (1 - 0.3 * fl), vr[a], wf, y);
     }
   }
 
@@ -251,15 +252,21 @@
     for (let p = 0; p < 2; p++) {
       const c = R.crowns[p];
       const px = mg.x + (p ? MAG.a : -MAG.a), py = mg.y;
-      if (c.x < -0.5) { c.x = px; c.y = py; }
-      // the cluster lags a little behind the pole (sand is heavy)
-      const k = 140, d = 2 * Math.sqrt(k) * 0.75;
-      c.vx += ((px - c.x) * k - c.vx * d) * dt; c.vy += ((py - c.y) * k - c.vy * d) * dt;
-      c.x += c.vx * dt; c.y += c.vy * dt;
+      let maxL = 0;
+      for (let i = 0; i < CROWN_N; i++) if (c.len[i] > maxL) maxL = c.len[i];
+      if (c.x < -0.5 || maxL < 0.002) { c.x = px; c.y = py; c.vx = 0; c.vy = 0; }
+      else if (st.holding) {
+        // the cluster lags a little behind the pole (sand is heavy)
+        const k = 140, d = 2 * Math.sqrt(k) * 0.75;
+        c.vx += ((px - c.x) * k - c.vx * d) * dt; c.vy += ((py - c.y) * k - c.vy * d) * dt;
+        c.x += c.vx * dt; c.y += c.vy * dt;
+      }
+      // once let go, the sand stays where it is and the crown collapses in place
       const e = S.sampleE(c.x, c.y);
       let s = (e - 0.22) / 1.0; s = s < 0 ? 0 : (s > 1 ? 1 : s); s = s * s * (3 - 2 * s);
       const H = st.crownGain * Math.sqrt(s);
-      const lagx = (c.x - px) * 6, lagy = (c.y - py) * 6;
+      const qx = st.holding ? px : c.x, qy = st.holding ? py : c.y;   // where the pole pulls from
+      const lagx = (c.x - qx) * 6, lagy = (c.y - qy) * 6;
       for (let i = 0; i < CROWN_N; i++) {
         const ring = i < 16;
         const rr = ring ? Rc * c.rad[i] : Rc * 0.5 * c.rad[i];
@@ -271,10 +278,12 @@
         const zb = mm * t0;
         let tgt;
         if (ring) {
-          // beside the leg: may rise past the pole face, a real crown
-          tgt = H * mt * (0.55 + 0.45 * ca) * (0.9 + 0.2 * c.r1[i]);
-          const cap = Math.min(0.09, zf * 1.25);
-          if (tgt > cap) tgt = cap * (0.88 + 0.12 * c.r1[i]);
+          // beside the leg: rises past the pole face, a real crown with alternating tall/short points
+          if (inTray && mt < 0.9 * ca) mt = 0.9 * ca;
+          const pt = (i & 1) ? 0.74 : 1;
+          tgt = H * mt * (0.55 + 0.45 * ca) * pt * (0.92 + 0.16 * c.r1[i]);
+          const cap = Math.min(0.1, zf * 1.5) * pt;
+          if (tgt > cap) tgt = cap * (0.9 + 0.1 * c.r1[i]);
         } else {
           tgt = H * mt * (0.8 - 0.25 * ca) * (0.7 + 0.5 * c.r1[i]);
           const cap = Math.max(0, zf - zb) * 0.85;
@@ -290,10 +299,10 @@
         if (L < 0.0015) continue;
         let ex, ey, ez;
         if (ring) {
-          // mostly upright, leaning a little in toward the leg
-          ex = -ca2 * 0.2 - lagx * 0.04; ey = -sa2 * 0.2 - lagy * 0.04; ez = 1;
+          // field lines spread out from the pole → the points flare outward like a crown
+          ex = ca2 * 0.2 - lagx * 0.04; ey = sa2 * 0.2 - lagy * 0.04; ez = 1;
         } else {
-          const txp = px + ca2 * MAG.wl * 0.3 * c.rad[i], typ = py + sa2 * MAG.wl * 0.25 * c.rad[i];
+          const txp = qx + ca2 * MAG.wl * 0.3 * c.rad[i], typ = qy + sa2 * MAG.wl * 0.25 * c.rad[i];
           ex = (txp - bxp) - lagx * 0.04; ey = (typ - byp) - lagy * 0.04; ez = Math.max(0.02, zf - zb);
         }
         let el = 1 / Math.sqrt(ex * ex + ey * ey + ez * ez);
