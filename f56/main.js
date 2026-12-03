@@ -1493,7 +1493,7 @@
           const nx = (j.lx - P.x) / P.s, ny = (j.ly - P.y) / P.s;
           if (nx > -MX && nx < 1 + MX && ny > -MY && ny < 1 + MY) {
             if (jarTop[j.type] > 0) {
-              const rate = j.type === 0 ? IDEAL * 0.3 : NF * 0.4;
+              const rate = j.type === 0 ? IDEAL * 0.24 : NF * 0.4;
               j.acc += rate * dt;
               const n = Math.floor(j.acc); j.acc -= n;
               if (n > 0) {
@@ -1756,13 +1756,16 @@
     // 転機の前（叩いているだけ）は、模様へ向かう流れはごく弱い。砂が多すぎると重くて流れない
     const dk = DRIFT * Math.min(E, 1.2) / kn * (S.turned ? 1 : 0.05) * (1 - 0.85 * ch) * mk;
     const diff = (S.turned ? DIFFV : DIFFV * 0.2) * (1 - 0.4 * S.crisp);
-    const chS = ch * 0.55 * Math.min(1, E + 0.3);
-    const chV = ch * 0.32;
+    // 模様が切り替わる間の激しい跳ね（重く積もった砂はあまり跳ねない）
+    const chS = ch * 0.55 * Math.min(1, E + 0.3) * mk;
+    const chV = ch * 0.32 * mk;
     const launchK = RATE * dt;
     const g = GZ * dt, gF = GZ * 0.42 * dt, dragF = Math.exp(-dt * 2.5);
     const tA = S.tiltA, tvx = S.tiltX * tA * 0.085, tvy = S.tiltY * tA * 0.085;
     const tax = S.tiltX * tA * 0.5 * dt, tay = S.tiltY * tA * 0.5 * dt;
     const warp = WP.on;
+    const maxS = Math.max(E - THR, chS), maxF = Math.max(E - thrF, chS);
+    const qS = maxS <= 0 ? 0 : Math.min(1, maxS * launchK * 4), qF = maxF <= 0 ? 0 : Math.min(1, maxF * launchK * 3);
     let air = 0, moved = false;
 
     for (let i = 0; i < N; i++) {
@@ -1782,42 +1785,49 @@
       }
       if (st === 1 || !active) continue;
       const x = gx[i], y = gy[i];
-      if (warp) sampField(x, y);
-      else if (two) {
-        samp(Fc, x, y);
-        const f0 = SF, fx0 = SX, fy0 = SY;
-        samp(Fp, x, y);
-        SF = f0 * m + SF * m1; SX = fx0 * m + SX * m1; SY = fy0 * m + SY * m1;
-      } else samp(Fc, x, y);
-      const f = SF, fx = SX, fy = SY;
-      const af = f < 0 ? -f : f;
-      if (gtype[i]) {
-        // ふわふわの粉: 軽いので小さな揺れでも舞い、いちばん大きく揺れる所（腹）へ集まる
-        let s = af * E - thrF;
-        if (chS > s) s = chS;
-        if (s > 0 && rnd() < s * launchK * 0.7) {
-          const v = Math.min(1.5, s / (1 - thrF));
-          gvz[i] = HOPV * 0.42 * (0.3 + 0.7 * Math.sqrt(v)) * (0.6 + 0.8 * rnd());
-          const ang = rnd() * TAU, sp = (diff * 0.5 * v + chV) * (0.3 + rnd());
-          gvx[i] = Math.cos(ang) * sp + dk * 1.4 * f * fx + tvx;
-          gvy[i] = Math.sin(ang) * sp + dk * 1.4 * f * fy + tvy;
-          lift(i);
-          moved = true;
-          continue;
-        }
-      } else {
-        let s = af * E - THR;
-        if (chS > s) s = chS;
-        if (s > 0 && rnd() < s * launchK) {
-          const v = s / (1 - THR);
-          const sv = Math.sqrt(v);
-          gvz[i] = HOPV * (0.25 + 0.75 * sv) * (0.6 + 0.8 * rnd());
-          const ang = rnd() * TAU, sp = (diff * v + chV) * (0.3 + rnd());
-          gvx[i] = Math.cos(ang) * sp - dk * f * fx + tvx;
-          gvy[i] = Math.sin(ang) * sp - dk * f * fy + tvy;
-          lift(i);
-          moved = true;
-          continue;
+      const fl = gtype[i];
+      // 揺れが弱い時は、跳ねる判定を間引いて（確率は同じになるよう補正して）軽くする
+      const q = fl ? qF : qS;
+      let sampled = false, f = 0, fx = 0, fy = 0;
+      if (q > 0 && (q >= 1 || rnd() < q)) {
+        if (warp) sampField(x, y);
+        else if (two) {
+          samp(Fc, x, y);
+          const f0 = SF, fx0 = SX, fy0 = SY;
+          samp(Fp, x, y);
+          SF = f0 * m + SF * m1; SX = fx0 * m + SX * m1; SY = fy0 * m + SY * m1;
+        } else samp(Fc, x, y);
+        f = SF; fx = SX; fy = SY; sampled = true;
+        const af = f < 0 ? -f : f;
+        const lk = launchK / (q < 1 ? q : 1);
+        if (fl) {
+          // ふわふわの粉: 軽いので小さな揺れでも舞い、いちばん大きく揺れる所（腹）へ集まる
+          let s = af * E - thrF;
+          if (chS > s) s = chS;
+          if (s > 0 && rnd() < s * lk * 0.7) {
+            const v = Math.min(1.5, s / (1 - thrF));
+            gvz[i] = HOPV * 0.42 * (0.3 + 0.7 * Math.sqrt(v)) * (0.6 + 0.8 * rnd());
+            const ang = rnd() * TAU, sp = (diff * 0.5 * v + chV) * (0.3 + rnd());
+            gvx[i] = Math.cos(ang) * sp + dk * 1.4 * f * fx + tvx;
+            gvy[i] = Math.sin(ang) * sp + dk * 1.4 * f * fy + tvy;
+            lift(i);
+            moved = true;
+            continue;
+          }
+        } else {
+          let s = af * E - THR;
+          if (chS > s) s = chS;
+          if (s > 0 && rnd() < s * lk) {
+            const v = s / (1 - THR);
+            const sv = Math.sqrt(v);
+            gvz[i] = HOPV * (0.25 + 0.75 * sv) * (0.6 + 0.8 * rnd());
+            const ang = rnd() * TAU, sp = (diff * v + chV) * (0.3 + rnd());
+            gvx[i] = Math.cos(ang) * sp - dk * f * fx + tvx;
+            gvy[i] = Math.sin(ang) * sp - dk * f * fy + tvy;
+            lift(i);
+            moved = true;
+            continue;
+          }
         }
       }
       // 叩いた振動の輪（音階を下った時は横一列の波）が通り過ぎた粒は小さく跳ねる
@@ -1836,6 +1846,7 @@
           amp = w.a * (0.18 + 0.82 * Math.exp(-d / 0.13));
         }
         if (amp < 0.25 && rnd() > amp * 3) continue;
+        if (!sampled) { sampField(x, y); f = SF; fx = SX; fy = SY; sampled = true; }
         gvz[i] = 0.3 * amp * (0.5 + 0.9 * rnd());
         const ang = rnd() * TAU, sp = 0.025 * amp * rnd();
         const sg = gtype[i] ? -1 : 1;
@@ -1935,6 +1946,7 @@
       return;
     }
     const m = measure();
+    if (m.n < 30 && m.nf < 30) return; // 板に砂がほとんどない時は採点しない
     if (window.__f56dbg) window.__f56dbg.push({ T, fc: S.fc.key, mass: S.mass, loud: S.loudPeak, crisp: S.crisp, drive: S.drive, Es: S.Esing, m05: measure(0.05).lift, m08: measure(0.08).lift, m12: m.lift });
     const m8 = measure(0.08);
     // 線の細さ（くっきり具合）＋リズムよく鳴らせたか − うるさすぎた − 砂の量の過不足
@@ -1942,7 +1954,7 @@
     if (S.mass < 0.6) score -= 0.08 + 0.5 * (0.6 - S.mass) / 0.6;   // 砂が少なすぎると線がうすい
     if (S.mass > 1.2) score -= 0.4 * (S.mass - 1.2);                 // 多めだと線が太い
     if (S.boltLv > 0) score = Math.min(score, 0.6);                   // 傾いた板ではきれいにならない
-    const grade = m.n < 30 ? 'meh' : score >= G_GREAT ? 'great' : score >= G_GOOD ? 'good' : 'meh';
+    const grade = m.n < 30 ? 'good' : score >= G_GREAT ? 'great' : score >= G_GOOD ? 'good' : 'meh';
     S.lastGrade = grade; S.lastGradeT = T; S.lastScore = score; S.lastLift = m.lift;
     if (S.fc.kind === 'mix') found('mix');
     if (S.fc.kind === 'ring') found('ring');
@@ -2663,6 +2675,21 @@
       const t0 = performance.now();
       for (let k = 0; k < frames; k++) { step(1 / 60); renderSand(); }
       return (performance.now() - t0) / frames;
+    },
+    benchParts(frames) {
+      const t = { sand: 0, census: 0, rest: 0 };
+      for (let k = 0; k < frames; k++) {
+        const t0 = performance.now(); simulateSand(1 / 60); const t1 = performance.now(); census(); const t2 = performance.now();
+        S.T += 1 / 60; S.chaos *= Math.exp(-1 / 60 / 0.45); if (S.mix < 1) S.mix = Math.min(1, S.mix + 1 / 60 / 0.9);
+        t.sand += t1 - t0; t.census += t2 - t1;
+      }
+      for (const k in t) t[k] = +(t[k] / frames).toFixed(2);
+      return t;
+    },
+    benchSplit(frames) {
+      let a = 0, b2 = 0;
+      for (let k = 0; k < frames; k++) { const t0 = performance.now(); step(1 / 60); const t1 = performance.now(); renderSand(); a += t1 - t0; b2 += performance.now() - t1; }
+      return { sim: a / frames, sand: b2 / frames };
     },
     benchUI(frames) { const t0 = performance.now(); for (let k = 0; k < frames; k++) renderUI(); return (performance.now() - t0) / frames; },
     measure(th) { return measure(th); },
