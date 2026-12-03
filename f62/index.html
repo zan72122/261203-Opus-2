@@ -815,11 +815,11 @@ function drawScene(t) {
     if (cl.grey > 0.01) { c.globalAlpha = cl.grey; c.drawImage(cl.dark, cl.x, cl.y); c.globalAlpha = 1; }
   }
   // にじ（壁ではさかさまになって、にっこり顔）
-  if (W.rainbow > 0.01) {
+  if (W.rainbow > 0.01 && dy > 0.02) {
     c.save(); c.beginPath(); c.rect(0, 0, SW, HZ + 1); c.clip();
     c.lineWidth = 4.2;
     for (let i = 0; i < 7; i++) {
-      c.strokeStyle = RB_COLS[i]; c.globalAlpha = 0.34 * W.rainbow;
+      c.strokeStyle = RB_COLS[i]; c.globalAlpha = 0.34 * W.rainbow * dy;
       c.beginPath(); c.arc(300, HZ + 70, 236 - i * 4.2, Math.PI, TAU); c.stroke();
     }
     c.restore(); c.globalAlpha = 1;
@@ -911,11 +911,11 @@ function drawScene(t) {
   }
   // 雨つぶ
   if (drops.length) {
-    c.strokeStyle = 'rgba(214,224,240,0.42)'; c.lineWidth = 0.8;
+    c.strokeStyle = 'rgba(222,232,248,0.62)'; c.lineWidth = 1.3;
     c.beginPath();
     for (const d of drops) {
       const y = lerp(d.y0, d.y1, d.u), x = d.x0 - (y - d.y0) * 0.12;
-      c.moveTo(x, y); c.lineTo(x + 0.9, y - 7);
+      c.moveTo(x, y); c.lineTo(x + 1.2, y - 10);
     }
     c.stroke();
   }
@@ -1101,7 +1101,7 @@ const APS = [
   { k: 'heart',  g: 1.12, sharp: 0.5,  hl: 1.1,  d: 17, shape: 2 },
   { k: 'lens',   g: 1.28, sharp: 1.0,  hl: 0.4,  d: 2.6 },
   { k: 'double', g: 1.08, sharp: 0.5,  hl: 0.6,  d: 6 },
-  { k: 'tiny',   g: 0.4,  sharp: 0.98, hl: 0.18, d: 2.2 },
+  { k: 'tiny',   g: 0.46,  sharp: 0.98, hl: 0.18, d: 2.2 },
   { k: 'small',  g: 0.7,  sharp: 0.88, hl: 0.32, d: 3.2 },
 ];
 const AP_NONE = { k: 'none', g: 1.7, sharp: 0.06, hl: 1.2, d: 32 };
@@ -1367,7 +1367,7 @@ function popWheel() {
 }
 function wheelFix() {
   const w = wheel;
-  if (!w.off || w.hopT >= 0) return;
+  if (!w.off || w.hopT >= 0 || w.offT < 1.0) return;     // 外れた直後はころがっている
   w.hopT = 0; w.hx0 = w.ox; w.hy0 = w.oy + w.lie * HUD.wheel.r * 0.55;
   if (AC) sBoing(1.4);
 }
@@ -1480,7 +1480,7 @@ function updateCrank(dt) {
   else {
     C.droop = Math.max(0, C.droop - dt * 3);
     if (!C.drag) C.omega *= Math.exp(-dt * 2.2);
-    if (Math.abs(C.omega) > 10.5) C.hard += dt; else C.hard = Math.max(0, C.hard - dt * 0.8);
+    if (Math.abs(C.omega) > 7.5) C.hard += dt; else C.hard = Math.max(0, C.hard - dt * 0.6);
     if (C.hard > 1.3) {                   // 回しすぎ：ばねがびよーんと外れて外の時間が止まる
       C.broken = true; C.wind = 0; C.hard = 0; C.drag = false; C.omega = 0;
       hudPuff(HUD.crank.x, HUD.crank.y, 7);
@@ -1708,6 +1708,17 @@ function drawHoleWall(leak) {
     ctx.globalCompositeOperation = 'lighter';
     sprite(SPR_COOL, hp[0], hp[1], Math.min(hs * 0.22, 40 * DPR), openness);
     ctx.globalCompositeOperation = 'source-over';
+    // 今の穴の形（円盤で選んだ穴）が光って見える
+    const hr = F * 0.07 / hp[2];
+    if (hr > 2) {
+      ctx.fillStyle = rgba(235, 246, 255, 0.9 * openness);
+      const k = curAp.k;
+      if (k === 'double') { ctx.beginPath(); ctx.arc(hp[0] - hr * 0.45, hp[1], hr * 0.3, 0, TAU); ctx.arc(hp[0] + hr * 0.45, hp[1], hr * 0.3, 0, TAU); ctx.fill(); }
+      else {
+        const sz = { mid: 0.45, big: 0.85, star: 0.95, heart: 0.85, lens: 0.75, tiny: 0.12, small: 0.28, none: 1.7 }[k] || 0.5;
+        pathShape(ctx, curAp.shape || 0, hp[0], hp[1], hr * sz); ctx.fill();
+      }
+    }
   }
   // 腕
   ctx.strokeStyle = rgb(30 + 60 * k * 0.2, 28 + 55 * k * 0.2, 26 + 50 * k * 0.2);
@@ -2041,7 +2052,7 @@ function drawCrankHud() {
   // 昼と夜の文字盤（外の時間がひと目でわかる）
   c.save(); c.translate(x, y);
   c.beginPath(); c.arc(0, 0, r, 0, TAU); c.clip();
-  c.rotate(-tod * TAU + Math.PI * 0.4);
+  c.rotate(-(tod - 0.32) * TAU);
   c.fillStyle = rgb(110 * hudL + 20, 175 * hudL + 20, 235 * hudL + 20); c.fillRect(-r, -r, 2 * r, r);
   c.fillStyle = rgb(25 * hudL + 8, 35 * hudL + 8, 80 * hudL + 10); c.fillRect(-r, 0, 2 * r, r);
   c.fillStyle = rgb(255 * hudL, 210 * hudL, 80 * hudL); c.beginPath(); c.arc(0, -r * 0.62, r * 0.2, 0, TAU); c.fill();
@@ -2532,7 +2543,7 @@ function sceneTap(sx, sy) {
     return;
   }
   // 雲：雨雲になって雨（壁では雨が上へのぼる）
-  for (const cl of clouds) {
+  if (!night) for (const cl of clouds) {
     if (sx > cl.x + cl.img.width * 0.1 && sx < cl.x + cl.img.width * 0.9 && sy > cl.y + cl.img.height * 0.15 && sy < cl.y + cl.img.height * 0.85) {
       cl.rainT = cl.rainT > 0 ? cl.rainT + 6 : 14;
       if (AC) sDrip();
