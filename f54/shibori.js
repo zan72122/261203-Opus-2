@@ -68,11 +68,11 @@
       const b = {
         id: this.nextId++, kind, u: o.u, v: o.v, r: o.r || 0.08, wraps: o.wraps || 1,
         ang: o.ang || 0, dir: o.dir || 1, seed: o.seed != null ? o.seed : Math.random() * 100,
-        state: 'tied', t: 0, s: 0, dipped: 0, tot: 0, got: 0, lastProt: 0, reveal: 0, growing: !!o.growing,
+        state: 'tied', t: 0, s: 0, dipped: 0, tot: 0, got: 0, pre: 0, lastProt: 0, reveal: 0, growing: !!o.growing,
         mask: null, members: null, offs: null,
       };
       this._members(b);
-      if (!b.growing) this._mask(b);
+      if (!b.growing) { this._mask(b); this._pre(b); }
       this.list.push(b);
       this.ver++;
       return b;
@@ -81,10 +81,17 @@
     // 巻き数を増やす（染める前だけ）
     addWrap(b) {
       b.wraps++; b.r *= 1.3; b.s = Math.max(0.3, b.s - 0.4);
-      this._members(b); this._mask(b); this.ver++;
+      this._members(b); this._mask(b); this._pre(b); this.ver++;
     }
     grow(b, r) { b.r = r; this._members(b); }
-    finish(b) { b.growing = false; this._mask(b); this.ver++; }
+    finish(b) { b.growing = false; this._mask(b); this._pre(b); this.ver++; }
+    // くくる前にもう染まっていた分（染めてからくくると、そこはその色のまま残る＝ふたいろ）
+    _pre(b) {
+      if (b.tot > 0.02) return;
+      const c = this.c; let s = 0, n = 0;
+      for (let m = 0; m < b.members.length; m++) { const i = b.members[m], w = b.wts[m]; s += (c.I[i] + c.L[i]) * w; n += w; }
+      b.pre = n ? s / n : 0;
+    }
     remove(b) { const i = this.list.indexOf(b); if (i >= 0) this.list.splice(i, 1); this._free(b); this.ver++; }
 
     // ほどく：糸が飛んで、模様があらわれる
@@ -296,12 +303,12 @@
         const du = (b.u - u0) / rad, dv = (b.v - v0) / rad * (b.v > v0 ? 0.45 : 1);
         let f = b.kind === 'band' || b.kind === 'ball' ? amt * 0.6 : Math.max(0, 1 - du * du - dv * dv) * amt;
         if (f <= 0) continue;
-        b.got *= 1 - f * 0.32; b.tot *= 1 - f * 0.2;
+        b.got *= 1 - f * 0.32; b.tot *= 1 - f * 0.2; b.pre *= 1 - f * 0.2;
         b.lastProt = b.lastProt + (1 - b.lastProt) * f * 0.6;
       }
       this.ver++;
     }
-    contrast(b) { return b.tot > 0.02 ? F.clamp(1 - b.got / b.tot, 0, 1) : 0; }
+    contrast(b) { return b.tot > 0.02 ? F.clamp(1 - (b.pre + b.got) / (b.pre + b.tot), 0, 1) : 0; }
 
     // ---------------------------------------------------------------- 重ね描き
     _levels() {
