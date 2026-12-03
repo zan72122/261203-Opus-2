@@ -547,25 +547,27 @@ const PLAY = (function () {
         return on ? 'beacon-on' : 'beacon-off';
       }
       case 'ship': {
-        if (st.sl) return 'busy';
         const lh = findKind(pc.k, 'lighthouse')[0];
         const lit = lh && lh.st.tg && lh.st.tg.on;
+        // うろうろ中でも、灯台がついていれば帰り道に切りかえる
+        if (st.sl && !(st.trip === 'wander' && lit)) return 'busy';
         st.rockA = 8;
         if (st.home) {
-          slideTo(pc, 0, 0, 2.6, () => { st.home = 0; auHorn(); });
+          st.trip = 'back'; slideTo(pc, 0, 0, 2.6, () => { st.home = 0; st.trip = null; auHorn(); });
           auWhoosh(1, 0.15); return 'sail-back';
         }
         if (lit) {
           // 灯台のあかりをつけてから船をトン → 灯台のそばへ帰ってくる
+          st.trip = 'home';
           slideTo(pc, 0.36, -0.06, 3.2, () => {
-            st.home = 1; auHorn(); const p = pcPoint(pc, 0, 0.2);
+            st.home = 1; st.trip = null; auHorn(); const p = pcPoint(pc, 0, 0.2);
             if (p) for (let i = 0; i < 6; i++) fx('heart', p, [(rnd() - 0.5) * 0.15, 0, 0.15 + rnd() * 0.1], { life: 1.8, size: 0.012, drag: 0.5 });
             stamp('ship', p);
           });
           auWhoosh(1.2, 0.15); return 'sail-home';
         }
         // 暗いと、ちょっと沖へ出てうろうろ戻ってくる
-        slideTo(pc, -0.18, 0.12, 1.6, () => slideTo(pc, 0, 0, 1.8));
+        st.trip = 'wander'; slideTo(pc, -0.18, 0.12, 1.6, () => slideTo(pc, 0, 0, 1.8, () => { st.trip = null; }));
         auWhoosh(0.8, 0.12); return 'wander';
       }
       case 'whale': {
@@ -600,7 +602,8 @@ const PLAY = (function () {
           if (nv >= 1) { auChime(1); if (p) burst(p, 12, 'spark', 0.4); stamp('sand', p); fixedOne(pc, 'rebuild'); return 'rebuilt'; }
           persist(pc); return 'rebuild';
         }
-        if (n >= 4) {
+        if (recentTaps(pc, 0.95) >= 4) {
+          // 連打すると砂の城がくずれる
           tg(st, 'squash', 0.3); auCrumble(); if (p) for (let i = 0; i < 18; i++) fx('sand', p, [(rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.2, 0.2 + rnd() * 0.3], { life: 1.2, g: 1.2, size: 0.007, floor: p[2] - 0.06 });
           persist(pc); return 'crumble';
         }
@@ -637,19 +640,24 @@ const PLAY = (function () {
         return on ? 'lamp-on' : 'lamp-off';
       }
       case 'deer': {
-        if (st.sl) return 'busy';
         const ln = findKind(pc.k, 'lantern')[0];
-        if (ln && ln.st.tg && ln.st.tg.on) {
-          if (st.near) { slideTo(pc, 0, 0, 1.6, () => { st.near = 0; }); return 'walk-back'; }
+        const lamp = ln && ln.st.tg && ln.st.tg.on;
+        // にげている途中でも、ランタンがついていれば寄ってくる
+        if (st.sl && !(st.trip === 'shy' && lamp)) return 'busy';
+        if (lamp) {
+          if (st.near) { st.trip = 'back'; slideTo(pc, 0, 0, 1.6, () => { st.near = 0; st.trip = null; }); return 'walk-back'; }
+          st.trip = 'come';
           // ランタンをつけてから → しかが灯りのそばへ寄ってくる
           slideTo(pc, -0.13, 0.03, 2.2, () => {
-            st.near = 1; hop(pc, 0.02, 0.3); const p = pcPoint(pc, -0.08, 0.16);
+            st.near = 1; st.trip = null; hop(pc, 0.02, 0.3); const p = pcPoint(pc, -0.08, 0.16);
             if (p) for (let i = 0; i < 5; i++) fx('heart', p, [(rnd() - 0.5) * 0.12, 0, 0.12 + rnd() * 0.08], { life: 1.6, size: 0.011, drag: 0.5 });
             auChime(2); stamp('deer', p);
           });
           return 'come';
         }
-        hop(pc, 0.03, 0.35); slideTo(pc, 0.12, 0.02, 0.5, () => setTimeout(() => slideTo(pc, 0, 0, 1.2), 600)); auTone('sine', 700, 900, 0.1, 0.04);
+        st.trip = 'shy'; hop(pc, 0.03, 0.35);
+        slideTo(pc, 0.12, 0.02, 0.5, () => slideTo(pc, 0.12, 0.02, 0.6, () => slideTo(pc, 0, 0, 1.2, () => { st.trip = null; })));
+        auTone('sine', 700, 900, 0.1, 0.04);
         return 'shy';
       }
       case 'cabin': {

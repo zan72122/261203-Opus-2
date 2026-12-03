@@ -159,7 +159,6 @@ function pieceFaces(k, out, now) {
     if (st.crook) { psi += st.crook[0] * rise; tilt += st.crook[1] * rise; }
     if (st.tear) { psi = rise * (lean + 36) + Math.sin(now * 15 + pc.i) * 2.5 * rise; tilt += (st.tearTilt + Math.sin(now * 2.1 + pc.i) * 2) * rise; }
     if (st.press) psi *= 1 - st.press;
-    if (st.dive) psi *= 1 - st.dive;
     // 途中で止めた本：起き上がりかけの紙が「立とうか、どうしようか」とぷるぷる
     if (BOOK.half > 0 && rise > 0.02 && rise < 0.98) psi += Math.sin(now * 9 + pc.i * 1.7) * 9 * BOOK.half * (1 - rise) * rise;
     if (pc.wob) {
@@ -180,7 +179,7 @@ function pieceFaces(k, out, now) {
       H = vadd(vmad(H, S, ps), vscl(S2, -ps));
       S = S2; V = V2;
     }
-    const sc = st.scale || 1, sq = st.squash === undefined ? 1 : st.squash;
+    const sc = st.scale || 1, sq = (st.squash === undefined ? 1 : st.squash) * (1 - 0.94 * (st.dive || 0));
     if (sc !== 1 || sq !== 1) { S = vscl(S, sc); V = vscl(V, sc * sq); }
     if (up) { H = vmad(H, V, pc.top); V = vscl(V, -1); }
     pc.fr = { O: H, S, V, nP, Sx, page: { Op, dP, left } };
