@@ -33,8 +33,8 @@ const COSP = Math.cos(PHI), SINP = Math.sin(PHI);
 const G = 22;                             // gravity, leaf-radii / s^2
 const MAX_TILT = 0.18;                    // sin of max leaf tilt from a finger
 const RIM = 0.94;                         // drops stay inside this radius
-const FLAT = 0.093;                       // flattening length of big drops
-const A_FINAL = 0.165;                    // footprint radius of the final drop
+const FLAT = 0.083;                       // flattening length of big drops
+const A_FINAL = 0.2;                      // footprint radius of the final drop
 const LIGHT = (() => { const x = -0.42, y = 0.5, z = 0.76, l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; })();
 // shadow direction in leaf plane (away from light)
 const SHD = (() => { const l = Math.hypot(LIGHT[0], LIGHT[1]); return [-LIGHT[0] / l, -LIGHT[1] / l, l / LIGHT[2]]; })();
@@ -164,8 +164,8 @@ function buildLeaf() {
   // colour ramp by radius
   const ramp = new Float32Array(257 * 3);
   const stops = [
-    [0.00, 198, 202, 142], [0.05, 178, 192, 124], [0.13, 126, 156, 98], [0.30, 86, 130, 92],
-    [0.55, 72, 120, 88], [0.82, 68, 114, 80], [0.93, 78, 118, 74], [1.00, 94, 124, 70],
+    [0.00, 196, 200, 136], [0.05, 172, 188, 116], [0.13, 116, 150, 88], [0.30, 76, 124, 80],
+    [0.55, 62, 112, 76], [0.82, 58, 106, 70], [0.93, 68, 110, 64], [1.00, 86, 116, 60],
   ];
   for (let k = 0; k <= 256; k++) {
     const r = k / 256; let s = 0;
@@ -195,7 +195,7 @@ function buildLeaf() {
       const n1 = nd[p * 4] / 255 - 0.5, n2 = nd[p * 4 + 1] / 255 - 0.5, n3 = nd[p * 4 + 2] / 255 - 0.5;
       let r = ramp[k * 3] + n1 * 22 + n2 * 8, g = ramp[k * 3 + 1] + n1 * 12 + n2 * 6, b = ramp[k * 3 + 2] - n1 * 8 + n3 * 4;
       // glaucous bloom (powdery blue-grey haze)
-      const bloom = 0.12 + 0.08 * n2;
+      const bloom = 0.1 + 0.07 * n2;
       r = lerp(r, 150, bloom); g = lerp(g, 178, bloom); b = lerp(b, 174, bloom);
       const shade = 0.38 + 0.76 * dif;
       const grain = 1 + (lr() - 0.5) * 0.06;
@@ -319,13 +319,28 @@ function buildLeaf() {
   tx.fillStyle = tx.createPattern(gt, 'repeat');
   tx.fillRect(0, 0, TEX, TEX);
   tx.globalCompositeOperation = 'source-over';
+  // base level of soft sunlight (the rest is added at run time)
+  tx.save(); tx.clip(leafPath); tx.globalCompositeOperation = 'lighter';
+  tx.fillStyle = sunGradient(tx, SUN0); tx.fillRect(0, 0, TEX, TEX);
+  tx.restore();
+  // leaf thickness: the rim seen from slightly above, baked under the leaf
+  tx.save(); tx.globalCompositeOperation = 'destination-over';
+  tx.translate(0, TR * 0.0105); tx.fillStyle = '#28442f'; tx.fill(leafPath);
+  tx.restore();
   leafTex = tex;
+}
+
+const SUN0 = 0.32;
+function sunGradient(c, k) {
+  const g = c.createRadialGradient(TC - TR * 0.45, TC - TR * 0.55, TR * 0.1, TC - TR * 0.2, TC - TR * 0.25, TR * 1.5);
+  g.addColorStop(0, `rgba(64,56,26,${0.36 * k})`); g.addColorStop(0.6, `rgba(38,34,14,${0.18 * k})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+  return g;
 }
 
 // ============================================================
 // sprites
 // ============================================================
-let dropSprites = [], shadowSprite = null, causticSprite = null, sparkSprite = null, glowSprite = null, leafShadow = null;
+let dropSprites = [], shadowSprite = null, causticSprite = null, sparkSprite = null, glowSprite = null;
 
 function halveChain(src, sizes) {
   const out = [src];
@@ -433,14 +448,6 @@ function buildGlowSprite() {
   return c;
 }
 
-function buildLeafShadow() {
-  const S = 64, c = mk(S, S), x = c.getContext('2d');
-  const g = x.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S / 2);
-  g.addColorStop(0, 'rgba(0,8,6,0.75)'); g.addColorStop(1, 'rgba(0,8,6,0)');
-  x.fillStyle = g; x.fillRect(0, 0, S, S);
-  return c;
-}
-
 // ============================================================
 // background: pond water + out-of-focus neighbour leaves
 // ============================================================
@@ -485,11 +492,21 @@ function buildBackground() {
     }
     x.restore();
   }
+  // the main leaf's own soft shadow on the water
+  x.save(); x.translate(cx + R * 0.09, cy + R * 0.08); x.scale(1, COSP);
+  g = x.createRadialGradient(0, 0, R * 0.7, 0, 0, R * 1.12);
+  g.addColorStop(0, 'rgba(0,8,6,0.55)'); g.addColorStop(1, 'rgba(0,8,6,0)');
+  x.fillStyle = g; x.beginPath(); x.arc(0, 0, R * 1.12, 0, TAU); x.fill();
+  x.restore();
   // darken to give depth (vignette)
   g = x.createRadialGradient(cx, cy, R * 0.6, cx, cy, Math.hypot(w, h) * 0.62);
   g.addColorStop(0, 'rgba(0,10,8,0.1)'); g.addColorStop(1, 'rgba(0,10,8,0.7)');
   x.fillStyle = g; x.fillRect(0, 0, w, h);
-  return c;
+  // pre-scale once to the canvas size so each frame is a plain 1:1 copy
+  const full = mk(canvas.width, canvas.height), fx = full.getContext('2d');
+  fx.imageSmoothingEnabled = true; fx.imageSmoothingQuality = 'high';
+  fx.drawImage(c, 0, 0, w * f, h * f);
+  return full;
 }
 
 // ============================================================
@@ -600,9 +617,9 @@ function pinK(a) { return Math.pow(0.03 / Math.max(a, 0.004), 1.5); }
 function genRadii(totalV) {
   const rs = [];
   const add = (n, lo, hi) => { for (let i = 0; i < n; i++) rs.push(lo + (hi - lo) * Math.pow(rand(), 1.4)); };
-  add(150, 0.0055, 0.011);
-  add(62, 0.011, 0.02);
-  add(24, 0.02, 0.032);
+  add(175, 0.0055, 0.011);
+  add(72, 0.011, 0.02);
+  add(26, 0.02, 0.032);
   add(7, 0.032, 0.046);
   // normalise total volume so that everything merges into one big pearl
   for (let it = 0; it < 3; it++) {
@@ -736,10 +753,31 @@ function computeTarget(dt) {
   } else {
     // gentle breeze sways the leaf by itself
     const p = assistP();
-    const amp = st.phase === 'play' ? (0.035 + 0.06 * p) * smooth(2, 5, st.idle) : st.phase === 'after' ? 0.085 : 0.03;
+    const amp = st.phase === 'play' ? (0.035 + 0.06 * p) * smooth(2, 5, st.idle) : 0.03;
     const c = st.clock;
     tx = amp * (Math.sin(c * 0.53) * 0.8 + Math.sin(c * 1.27 + 1.3) * 0.25);
     ty = amp * (Math.sin(c * 0.41 + 2.0) * 0.8 + Math.sin(c * 1.13 + 0.4) * 0.25);
+    if (st.phase === 'after') {
+      // a slowly turning breeze: the big drop rolls round and round the leaf
+      const k = smooth(0.5, 4, st.idle), ang = st.clock * 0.26 + 0.6 * Math.sin(st.clock * 0.11);
+      const a2 = 0.045 + 0.012 * Math.sin(st.clock * 0.37);
+      tx = lerp(tx, Math.cos(ang) * a2, k); ty = lerp(ty, Math.sin(ang) * a2, k);
+    }
+    // later on the breeze tends to roll the big drop toward the stragglers
+    if (st.phase === 'play' && drops.length > 1) {
+      const steer = Math.max(st.gather, smooth(0.25, 0.8, p)) * smooth(1.5, 3, st.idle);
+      if (steer > 0) {
+        const big = largest(); let best = null, bd = 1e9;
+        for (const d of drops) {
+          if (d === big) continue;
+          const q = Math.hypot(d.u - big.u, d.v - big.v); if (q < bd) { bd = q; best = d; }
+        }
+        if (best) {
+          const k = 0.12 * steer / (bd + 1e-6);
+          tx = lerp(tx, (best.u - big.u) * k, steer); ty = lerp(ty, (best.v - big.v) * k, steer);
+        }
+      }
+    }
     // ghost finger hint
     const h = st.hint;
     if (h.on) {
@@ -880,10 +918,10 @@ function step(dt) {
     // once one drop holds almost all the water, the last stragglers roll in to it
     if (!st.gathering && big && st.t > 14 && big.V > 0.88 * st.V0) st.gathering = true;
     if (st.gathering) st.gather = Math.min(1, st.gather + dt / 2.5);
-    if (st.gather > 0) { env.attract = Math.max(env.attract, 10 * st.gather); env.pin *= 1 - st.gather; }
+    if (st.gather > 0) { env.attract = Math.max(env.attract, 1.6 * st.gather); env.pin *= 1 - 0.5 * st.gather; }
     if (st.t > 53) { env.attract = 14; env.pin = 0; env.drag = 1.5; }
   } else if (st.phase === 'after') {
-    env.bowl = 0.02;
+    env.bowl = 0.038;
   }
   for (const d of drops) stepDrop(d, dt, env);
   doMerges();
@@ -993,29 +1031,20 @@ function computeProjection() {
 function setLeafTransform(c, dyPx) { c.setTransform(LA.a, LA.b, LA.c, LA.d, LA.e, LA.f + (dyPx || 0)); }
 
 let lastDrawMs = 0;
+const SKIP = new Set();   // test hook: skip layers when measuring
 function render() {
   const t0 = performance.now();
   const c = ctx;
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
-  c.drawImage(bgCanvas, 0, 0, canvas.width, canvas.height);
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'low';
+  if (!SKIP.has('bg')) c.drawImage(bgCanvas, 0, 0);
   computeProjection();
 
-  // shadow of the whole leaf on the water below
-  c.globalAlpha = 0.5;
-  const so = RPX * 0.07;
-  c.drawImage(leafShadow, CX - RPX * 1.06 + so * 1.2 + tilt.x * RPX * 0.15, CY - RPX * COSP * 1.06 + so + -tilt.y * RPX * 0.1,
-    RPX * 2.12, RPX * 2.12 * COSP);
-  c.globalAlpha = 1;
-
-  // leaf thickness (edge seen from slightly above)
-  setLeafTransform(c, RPX * 0.009);
-  c.fillStyle = '#2a4632'; c.fill(leafPath);
   // the leaf
   setLeafTransform(c);
-  c.drawImage(leafTex, 0, 0);
-  drawLeafLight(c);
+  if (!SKIP.has('leaf')) c.drawImage(leafTex, 0, 0);
+  if (!SKIP.has('light')) drawLeafLight(c);
 
   // per-drop projection
   for (const d of drops) {
@@ -1027,9 +1056,9 @@ function render() {
     d.rx = a * RPX; d.ry = Math.sqrt(a * a * COSP * COSP + cc * cc * SINP * SINP) * RPX;
     d.key = d.fy;
   }
-  drawShadows(c);
+  if (!SKIP.has('shadows')) drawShadows(c);
   drops.sort((p, q) => p.key - q.key);
-  for (const d of drops) {
+  if (!SKIP.has('drops')) for (const d of drops) {
     if (d.rx > 22 * SCALE) drawBigDrop(c, d);
     else drawSmallDrop(c, d);
   }
@@ -1048,22 +1077,19 @@ function drawLeafLight(c) {
   const dl = tilt.x * LIGHT[0] + tilt.y * LIGHT[1];
   setLeafTransform(c);
   const s = Math.hypot(tilt.x, tilt.y);
-  if (s > 0.004) {
+  const k = clamp(dl * 1.6, -0.22, 0.22), A = Math.abs(k);
+  if (s > 0.004 && A > 0.008) {
     const ux = tilt.x / s, uy = tilt.y / s;
     const g = c.createLinearGradient(TC - ux * TR, TC + uy * TR, TC + ux * TR, TC - uy * TR);
-    const k = clamp(dl * 1.6, -0.22, 0.22);
     const col = k > 0 ? '255,250,230' : '0,12,6';
-    const A = Math.abs(k);
     g.addColorStop(0, `rgba(${col},${A * 0.6})`); g.addColorStop(1, `rgba(${col},${A * 1.2})`);
     c.fillStyle = g; c.fill(leafPath);
   }
   // sunlight breaking through
-  const sun = st.sun;
-  if (sun > 0.01) {
+  const extra = st.sun - SUN0;
+  if (extra > 0.01) {
     c.globalCompositeOperation = 'lighter';
-    const g = c.createRadialGradient(TC - TR * 0.45, TC - TR * 0.55, TR * 0.1, TC - TR * 0.2, TC - TR * 0.25, TR * 1.5);
-    g.addColorStop(0, `rgba(80,70,36,${0.36 * sun})`); g.addColorStop(0.6, `rgba(50,44,20,${0.18 * sun})`); g.addColorStop(1, 'rgba(0,0,0,0)');
-    c.fillStyle = g; c.fill(leafPath);
+    c.fillStyle = sunGradient(c, extra); c.fill(leafPath);
     c.globalCompositeOperation = 'source-over';
   }
 }
@@ -1155,8 +1181,13 @@ function drawBigDrop(c, d) {
   const x0 = clamp(tu - rs, 0, TEX - 2), y0 = clamp(tv - rs, 0, TEX - 2);
   const x1 = clamp(tu + rs, x0 + 1, TEX), y1 = clamp(tv + rs, y0 + 1, TEX);
   c.drawImage(leafTex, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
-  // work in unit-ellipse space
-  c.setTransform(rx, 0, 0, ry, sx, sy);
+  // work in unit-ellipse space, deformed by the main (n=2) wobble so shading follows the shape
+  {
+    const A = Math.min(0.3, Math.hypot(m[0], m[1])), al = 0.5 * Math.atan2(m[1], m[0]);
+    const ca = Math.cos(al), sa = Math.sin(al), p = 1 + A, q = 1 - A;
+    const w00 = ca * ca * p + sa * sa * q, w01 = ca * sa * (p - q), w11 = sa * sa * p + ca * ca * q;
+    c.setTransform(w00 * rx, w01 * rx, w01 * ry, w11 * ry, sx, sy);
+  }
   c.fillStyle = 'rgba(16,44,40,0.26)'; c.fillRect(-1.5, -1.5, 3, 3);
   // inverted sky: darker top, bright silver bottom
   let g = c.createLinearGradient(0, -1, 0, 1);
@@ -1168,7 +1199,7 @@ function drawBigDrop(c, d) {
   g = c.createRadialGradient(0, -0.06, 0, 0, 0.02, 1.0);
   g.addColorStop(0, 'rgba(220,232,230,0)'); g.addColorStop(0.6, 'rgba(220,232,230,0)');
   g.addColorStop(0.8, `rgba(214,228,226,${0.42 * sil})`); g.addColorStop(0.92, `rgba(240,246,244,${0.8 * sil})`);
-  g.addColorStop(0.975, `rgba(160,180,176,${0.6 * sil})`); g.addColorStop(1, 'rgba(14,34,30,0.92)');
+  g.addColorStop(0.965, `rgba(160,180,176,${0.6 * sil})`); g.addColorStop(1, 'rgba(14,34,30,0.8)');
   c.fillStyle = g; c.fillRect(-1.5, -1.5, 3, 3);
   // brighter crescent on the near (lower) side
   g = c.createRadialGradient(0, -0.45, 0.2, 0, -0.45, 1.42);
@@ -1244,15 +1275,39 @@ function drawSparks(c) {
 }
 
 function drawHint(c) {
+  // a soft "ghost fingertip" that presses the leaf and slides along the edge
   const h = st.hint;
   if (h.alpha <= 0.01) return;
   c.setTransform(1, 0, 0, 1, 0, 0);
-  const x = h.x * SCALE, y = h.y * SCALE, r = 30 * SCALE;
-  c.globalAlpha = h.alpha * 0.55;
-  c.drawImage(glowSprite, x - r * 1.6, y - r * 1.6, r * 3.2, r * 3.2);
-  c.globalAlpha = h.alpha * 0.7;
-  c.lineWidth = 3 * SCALE; c.strokeStyle = '#ffffff';
-  c.beginPath(); c.arc(x, y, r * (0.7 + 0.15 * Math.sin(st.clock * 6)), 0, TAU); c.stroke();
+  const r = 32 * SCALE, A = h.alpha;
+  const pos = (t) => {
+    const ang = h.a0 + t * 0.62;
+    return [(CXCSS + Math.cos(ang) * 0.66 * RCSS) * SCALE, (CYCSS - Math.sin(ang) * 0.66 * RCSS * COSP) * SCALE];
+  };
+  // fading trail
+  for (let k = 6; k >= 1; k--) {
+    const t = h.t - k * 0.07; if (t < 0.3) continue;
+    const [x, y] = pos(t);
+    c.globalAlpha = A * 0.12 * (1 - k / 7);
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x, y, r * (1 - k * 0.06), 0, TAU); c.fill();
+  }
+  const [x, y] = pos(h.t);
+  // press ripples
+  for (const t0 of [0.05, 0.35]) {
+    const q = (h.t - t0) / 0.9;
+    if (q > 0 && q < 1) {
+      c.globalAlpha = A * 0.55 * (1 - q);
+      c.lineWidth = 2.5 * SCALE; c.strokeStyle = '#ffffff';
+      c.beginPath(); c.arc(x, y, r * (1 + 1.6 * q), 0, TAU); c.stroke();
+    }
+  }
+  c.globalAlpha = A * 0.22;
+  c.lineWidth = 7 * SCALE; c.strokeStyle = 'rgb(0,30,20)';
+  c.beginPath(); c.arc(x, y, r + 3 * SCALE, 0, TAU); c.stroke();
+  c.globalAlpha = A * 0.4;
+  c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+  c.globalAlpha = A * 0.9;
+  c.lineWidth = 3 * SCALE; c.strokeStyle = '#ffffff'; c.stroke();
   c.globalAlpha = 1;
 }
 
@@ -1292,7 +1347,6 @@ function init() {
   causticSprite = buildCausticSprite();
   sparkSprite = buildSparkSprite();
   glowSprite = buildGlowSprite();
-  leafShadow = buildLeafShadow();
   scatterDrops();
   started = true;
 }
@@ -1305,6 +1359,7 @@ window.__f66 = {
   st, tilt, get drops() { return drops; }, seed: SEED,
   advance(sec, fn) { const n = Math.round(sec * 120); for (let i = 0; i < n; i++) { if (fn) fn(i / 120); step(1 / 120); } },
   render() { render(); },
+  skip: SKIP,
   get drawMs() { return lastDrawMs; },
   get scale() { return SCALE; },
   setPointer(x, y) { if (x == null) pointers.delete(999); else pointers.set(999, { x, y, x0: x, y0: y, t0: performance.now(), moved: 99 }); st.idle = 0; st.touched = true; },
