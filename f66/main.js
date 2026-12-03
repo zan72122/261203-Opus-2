@@ -84,7 +84,10 @@ function edgeAt(theta) {
 }
 
 function buildLeaf() {
-  const want = RPX * 2;
+  // size the texture for the larger of the two orientations so rotating the iPad stays sharp
+  const a = Math.max(W, H), b = Math.min(W, H);
+  const rMax = Math.max(Math.min(a * 0.47, (b * 0.455) / COSP), Math.min(b * 0.47, (a * 0.455) / COSP));
+  const want = rMax * 2 * SCALE;
   TEX = want > 1500 ? 2048 : want > 900 ? 1536 : 1024;
   TC = TEX / 2; TR = TC * 0.985;
   const lr = mulberry32(6606);
@@ -452,18 +455,18 @@ function buildGlowSprite() {
 // background: pond water + out-of-focus neighbour leaves
 // ============================================================
 function buildBackground() {
-  const f = 8;
+  const f = Math.max(2, canvas.width / 320);
   const w = Math.ceil(canvas.width / f), h = Math.ceil(canvas.height / f);
   const c = mk(w, h), x = c.getContext('2d');
   const br = mulberry32(919);
   let g = x.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, '#5c7a74'); g.addColorStop(0.35, '#30504a'); g.addColorStop(1, '#0f2420');
+  g.addColorStop(0, '#41605a'); g.addColorStop(0.35, '#25423d'); g.addColorStop(1, '#0d1f1b');
   x.fillStyle = g; x.fillRect(0, 0, w, h);
   // soft sky reflections on the water
   for (let i = 0; i < 6; i++) {
     const px = br() * w, py = br() * h * 0.45, rr = (0.15 + br() * 0.25) * w;
     g = x.createRadialGradient(px, py, 0, px, py, rr);
-    g.addColorStop(0, 'rgba(200,220,215,0.18)'); g.addColorStop(1, 'rgba(200,220,215,0)');
+    g.addColorStop(0, 'rgba(190,212,208,0.1)'); g.addColorStop(1, 'rgba(190,212,208,0)');
     x.fillStyle = g; x.fillRect(0, 0, w, h);
   }
   const R = RPX / f, cx = CX / f, cy = CY / f;
@@ -922,6 +925,8 @@ function step(dt) {
     if (st.t > 53) { env.attract = 14; env.pin = 0; env.drag = 1.5; }
   } else if (st.phase === 'after') {
     env.bowl = 0.038;
+  } else if (st.phase === 'pearl') {
+    env.bowl = 0.06;              // the pearl settles toward the heart of the leaf
   }
   for (const d of drops) stepDrop(d, dt, env);
   doMerges();
@@ -1057,6 +1062,7 @@ function render() {
     d.key = d.fy;
   }
   if (!SKIP.has('shadows')) drawShadows(c);
+  if (st.pearl > 0.02 && drops.length === 1) drawHalo(c, drops[0]);
   drops.sort((p, q) => p.key - q.key);
   if (!SKIP.has('drops')) for (const d of drops) {
     if (d.rx > 22 * SCALE) drawBigDrop(c, d);
@@ -1131,6 +1137,24 @@ function drawShadows(c) {
   c.globalAlpha = 1;
 }
 
+function drawHalo(c, d) {
+  // light gathered by the pearl glows on the leaf around it, pulsing with its wobble
+  const pul = 1 + 0.25 * Math.hypot(d.m[0], d.m[1]) * 4 + 0.15 * d.h;
+  const k = st.pearl * (0.55 + 0.45 * st.sun);
+  const off = d.c * SHD[2] * 0.9;
+  const u = d.u + SHD[0] * off, v = d.v + SHD[1] * off;
+  const X = TC + u * TR, Y = TC - v * TR;
+  setLeafTransform(c);
+  c.globalCompositeOperation = 'lighter';
+  const R1 = d.a * TR * 2.1 * pul;
+  c.globalAlpha = 0.16 * k;
+  c.drawImage(glowSprite, X - R1, Y - R1, R1 * 2, R1 * 2);
+  const R2 = d.a * TR * 0.75 * pul;
+  c.globalAlpha = 0.35 * k;
+  c.drawImage(causticSprite, X - R2, Y - R2, R2 * 2, R2 * 2);
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+}
+
 function pickSprite(px) {
   for (const s of dropSprites) if (s.width >= px) return s;
   return dropSprites[dropSprites.length - 1];
@@ -1197,10 +1221,19 @@ function drawBigDrop(c, d) {
   // silver band where light is totally reflected by the air film under the drop
   const sil = 0.55 + 0.3 * pearl + 0.1 * sun;
   g = c.createRadialGradient(0, -0.06, 0, 0, 0.02, 1.0);
-  g.addColorStop(0, 'rgba(220,232,230,0)'); g.addColorStop(0.6, 'rgba(220,232,230,0)');
-  g.addColorStop(0.8, `rgba(214,228,226,${0.42 * sil})`); g.addColorStop(0.92, `rgba(240,246,244,${0.8 * sil})`);
-  g.addColorStop(0.965, `rgba(160,180,176,${0.6 * sil})`); g.addColorStop(1, 'rgba(14,34,30,0.8)');
+  g.addColorStop(0, 'rgba(220,232,230,0)'); g.addColorStop(0.55, 'rgba(220,232,230,0)');
+  g.addColorStop(0.85, `rgba(214,228,226,${0.3 * sil})`); g.addColorStop(1, `rgba(230,240,238,${0.4 * sil})`);
   c.fillStyle = g; c.fillRect(-1.5, -1.5, 3, 3);
+  // silver band and dark rim that follow the true (wobbling) outline
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0); c.lineJoin = 'round';
+  // many thin, faint strokes add up to a smooth falloff toward the edge
+  c.strokeStyle = `rgba(240,247,245,${0.075 * sil})`;
+  for (let i = 10; i >= 1; i--) { c.lineWidth = rx * 0.4 * i / 10; c.stroke(path); }
+  c.strokeStyle = 'rgba(10,30,26,0.16)';
+  for (let i = 5; i >= 1; i--) { c.lineWidth = rx * 0.1 * i / 5; c.stroke(path); }
+  c.strokeStyle = 'rgba(8,24,20,0.42)'; c.lineWidth = Math.max(1.5 * SCALE, rx * 0.016); c.stroke(path);
+  c.restore();
   // brighter crescent on the near (lower) side
   g = c.createRadialGradient(0, -0.45, 0.2, 0, -0.45, 1.42);
   g.addColorStop(0, 'rgba(240,248,246,0)'); g.addColorStop(0.72, 'rgba(240,248,246,0)');
