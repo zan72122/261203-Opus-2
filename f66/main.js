@@ -1003,7 +1003,7 @@ function tapDrop(d) {
     sfx.boing(d.a * 1.6);
     return;
   }
-  d.combo = (dt > 0.28 && dt < 1.0 && d.combo > 0) ? d.combo + 1 : 1;
+  d.combo = (dt >= 0.22 && dt < 1.0 && d.combo > 0) ? d.combo + 1 : 1;
   const heavy = clamp(d.V / VREF, 0, 3);
   const k = d.combo;
   d.vz = Math.max(d.vz, 0) + (1.25 + 0.5 * Math.min(k, 7)) / (1 + 0.25 * heavy);
@@ -1129,7 +1129,7 @@ function computeTarget(dt) {
       tx = lerp(tx, Math.cos(ang) * a2, k); ty = lerp(ty, Math.sin(ang) * a2, k);
     }
     // later on the breeze tends to roll the big drop toward the stragglers
-    if (st.phase === 'play' && drops.length > 1) {
+    if (st.phase === 'play' && drops.length > 1 && st.L < 1.2 * VREF) {
       const steer = Math.max(st.gather, smooth(0.25, 0.8, p)) * smooth(1.5, 3, st.idle);
       if (steer > 0) {
         const big = largest(); let best = null, bd = 1e9;
@@ -1147,7 +1147,7 @@ function computeTarget(dt) {
     const h = st.hint;
     if (h.on && h.mode === 'edge') {
       const ang = h.a0 + h.t * 0.62, r = 0.66;
-      const amt = MAX_TILT * 0.5 * smooth(0.0, 0.5, h.t) * (1 - smooth(2.6, 3.2, h.t));
+      const amt = MAX_TILT * 0.5 * smooth(0.0, 0.5, h.t) * (1 - smooth(2.6, 3.2, h.t)) * heavyK;
       tx = Math.cos(ang) * amt; ty = Math.sin(ang) * amt;
       h.x = CXCSS + Math.cos(ang) * r * RCSS; h.y = CYCSS - Math.sin(ang) * r * RCSS * COSP;
     }
@@ -1211,6 +1211,11 @@ function stepDrop(d, dt, env) {
   const an = -1.7 * (tilt.ax * d.u + tilt.ay * d.v);
   const arel = -G * env.cosT - an;
   if (d.z === 0) d.hv -= an * 0.25 * dt;                   // shaking squashes / stretches the drop
+  if (d.z === 0 && d.vz === 0 && arel > 0) {
+    // thrown up by a leaf that is being shaken: the flexible margin flicks it outward
+    const r0 = Math.hypot(d.u, d.v) + 1e-6, fl = 1.2 * Math.hypot(tilt.vx, tilt.vy) * r0 * r0;
+    d.vu += (d.u / r0) * fl; d.vv += (d.v / r0) * fl;
+  }
   if (d.z > 0 || d.vz > 0 || arel > 0) {
     d.vz += arel * dt; d.z += d.vz * dt;
     if (d.z <= 0) {
@@ -1265,6 +1270,7 @@ function stepDrop(d, dt, env) {
 function escapes(d, vr, nx, ny) {
   if (st.phase === 'spill') return vr > -0.2;
   if (st.phase === 'tipped') return nx * st.spillDir[0] + ny * st.spillDir[1] > 0.25 && vr > -0.1;
+  if (d.nm > 0) return false;                         // just burst apart: they stay on the leaf
   if (d.z > 0.012 && vr > 0.3) return true;          // flung while hopping (shaken too hard)
   return vr > 1.7;
 }
@@ -1273,7 +1279,7 @@ function fallOff(d, nx, ny) {
   const h0 = -(tilt.x * d.u + tilt.y * d.v) + d.c + d.z;
   fallers.push({ u: d.u, v: d.v, h: h0, vu: d.vu + nx * 0.35, vv: d.vv + ny * 0.35, vh: Math.max(d.vz, 0.25), a: d.a, col: d.col, V: d.V });
   if (st.phase === 'play' || st.phase === 'pearl' || st.phase === 'after') {
-    st.round.lost += d.V; st.round.flyT.push(st.clock);
+    st.round.lost += d.V; st.round.flyT.push([st.clock, d.V]);
   }
 }
 let pending = [];
@@ -1340,6 +1346,8 @@ function step(dt) {
     if (!st.gathering && big && st.t > 14 && big.V > 0.88 * tot) st.gathering = true;
     if (st.gathering) st.gather = Math.min(1, st.gather + dt / 2.5);
     if (st.gather > 0) { env.attract = Math.max(env.attract, 1.6 * st.gather); env.pin *= 1 - 0.5 * st.gather; }
+    // heavy water: the breeze does not push the big drop around, the stragglers roll to it instead
+    if (tot > 1.2 * VREF && st.t > 14) env.attract = Math.max(env.attract, 2.2 * smooth(14, 22, st.t));
     if (st.t > 53) { env.attract = 14; env.pin = 0; env.drag = 1.5; }
   } else if (st.phase === 'after') {
     env.bowl = 0.038 * clamp(st.L / VREF, 1, 2.2);
@@ -1370,8 +1378,9 @@ function step(dt) {
       startPearl();
     }
     // too many drops flung off in a moment: the shaking scattered the water
-    const fl = st.round.flyT; while (fl.length && st.clock - fl[0] > 2.5) fl.shift();
-    if (fl.length >= 12 && !st.round.scattered) { st.round.scattered = true; discover('scatter'); }
+    const fl = st.round.flyT; while (fl.length && st.clock - fl[0][0] > 3) fl.shift();
+    let fv = 0; for (const q of fl) fv += q[1];
+    if ((fl.length >= 10 || fv > 0.1 * VREF) && !st.round.scattered) { st.round.scattered = true; discover('scatter'); }
   } else if (st.phase === 'pearl') {
     if (st.pt > 6.5) { st.phase = 'after'; st.pt = 0; }
   } else if (st.phase === 'spill') {
@@ -1414,7 +1423,7 @@ function measureLoad() {
   for (const d of drops) { if (d.hold > 0 || d.dead) continue; L += d.V; Tu += d.V * d.u; Tv += d.V * d.v; }
   st.L = L; st.Tu = Tu; st.Tv = Tv;
   const off = L > 0 ? Math.hypot(Tu, Tv) / L : 0;
-  st.danger = (L / VREF) * (1 + 0.9 * off);
+  st.danger = (L / VREF) * (1 + 1.1 * off);
 }
 
 function beadsInFlight() { for (const p of pointers.values()) if (p.role === 'bead') return true; return false; }
@@ -1645,7 +1654,7 @@ function startPearl() {
   if (Lr >= 1.45) kind = col ? 'jelly' : 'giant';
   else if (col) kind = col.mud ? 'mud' : 'gem';
   else if (kept >= 0.93 && st.t <= 31 && Lr >= 0.85) kind = 'great';
-  else if (kept >= 0.7 && Lr >= 0.6) kind = 'good';
+  else if (kept >= 0.86 && Lr >= 0.75) kind = 'good';
   else kind = 'poor';
   st.ending = kind; st.endingAt = st.clock; st.round.done = true;
   st.sunTarget = kind === 'poor' ? 0.62 : kind === 'mud' ? 0.8 : 1;
@@ -1672,9 +1681,9 @@ function splitBig(b) {
   for (const r of rs) {
     const ang = rand() * TAU, off = Math.sqrt(rand()) * b.a * 0.75;
     const d = makeDrop(b.u + Math.cos(ang) * off, b.v + Math.sin(ang) * off, r, b.p);
-    const sp = 0.4 + rand() * 1.9, va = ang + (rand() - 0.5) * 0.8;
+    const sp = 0.3 + rand() * 1.3, va = ang + (rand() - 0.5) * 0.8;
     d.vu = Math.cos(va) * sp; d.vv = Math.sin(va) * sp;
-    d.z = 0.002; d.vz = 1.2 + rand() * 2.4; d.nm = 0.5;
+    d.z = 0.002; d.vz = 1.2 + rand() * 2.4; d.nm = 0.6;
     excite(d, rand() * TAU, 0.2);
     drops.push(d);
   }
