@@ -438,6 +438,42 @@
       g.fillStyle = sg; g.fill();
       g.restore();
     });
+    // セロハンテープのロール（工作机らしさ）
+    var margin = L.land ? (W - 2 * (L.phw + L.bz)) / 2 : (H - 2 * (L.phh + L.bz)) / 2;
+    var tr = Math.min(Math.min(W, H) * 0.075, margin * 0.42);
+    var tx = L.land ? margin / 2 : W - tr * 1.5;
+    var ty = L.land ? H - tr * 1.35 : margin / 2;
+    if (tr >= 18) {
+    g.save();
+    g.translate(tx, ty);
+    g.shadowColor = 'rgba(20,8,0,0.45)'; g.shadowBlur = tr * 0.25 * dpr; g.shadowOffsetX = tr * 0.04 * dpr; g.shadowOffsetY = tr * 0.08 * dpr;
+    var ring = new Path2D();
+    ring.arc(0, 0, tr, 0, TAU); ring.arc(0, 0, tr * 0.56, 0, TAU, true);
+    g.fillStyle = 'rgba(235,225,190,0.55)';
+    g.fill(ring);
+    g.shadowColor = 'transparent';
+    // テープの層（年輪のような細い線）
+    g.lineWidth = 0.6;
+    for (var k = 0; k < 9; k++) {
+      var rr = tr * (0.72 + k * 0.032);
+      g.strokeStyle = 'rgba(255,250,225,' + (0.10 + (k % 3) * 0.05) + ')';
+      g.beginPath(); g.arc(0, 0, rr, 0, TAU); g.stroke();
+    }
+    // 紙の芯
+    var core = new Path2D();
+    core.arc(0, 0, tr * 0.70, 0, TAU); core.arc(0, 0, tr * 0.56, 0, TAU, true);
+    var cg = g.createLinearGradient(-tr, -tr, tr, tr);
+    cg.addColorStop(0, '#d9b98a'); cg.addColorStop(1, '#a9844f');
+    g.fillStyle = cg; g.fill(core);
+    g.strokeStyle = 'rgba(90,60,25,0.6)'; g.lineWidth = 1;
+    g.beginPath(); g.arc(0, 0, tr * 0.56, 0, TAU); g.stroke();
+    // つや
+    g.strokeStyle = 'rgba(255,255,255,0.45)'; g.lineWidth = tr * 0.06; g.lineCap = 'round';
+    g.beginPath(); g.arc(0, 0, tr * 0.88, PI * 1.08, PI * 1.42); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 1;
+    g.beginPath(); g.arc(0, 0, tr, 0, TAU); g.stroke();
+    g.restore();
+    }
     deskCanvas = c;
   }
 
@@ -736,12 +772,13 @@
   function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
 
   function startSlide() {
+    var fromDrag = st.mode === 'drag';
     st.mode = 'slide';
     var rotTo = Math.round(st.rot / PI) * PI;
     st.anim = { t: 0, dur: 0.75, x0: st.x, y0: st.y, r0: st.rot, x1: L.cx, y1: L.cy, r1: rotTo, done: function () {
       st.mode = 'placed'; st.idle = 0; sndPat();
     } };
-    if (st.lift < 0.5) sndWhoosh();
+    if (!fromDrag) sndWhoosh();
   }
   function selectDesign(i) {
     if (st.mode === 'lift' || st.mode === 'slide') return;
@@ -812,10 +849,17 @@
         moving = true;
       }
       // 回さないときのお手伝い（転機を 60 秒以内に）
-      if (!st.burstDone && !st.dragging && st.idle > 9 && st.assist === 0) st.assist = 0.0001;
+      if (!st.burstDone && !st.dragging && st.idle > 9 && st.assist === 0) {
+        // 時計回りに、次に「直交（いちばんあざやか）」になる角度まで
+        var target = PI / 4 + Math.ceil((st.rot + 0.1 - PI / 4) / PI) * PI;
+        st.assistFrom = st.rot;
+        st.assistBy = target - st.rot;
+        st.assistDur = Math.max(1.6, Math.min(4, 2.4 * st.assistBy / (PI / 4)));
+        st.assist = 0.0001;
+      }
       if (st.assist > 0 && st.assist < 1) {
-        var na = Math.min(1, st.assist + dt / 2.4);
-        st.rot += (PI / 4) * (ease(na) - ease(st.assist));
+        var na = Math.min(1, st.assist + dt / st.assistDur);
+        st.rot = st.assistFrom + st.assistBy * ease(na);
         st.assist = na;
         moving = true;
       }
@@ -1040,11 +1084,12 @@
     ctx.drawImage(art.canvas, L.cx - aw / 2, L.cy - aw / 2, aw, aw);
     var bgLum = Math.min(1, lastBgLum / 0.87);
     // 暗い中で光る色は、まわりにほんのりにじんで見える
-    if (bgLum < 0.6 && art.chain.length) {
+    if (bgLum < 0.3 && art.chain.length) {
       ctx.globalCompositeOperation = 'lighter';
       var bsrc = art.chain[art.chain.length - 1].c;
       var bw = aw * 1.05;
-      ctx.globalAlpha = Math.min(1, (0.13 + st.boost * 0.9) * (1 - bgLum / 0.6));
+      var bk = 1 - bgLum / 0.3;
+      ctx.globalAlpha = Math.min(1, (0.13 + st.boost * 0.9) * bk * bk);
       ctx.drawImage(bsrc, L.cx - bw / 2, L.cy - bw / 2, bw, bw);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
