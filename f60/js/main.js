@@ -525,7 +525,7 @@
   }
   function releaseFlat(t) {
     if (t.done || t.shock) return;
-    if (t.felt >= 0.6 && !t.hat) { t.springBack = true; Snd.boyon(); ev('press:spring-back'); }
+    if (t.felt >= 0.75 && !t.hat) { t.springBack = true; Snd.boyon(); ev('press:spring-back'); }
     else { Snd.pofu(200); t.squash = 0.3; ev('press:stays-flat ' + t.flat.toFixed(2)); }
   }
 
@@ -543,13 +543,13 @@
     const soggy = t.water > 1.4;
     t.F = Math.min(0.97, t.F + s * dt / (U * 290));
     if (t.felt < 1.2) {
-      let gain = s * dt / (U * 330) * wetK * (soggy ? 0.45 : 1);
+      let gain = s * dt / (U * 170) * wetK * (soggy ? 0.45 : 1);
       if (t.felt > 1.0) gain *= 0.25;
       t.felt = Math.min(1.2, t.felt + gain);
     }
     if (player && w > 0.5) {
       // ごしごし強すぎ ↔ やさしく
-      if (sp > U * 205) t.rough = Math.min(1, t.rough + dt * 0.5);
+      if (sp > U * 110) t.rough = Math.min(1, t.rough + dt * 0.5);
       else if (sp > U * 20) t.rough = Math.max(0, t.rough - dt * 0.22);
       // こすった向き：ぐるぐる → まる、いったりきたり → のびる
       const ux = vx / spRaw, uy = vy / spRaw, dk = Math.exp(-dt * 1.1);
@@ -568,8 +568,10 @@
     // ふくらみ・水は転がすと押し出される
     if (t.swell > 0) { t.swell = Math.max(0, t.swell - s * dt / (U * 700)); if (Math.random() < dt * 6) fx.addFoam(t.x + (Math.random() - 0.5) * t.visR() * 2, t.y + (Math.random() - 0.5) * t.visR() * 2, U * (1.6 + Math.random() * 2), t); }
     if (t.water > 0) t.water = Math.max(0, t.water - s * dt / (U * 1200));
+    // 平たいのも、転がしつづけるとまるく戻っていく
+    if (t.flat > 0 && !t.hat && w > 0.5) t.flat = Math.max(0, t.flat - s * dt / (U * 1500));
     // 乾いたまま：固まらずに毛が飛ぶ
-    if (wetK < 0.3 && player && sp > U * 40) {
+    if (wetK < 0.3 && player && sp > U * 15) {
       t.dryRub += dt;
       if (Math.random() < dt * 9) fx.addWisp(t.x + (Math.random() - 0.5) * t.visR() * 2, t.y + (Math.random() - 0.5) * t.visR() * 2, t.colors[Math.floor(Math.random() * t.nC)], U, vx, vy);
       if (hot.isParked()) hot.wig = 1;
@@ -842,7 +844,9 @@
       const mv = Math.hypot(p.x - p.fx, p.y - p.fy);
       p.vx = lerp(p.vx, vx, 0.5); p.vy = lerp(p.vy, vy, 0.5);
       p.fx = p.x; p.fy = p.y;
-      if (mv < U * 0.3) p.still += dt; else p.still = 0;
+      void mv;
+      // 「じっと押している」：0.5秒ほぼ同じ場所
+      if (p.ax === undefined || Math.hypot(p.x - p.ax, p.y - p.ay) > U * 1.3) { p.ax = p.x; p.ay = p.y; p.still = 0; } else p.still += dt;
     }
     for (const t of tufts) t.held = false;
     for (const p of pointers.values()) if (p.tuft) p.tuft.held = true;
@@ -961,7 +965,7 @@
             if (t.swell > 0 && !t.done && !t.shock) { t.swell = Math.max(0, t.swell - dt * 0.6); got += dt * 0.3; }
           }
         }
-        sponge.load = Math.min(1, sponge.load + got * 0.1);
+        sponge.load = Math.min(1, sponge.load + got * 0.25);
       }
       if (got > 0) { squishT -= dt; if (squishT <= 0) { squishT = 0.35; Snd.squish(); if (!marks.sponge) { marks.sponge = sessT; ev('sponge'); } } }
     }
@@ -1190,7 +1194,8 @@
     // ---- 小物
     ice.update(dt, U, mat.rect, tufts.filter(live), Snd, (c) => puddles.add(c.x, c.y, 0.4, U));
     for (const t of tufts) if (live(t) && !t.done && !t.shock && t.cold > 0.25 && !cp && !(coldTarget === t)) { ev('ice-chill'); shock(t); }
-    pieces.update(dt, U, mat.rect, lastInput > 4 || finishing, (pc, cnt) => {
+    const pendN = tufts.filter((t) => live(t) && !t.done && !t.shock).length;
+    pieces.update(dt, U, mat.rect, (lastInput > 4 || finishing) && pendN > 0, (pc, cnt) => {
       Snd.pofu(300 + (4 - cnt) * 70);
       if (cnt === 1) { pieces.list = pieces.list.filter((q) => q !== pc); if (pc.held) { pc.held.kind = 'none'; pc.held.piece = null; } restoreTuft(pc.tuft, pc.x, pc.y); }
     });
@@ -1244,7 +1249,8 @@
       coldTarget = best;
     }
     // ---- 箱へ
-    const allFinal = tufts.every((t) => t.mergeTo || t.done) && !pieces.list.length && !merging.length && !tufts.some((t) => t.shock);
+    // ほわほわのかけらが残っていても、ほかが全部できて放っておかれたら箱へ（箱でも直せる）
+    const allFinal = tufts.every((t) => t.mergeTo || t.done || t.broken) && (!pieces.list.length || lastInput > 5) && !merging.length && !tufts.some((t) => t.shock);
     if (allFinal && tufts.length) { doneT += dt; if ((doneT > 2.4 && lastInput > 1.5) || doneT > 12) setState('after'); }
     else doneT = 0;
     if (stateT > T.rollMax + 25) setState('after');
@@ -1624,6 +1630,7 @@
     touch(id, x, y, down) { if (down === false) { pUp(id); return; } if (!pointers.has(id)) pDown(id, x, y); else pMove(id, x, y); },
     // 指定時間ぶんを即座に進める（描画なし）
     advance(sec, step) { step = step || 1 / 60; for (let t = 0; t < sec; t += step) update(step); render(); },
+    tick(sec) { for (let t = 0; t < sec - 1e-9; t += 1 / 60) update(1 / 60); },
     goto(s) { setState(s); },
     setQuality(q) { quality = q; },
     newSession(sd) { newSession(sd); },

@@ -19,7 +19,7 @@
       let best = null, bd = 1e9;
       for (const b of this.blobs) { const d = Math.hypot(b.x - x, b.y - y) - b.r; if (d < bd) { bd = d; best = b; } }
       if (best && bd < U * 1.2) { best.v += v; best.x = lerp(best.x, x, 0.02); best.y = lerp(best.y, y, 0.02); }
-      else if (this.blobs.length < 26) this.blobs.push({ x, y, v, r: U * 1.5, ph: Math.random() * TAU });
+      else if (this.blobs.length < 26) this.blobs.push({ x, y, v, r: U * 1.5, ph: Math.random() * TAU, age: 0 });
       else if (best) best.v += v;
       this.dirty = true;
     }
@@ -55,8 +55,8 @@
         const tr = U * (2 + Math.sqrt(b.v) * 5.2) * spread;
         const nr = lerp(b.r, tr, 1 - Math.exp(-dt * 2.5));
         if (Math.abs(nr - b.r) > 0.05) this.dirty = true;
-        b.r = nr; b.ph += dt;
-        if (b.v < 0.02 && b.r < U * 2.2) { this.blobs.splice(i, 1); this.dirty = true; }
+        b.r = nr; b.ph += dt; b.age += dt;
+        if (b.v < 0.02 && b.r < U * 2.2 && b.age > 1) { this.blobs.splice(i, 1); this.dirty = true; }
       }
       // あふれ：マットのふちから水がこぼれる
       if (this.over > 0) {
