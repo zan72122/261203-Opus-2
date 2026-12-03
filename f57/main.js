@@ -135,6 +135,17 @@
       add(ngon(12, 0.22, PI / 12), AX, CELLO);
       for (k = 0; k < 12; k++) add(kite(k * PI / 6, 0.62, 0.95, 0.80, 0.07), AXR, CELLO);
     }
+    // シワ（折れ目のところだけ少し厚い → 偏光で見ると細い色の筋）
+    for (k = 0; k < 5; k++) {
+      var cr = Math.sqrt(R()) * 0.78, ca = R() * TAU;
+      var wx = cr * Math.cos(ca), wy = cr * Math.sin(ca);
+      var wa = AX + (R() - 0.5) * 0.9, wl = 0.12 + R() * 0.22, ww = 0.006 + R() * 0.006;
+      var bend = (R() - 0.5) * 0.25;
+      var p1 = strip(wx - Math.cos(wa) * wl * 0.25, wy - Math.sin(wa) * wl * 0.25, wl * 0.5, ww, wa);
+      var p2 = strip(wx + Math.cos(wa + bend) * wl * 0.25, wy + Math.sin(wa + bend) * wl * 0.25, wl * 0.5, ww * 0.8, wa + bend);
+      P.push({ pts: p1, th: AX, gam: 26 + R() * 18, crease: true });
+      P.push({ pts: p2, th: AX, gam: 20 + R() * 14, crease: true });
+    }
     return { id: id, pieces: P };
   }
   var DESIGN_COUNT = 3;
@@ -224,7 +235,8 @@
     var refl = new Float32Array(nE);
     for (var ri = 0; ri < regions.length; ri++) {
       var layIdx = regions[ri];
-      var rf = Math.pow(0.99, layIdx.length); // 1 枚ごとの表面反射ロス
+      var nReal = layIdx.filter(function (pi) { return !pcs[pi].crease; }).length;
+      var rf = Math.pow(0.99, nReal); // 1 枚ごとの表面反射ロス
       for (var lv2 = 0; lv2 < V; lv2++) {
         var f = 1 + 0.032 * (lv2 / (V - 1) - 0.5);
         var layers = layIdx.map(function (pi) { return { th: pcs[pi].th, gam: pcs[pi].gam * f }; });
@@ -236,13 +248,14 @@
     // 切り口の線（Path2D, 単位座標）
     var edges = new Path2D();
     pcs.forEach(function (pc) {
+      if (pc.crease) return;
       edges.moveTo(pc.pts[0][0], pc.pts[0][1]);
       for (var j = 1; j < pc.pts.length; j++) edges.lineTo(pc.pts[j][0], pc.pts[j][1]);
       edges.closePath();
     });
     // きらめき用の頂点
     var verts = [];
-    pcs.forEach(function (pc) { pc.pts.forEach(function (p) { verts.push(p); }); });
+    pcs.forEach(function (pc) { if (!pc.crease) pc.pts.forEach(function (p) { verts.push(p); }); });
 
     var cv = document.createElement('canvas');
     cv.width = S; cv.height = S;
