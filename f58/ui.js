@@ -245,23 +245,25 @@ var F58 = window.F58 || (window.F58 = {});
     c.width = Math.max(16, Math.round(tw)); c.height = Math.max(16, Math.round(th));
     var g = c.getContext('2d');
     var W = c.width, H = c.height, sy = H / W;
-    g.fillStyle = '#787b81'; g.fillRect(0, 0, W, H);
+    // つやの消えた灰色の地に、ごく浅い四角い段（固まりはじめのビスマス）
+    var bg = g.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#74777c'); bg.addColorStop(0.5, '#7e8186'); bg.addColorStop(1, '#717479');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
     var rnd = F58.rng(77);
-    for (var i = 0; i < 70; i++) {
-      var s = W * (0.03 + rnd() * 0.07), x = rnd() * W, y = rnd() * H;
+    for (var i = 0; i < 34; i++) {
+      var s = W * (0.04 + rnd() * 0.08), x = rnd() * W, y = rnd() * H, v = rnd();
+      var tint = rnd() < 0.18 ? filmCol(30 + rnd() * 140, 0.16, 1.0) : null;
       for (var ox = -1; ox <= 1; ox++) for (var oy = -1; oy <= 1; oy++) {
         var px = x + ox * W, py = y + oy * H;
         if (px + s < 0 || px - s > W || py + s * sy < 0 || py - s * sy > H) continue;
-        var v = 100 + Math.round(rnd() * 70);
-        g.fillStyle = 'rgb(' + v + ',' + (v + 2) + ',' + (v + 6) + ')';
+        g.fillStyle = v < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
         g.fillRect(px - s, py - s * sy, s * 2, s * 2 * sy);
-        g.strokeStyle = 'rgba(30,30,35,0.55)'; g.lineWidth = 1;
-        g.strokeRect(px - s * 0.62, py - s * 0.62 * sy, s * 1.24, s * 1.24 * sy);
-        g.strokeStyle = 'rgba(255,255,255,0.22)';
-        g.strokeRect(px - s * 0.3, py - s * 0.3 * sy, s * 0.6, s * 0.6 * sy);
-        if (rnd() < 0.25) { g.fillStyle = filmCol(30 + rnd() * 140, 0.35, 1.0); g.fillRect(px - s * 0.3, py - s * 0.3 * sy, s * 0.6, s * 0.6 * sy); }
+        g.strokeStyle = 'rgba(30,30,35,0.22)'; g.lineWidth = 1;
+        g.strokeRect(px - s * 0.6, py - s * 0.6 * sy, s * 1.2, s * 1.2 * sy);
+        g.strokeStyle = 'rgba(255,255,255,0.1)';
+        g.strokeRect(px - s * 0.28, py - s * 0.28 * sy, s * 0.56, s * 0.56 * sy);
+        if (tint) { g.fillStyle = tint; g.fillRect(px - s * 0.6, py - s * 0.6 * sy, s * 1.2, s * 1.2 * sy); }
       }
-      rnd();
     }
     return c;
   };
