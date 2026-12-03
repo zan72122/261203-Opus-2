@@ -13,7 +13,7 @@
 
   // 染料量 → 反射率（ベール＝ランベルトの近似。濃くなるほど青も吸って紺に沈む）。out は [r,g,b] 0..1
   F.dyeColor = function (I, L, W, out) {
-    const ir = I > 0 ? Math.pow(I, 0.63) : 0, ig = I > 0 ? Math.pow(I, 0.81) : 0, ib = I > 0 ? Math.pow(I, 1.1) : 0;
+    const ir = I > 0 ? Math.pow(I, 0.72) : 0, ig = I > 0 ? Math.pow(I, 0.81) : 0, ib = I > 0 ? Math.pow(I, 1.1) : 0;
     // 濡れると表面の白っぽい散乱が減り、色が深く沈む（白い布はほとんど変わらない）
     const wk = 1 + 0.35 * W, fk = 1 - 0.4 * W;
     const ar = (2.02 * ir + 0.2 * L) * wk;
@@ -250,8 +250,8 @@
         } else {
           const e = (this.E[i] += dt);
           if (L[i] > 1e-4) {
-            // 出てすぐは黄緑のまま。酸素が染み込むにつれて速くなる
-            let ramp = (e - 0.5) / 2.6; ramp = ramp < 0 ? 0 : ramp > 1 ? 1 : ramp * ramp * (3 - 2 * ramp);
+            // 出てすぐ（約1秒）は黄緑のまま。酸素が染み込むにつれて速くなる
+            let ramp = (e - 0.9) / 2.8; ramp = ramp < 0 ? 0 : ramp > 1 ? 1 : ramp * ramp * (3 - 2 * ramp);
             const k = env.ox * oxN[i] * (ramp + 2.6 * air[i]);
             const d = L[i] * (1 - Math.exp(-k * dt));
             L[i] -= d; I[i] += d;

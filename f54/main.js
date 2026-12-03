@@ -440,7 +440,7 @@
     clipBox.y = g.surfY; clipBox.r = R; clipBox.wob = (x, z) => Math.sin(x / R * 9 + time * 3) * R * 0.004;
     const view = {
       cx: g.cx, cy: g.cy, sin: g.sin, cos: g.cos, F: g.F, L: LIGHT_SHOP,
-      amb: 0.40, dif: 0.74, spec: 0.45, trans: 0.18, tint: [1.0, 0.965, 0.91],
+      amb: 0.40, dif: 0.74, spec: 0.36, trans: 0.18, tint: [1.0, 0.965, 0.91],
       clip: clipBox, seam: 1.1, smooth: !Q.get('grad') && LEVELS[level].tex,
     };
     cloth.prepare(view);
