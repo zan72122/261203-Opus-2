@@ -63,91 +63,143 @@ var F58 = window.F58 || (window.F58 = {});
     return true;
   }
 
-  F58.makeCrystal = function (seed) {
-    var rnd = F58.rng(seed);
-    var cubes = [];
-    // 酸化膜の厚み（nm）。2次の干渉色（金→赤紫→青→緑）が中心、ときどき1次（銅→紫→青）。
-    var thickCenter = 146 + rnd() * 26;
-    function newCube(Rv, cF, axis, sg, cp, parent) {
-      var tb = rnd() < 0.18 ? 33 + rnd() * 11 : thickCenter + (rnd() * 2 - 1) * 34;
-      if (!parent) tb = 122 + rnd() * 42; // いちばん大きな種結晶は、あざやかな2次の色に
-      var c = {
-        Rv: Rv, R: Math.min(Rv[0], Rv[1], Rv[2]), cF: cF, axis: axis, sg: sg, cp: cp, parent: parent,
-        faces: [], b: 0, span: 0.3, s: 0, r: 0, c: [cF[0], cF[1], cF[2]],
-        emergeT: -1, ox: 0, oxDelay: rnd() * 0.5, depthIdx: parent ? parent.depthIdx + 1 : 0
-      };
-      for (var f = 0; f < 6; f++) {
-        var fa = f >> 1, ua = fa === 2 ? 0 : fa + 1, va = fa === 0 ? 2 : fa - 1;
-        c.faces.push(makeFace(rnd, Rv[ua], Rv[va], Rv[fa], tb, (rnd() * 2 - 1) * 14));
-      }
-      cubes.push(c);
-      return c;
+  // ---------- 逐次成長 ----------
+  // 結晶は種結晶ひとつから始まり、溶けた液の中にある所からだけ、小さな立方体が付け足されていく。
+  // 付け足し方（style）は、そのときのプレイヤーのすくい方で変わる。
+  //   normal: 下と横へ階段状 / wide: 横へ平たく広がる / spiral: 種のまわりを下りながら回る / cluster: 小さな粒がたくさん
+  function newCube(X, Rv, cF, axis, sg, cp, parent, tb) {
+    var rnd = X.rnd;
+    if (tb === undefined) tb = rnd() < 0.18 ? 33 + rnd() * 11 : X.thickCenter + (rnd() * 2 - 1) * 34;
+    var c = {
+      id: X.nextId++,
+      Rv: Rv, R: Math.min(Rv[0], Rv[1], Rv[2]), cF: cF, axis: axis, sg: sg, cp: cp, parent: parent,
+      faces: [], g: 0, span: 2, s: 0, r: 0, c: [cF[0], cF[1], cF[2]],
+      emerged: false, emergeT: -1, ox: 0, ox0: 0, oxDelay: rnd() * 0.5, depthIdx: parent ? parent.depthIdx + 1 : 0,
+      kids: 0, style: 'normal', seg: 0, tA: 0, cloud: 0, dips: 0, spiralIdx: -1, rv: rnd()
+    };
+    for (var f = 0; f < 6; f++) {
+      var fa = f >> 1, ua = fa === 2 ? 0 : fa + 1, va = fa === 0 ? 2 : fa - 1;
+      c.faces.push(makeFace(rnd, Rv[ua], Rv[va], Rv[fa], tb, (rnd() * 2 - 1) * 14));
     }
+    if (parent) parent.kids++;
+    X.cubes.push(c);
+    return c;
+  }
+
+  F58.newCrystal = function (seed) {
+    var rnd = F58.rng(seed);
+    // 酸化膜の厚み（nm）。2次の干渉色（金→赤紫→青→緑）が中心、ときどき1次（銅→紫→青）。
+    var X = { seed: seed, rnd: rnd, cubes: [], nextId: 0, thickCenter: 146 + rnd() * 26, spiralK: 0, lastSpiral: null };
     var e0 = rnd() < 0.5 ? (rnd() * 3) | 0 : -1;
     var seedRv = [1, 1, 1];
     if (e0 >= 0 && e0 < 2) seedRv[e0] = 1.18 + rnd() * 0.22;
-    newCube(seedRv, [0, 0, 0], -1, 0, 0, null);
-    cubes[0].b = 0; cubes[0].span = 0.34;
-    var target = 11 + Math.floor(rnd() * 5);
-    var tries = 0;
-    // 向きの重み： 0:+x 1:-x 2:+y 3:-y 4:+z 5:-z
-    var dirW = [0.9, 0.9, 0.9, 0.9, 0.1, 1.2];
-    var dirSum = dirW.reduce(function (a, b) { return a + b; }, 0);
-    while (cubes.length < target + 1 && tries < 1500) {
-      tries++;
-      var tot = 0, i;
-      for (i = 0; i < cubes.length; i++) tot += cubes[i].R * cubes[i].R;
-      var pick = rnd() * tot, P = cubes[0];
-      for (i = 0; i < cubes.length; i++) { pick -= cubes[i].R * cubes[i].R; if (pick <= 0) { P = cubes[i]; break; } }
-      if (P.R < 0.34) continue;
-      var dr = rnd() * dirSum, dir = 0;
-      for (i = 0; i < 6; i++) { dr -= dirW[i]; if (dr <= 0) { dir = i; break; } }
+    // いちばん大きな種結晶は、あざやかな2次の色に
+    var c = newCube(X, seedRv, [0, 0, 0], -1, 0, 0, null, 122 + rnd() * 42);
+    c.g = 0.12; c.span = 2.6;
+    F58.growCrystal(X);
+    return X;
+  };
+
+  var SIDE_RING = [2, 1, 1, 3, 3, 0, 0, 2]; // 種のまわりを回る向き（+y,-x,-x,-y,-y,+x,+x,+y）
+  // o: { style, dirW[6], rMul[2], minR, parentMinR, elong, ok(cF,Rv)->bool, parentOk(c)->bool, bound, twistDir }
+  F58.addCube = function (X, o) {
+    var rnd = X.rnd, cs = X.cubes, i;
+    var style = o.style || 'normal';
+    var bound = o.bound || 2.1;
+    var dirW = o.dirW || [0.9, 0.9, 0.9, 0.9, 0.1, 1.2];
+    var dirSum = 0; for (i = 0; i < 6; i++) dirSum += dirW[i];
+    var rMul = o.rMul || [0.5, 0.95], minR = o.minR || 0.28, pMin = o.parentMinR || 0.34;
+    var tries = o.tries || 40;
+    for (var tr = 0; tr < tries; tr++) {
+      var P = null, dir = -1;
+      if (style === 'spiral') {
+        var L = X.lastSpiral;
+        if (L && L.s > 0.8 && (!o.parentOk || o.parentOk(L)) && tr < 8) {
+          P = L;
+          var k = (X.spiralK + tr) % SIDE_RING.length;
+          dir = SIDE_RING[k];
+          if (o.twistDir < 0 && dir >= 2) dir = dir ^ 1; // 逆回り（y を反転）
+        } else {
+          P = cs[0];
+          dir = tr < 4 ? (o.twistDir < 0 ? [0, 3, 1, 2][tr] : [0, 2, 1, 3][tr]) : (rnd() * 4) | 0;
+        }
+      } else {
+        var tot = 0;
+        for (i = 0; i < cs.length; i++) { var c0 = cs[i]; if (c0.R >= pMin && c0.s > 0.8 && (!o.parentOk || o.parentOk(c0))) tot += c0.R * c0.R; }
+        if (tot <= 0) return null;
+        var pick = rnd() * tot;
+        for (i = 0; i < cs.length; i++) {
+          var c1 = cs[i];
+          if (!(c1.R >= pMin && c1.s > 0.8 && (!o.parentOk || o.parentOk(c1)))) continue;
+          pick -= c1.R * c1.R; P = c1;
+          if (pick <= 0) break;
+        }
+        var dr = rnd() * dirSum; dir = 5;
+        for (i = 0; i < 6; i++) { dr -= dirW[i]; if (dr <= 0) { dir = i; break; } }
+      }
+      if (!P || P.R < Math.min(pMin, 0.2)) continue;
       var axis = dir >> 1, sg = (dir & 1) ? -1 : 1;
-      var R = Math.max(0.28, P.R * (0.5 + rnd() * 0.45));
+      var R = Math.max(minR, P.R * (rMul[0] + rnd() * (rMul[1] - rMul[0])));
+      if (style === 'spiral') R = Math.max(0.3, Math.min(R, 0.62));
       var Rv = [R, R, R];
-      if (rnd() < 0.4) { var ea = (rnd() * 3) | 0; Rv[ea] = R * (1.15 + rnd() * 0.45); }
+      if (rnd() < (o.elong === undefined ? 0.4 : o.elong)) { var ea = (rnd() * 3) | 0; Rv[ea] = R * (1.15 + rnd() * 0.45); }
       var cF = [P.cF[0], P.cF[1], P.cF[2]];
       var cp = P.cF[axis] + sg * P.Rv[axis];
       cF[axis] = cp + sg * Rv[axis];
-      for (var o = 0; o < 3; o++) {
-        if (o === axis) continue;
-        var m = rnd(), side = rnd() < 0.5 ? -1 : 1;
-        var PR = P.Rv[o], CR = Rv[o];
-        if (m < 0.55) cF[o] = P.cF[o] + side * Math.abs(PR - CR);                    // 端をそろえる（階段）
-        else if (m < 0.8) cF[o] = P.cF[o] + side * (PR - CR * 0.3) * (0.6 + 0.4 * rnd()); // はみ出す
-        else cF[o] = P.cF[o] + (rnd() * 2 - 1) * Math.max(0, PR - CR);
+      for (var oa = 0; oa < 3; oa++) {
+        if (oa === axis) continue;
+        var PR = P.Rv[oa], CR = Rv[oa], side = rnd() < 0.5 ? -1 : 1;
+        if (oa === 2 && style === 'wide') {
+          cF[2] = P.cF[2] + (rnd() < 0.65 ? 1 : -1) * Math.abs(PR - CR);          // 上か下の面をそろえて平たく
+        } else if (oa === 2 && style === 'spiral') {
+          cF[2] = P.cF[2] + (PR - CR) - CR * (0.75 + rnd() * 0.35);              // 一段ずつ下りる
+        } else if (style === 'spiral') {
+          var toC = cs[0].cF[oa] - P.cF[oa];
+          cF[oa] = P.cF[oa] + (toC >= 0 ? 1 : -1) * Math.abs(PR - CR);           // 種の側にそろえる（輪になる）
+        } else {
+          var m = rnd();
+          if (m < 0.55) cF[oa] = P.cF[oa] + side * Math.abs(PR - CR);                       // 端をそろえる（階段）
+          else if (m < 0.8) cF[oa] = P.cF[oa] + side * (PR - CR * 0.3) * (0.6 + 0.4 * rnd()); // はみ出す
+          else cF[oa] = P.cF[oa] + (rnd() * 2 - 1) * Math.max(0, PR - CR);
+        }
       }
       var cand = { cF: cF, Rv: Rv };
       var ok = true;
-      for (i = 0; i < cubes.length; i++) if (boxesOverlap(cand, cubes[i], 1e-3)) { ok = false; break; }
+      for (i = 0; i < cs.length; i++) if (boxesOverlap(cand, cs[i], 1e-3)) { ok = false; break; }
       if (!ok) continue;
-      if (Math.abs(cF[0]) + Rv[0] > 2.1 || Math.abs(cF[1]) + Rv[1] > 2.1) continue;
+      if (Math.abs(cF[0]) + Rv[0] > bound || Math.abs(cF[1]) + Rv[1] > bound) continue;
       if (cF[2] + Rv[2] > 1.1 || cF[2] - Rv[2] < -3.0) continue;
-      var nc = newCube(Rv, cF, axis, sg, cp, P);
-      nc.b = P.b + P.span * 0.93 + rnd() * 0.04;
-      nc.span = 0.2 + 0.16 * R + rnd() * 0.05;
+      if (o.ok && !o.ok(cF, Rv)) continue;
+      var nc = newCube(X, Rv, cF, axis, sg, cp, P);
+      nc.span = 1.5 + 1.3 * R;
+      nc.style = style;
+      if (style === 'spiral') {
+        if (P === X.lastSpiral) X.spiralK = (X.spiralK + 1) % SIDE_RING.length; else X.spiralK = 0;
+        nc.spiralIdx = P.spiralIdx >= 0 ? P.spiralIdx + 1 : 0;
+        X.lastSpiral = nc;
+      }
+      return nc;
     }
-    var maxEnd = 0;
-    cubes.forEach(function (c) { maxEnd = Math.max(maxEnd, c.b + c.span); });
-    cubes.forEach(function (c) { c.b /= maxEnd; c.span /= maxEnd; });
-    var mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
-    cubes.forEach(function (c) {
-      for (var a = 0; a < 3; a++) { mn[a] = Math.min(mn[a], c.cF[a] - c.Rv[a]); mx[a] = Math.max(mx[a], c.cF[a] + c.Rv[a]); }
-    });
-    return { seed: seed, cubes: cubes, bmin: mn, bmax: mx, G: 0 };
+    return null;
+  };
+
+  // 取りのぞく（溶けて消えた）
+  F58.removeCube = function (X, c) {
+    var i = X.cubes.indexOf(c);
+    if (i > 0) { X.cubes.splice(i, 1); if (c.parent) c.parent.kids--; if (X.lastSpiral === c) X.lastSpiral = c.parent && c.parent.style === 'spiral' ? c.parent : null; }
   };
 
   function easeOut(t) { t = 1 - t; return 1 - t * t * t; }
 
-  F58.growCrystal = function (X, G) {
-    X.G = G;
+  // 立方体ごとの育ち具合 g → 大きさ s・位置
+  F58.growCrystal = function (X) {
     var cs = X.cubes;
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i];
-      var t = (G - c.b) / c.span;
+      var t = c.g / c.span;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       var s = easeOut(t);
-      if (c.axis < 0) s = 0.06 + 0.94 * s; // 種結晶ははじめから小さくある
+      if (c.axis < 0) s = c.g <= 0 ? 0 : 0.06 + 0.94 * s; // 種結晶ははじめから小さくある
       c.s = s; c.r = s * c.R;
       c.c[0] = c.cF[0]; c.c[1] = c.cF[1]; c.c[2] = c.cF[2];
       if (c.axis >= 0) c.c[c.axis] = c.cp + c.sg * s * c.Rv[c.axis];
@@ -157,7 +209,8 @@ var F58 = window.F58 || (window.F58 = {});
   // ---------- 描画 ----------
   var PX = new Float64Array(16), PY = new Float64Array(16), PZ = new Float64Array(16);
   var QX = new Float64Array(32), QY = new Float64Array(32);
-  var clipOn = false, clipZ = 0, clipDir = 1;
+  var clipOn = false, clipZ = 0, clipDir = 1, clip2On = false, clipZ2 = 0, clipDir2 = 1;
+  var RX = new Float64Array(32), RY = new Float64Array(32), RZ = new Float64Array(32);
   var CX, CY, CZ, nx, ny, nz, ux, uy, uz, vx, vy, vz;
 
   function V(i, u, v, e) {
@@ -180,21 +233,36 @@ var F58 = window.F58 || (window.F58 = {});
     }
   }
   function addPoly(ctx, n) {
-    var i, m, ax = PX, ay = PY;
+    var i, m, ax = PX, ay = PY, az = PZ;
     m = n;
-    if (clipOn) {
-      m = 0;
-      for (i = 0; i < n; i++) {
-        var j = i + 1 === n ? 0 : i + 1;
-        var a = (PZ[i] - clipZ) * clipDir, b = (PZ[j] - clipZ) * clipDir;
-        if (a >= 0) { QX[m] = PX[i]; QY[m] = PY[i]; m++; }
-        if ((a >= 0) !== (b >= 0)) {
-          var t = a / (a - b);
-          QX[m] = PX[i] + (PX[j] - PX[i]) * t; QY[m] = PY[i] + (PY[j] - PY[i]) * t; m++;
+    if (clip2On) {
+      // 2枚目の面（かたまりの板など）で先に切る
+      var m2 = 0;
+      for (i = 0; i < m; i++) {
+        var j2 = i + 1 === m ? 0 : i + 1;
+        var a2 = (az[i] - clipZ2) * clipDir2, b2 = (az[j2] - clipZ2) * clipDir2;
+        if (a2 >= 0) { RX[m2] = ax[i]; RY[m2] = ay[i]; RZ[m2] = az[i]; m2++; }
+        if ((a2 >= 0) !== (b2 >= 0)) {
+          var t2 = a2 / (a2 - b2);
+          RX[m2] = ax[i] + (ax[j2] - ax[i]) * t2; RY[m2] = ay[i] + (ay[j2] - ay[i]) * t2; RZ[m2] = az[i] + (az[j2] - az[i]) * t2; m2++;
         }
       }
-      if (m < 3) return false;
-      ax = QX; ay = QY;
+      if (m2 < 3) return false;
+      m = m2; ax = RX; ay = RY; az = RZ;
+    }
+    if (clipOn) {
+      var m1 = 0;
+      for (i = 0; i < m; i++) {
+        var j = i + 1 === m ? 0 : i + 1;
+        var a = (az[i] - clipZ) * clipDir, b = (az[j] - clipZ) * clipDir;
+        if (a >= 0) { QX[m1] = ax[i]; QY[m1] = ay[i]; m1++; }
+        if ((a >= 0) !== (b >= 0)) {
+          var t = a / (a - b);
+          QX[m1] = ax[i] + (ax[j] - ax[i]) * t; QY[m1] = ay[i] + (ay[j] - ay[i]) * t; m1++;
+        }
+      }
+      if (m1 < 3) return false;
+      m = m1; ax = QX; ay = QY;
     }
     if (faceClip) {
       for (var e = 0; e < 4; e++) {
@@ -226,7 +294,21 @@ var F58 = window.F58 || (window.F58 = {});
   var fwd = [0, 1, 0];
   var AXW = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; // 結晶の各軸（ワールド・単位ベクトル）
   var tE = [0, 0, 0], tF = [0, 0, 0];
-  var shadeLum = 0, gDim = 1, gMir = false, gSat = 1;
+  var shadeLum = 0, gDim = 1, gMir = false, gSat = 1, gCloud = 0;
+  // 膜厚のうち白っぽく見える帯（55〜110nm）を避け、上限で止める
+  function foldT(x) {
+    if (x <= 50) return x < 4 ? 4 : x;
+    if (x < 112) return x < 78 ? 50 - (x - 50) * 0.35 : 112 + (112 - x) * 0.6;
+    return x > 312 ? 312 : x;
+  }
+  F58.foldT = foldT;
+  // 曇り：つやが消えて灰色っぽく（明るさは圧縮）
+  function cloudMix(r, g, b, out) {
+    var L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    var gv = 0.05 + 0.5 * (L / (1 + L));
+    out[0] = r + (gv * 1.03 - r) * gCloud; out[1] = g + (gv * 1.0 - g) * gCloud; out[2] = b + (gv * 0.94 - b) * gCloud;
+  }
+  var cm3 = [0, 0, 0];
   function shade(a, sg, jb, jc, d, ao) {
     // 法線 = sg*AXW[a] + jb*AXW[b] + jc*AXW[c]
     var b = a === 2 ? 0 : a + 1, c = a === 0 ? 2 : a - 1;
@@ -245,6 +327,7 @@ var F58 = window.F58 || (window.F58 = {});
     var k = ao * gDim;
     var amb = 0.05 + 0.04 * n2;
     var r = tF[0] * (tE[0] + amb) * k, g = tF[1] * (tE[1] + amb) * k, bl = tF[2] * (tE[2] + amb) * k;
+    if (gCloud > 0.003) { cloudMix(r, g, bl, cm3); r = cm3[0]; g = cm3[1]; bl = cm3[2]; }
     shadeLum = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
     return F58.rgbStr(r, g, bl);
   }
@@ -258,7 +341,9 @@ var F58 = window.F58 || (window.F58 = {});
     F58.envAt(fwd[0] - 2 * dn * n0, fwd[1] - 2 * dn * n1, fwd[2] - 2 * dn * n2, tE);
     F58.film(Math.max(0, d) * F58.cosT(cosI), tF);
     var amb = 0.05 + 0.04 * n2;
-    return F58.rgbStr(tF[0] * (tE[0] + amb), tF[1] * (tE[1] + amb), tF[2] * (tE[2] + amb), alpha);
+    var r = tF[0] * (tE[0] + amb), g = tF[1] * (tE[1] + amb), b = tF[2] * (tE[2] + amb);
+    if (gCloud > 0.003) { cloudMix(r, g, b, cm3); r = cm3[0]; g = cm3[1]; b = cm3[2]; }
+    return F58.rgbStr(r, g, b, alpha);
   }
 
   var order = [], indeg = [], adj = [];
@@ -331,6 +416,8 @@ var F58 = window.F58 || (window.F58 = {});
     var pxPerUnit = S * kc;
     var useClip = o.clipDir ? true : false;
     clipZ = o.clipZ || 0; clipDir = o.clipDir || 1;
+    var useClip2 = o.clipDir2 ? true : false;
+    clipZ2 = o.clipZ2 || 0; clipDir2 = o.clipDir2 || 1;
 
     visList.length = 0;
     var cs = X.cubes;
@@ -344,13 +431,21 @@ var F58 = window.F58 || (window.F58 = {});
       c._depth = wx * fwd[0] + wy * fwd[1] + wz * fwd[2];
       c._sx = ox + S * (wx * rg[0] + wy * rg[1] + wz * rg[2]);
       c._sy = oy - S * (wx * up[0] + wy * up[1] + wz * up[2]);
-      c._clip = false;
-      if (useClip) {
+      c._clip = false; c._clip2 = false;
+      if (useClip || useClip2) {
         var ext = c.s * (c.Rv[0] * Math.abs(AZ[0]) + c.Rv[1] * Math.abs(AZ[1]) + c.Rv[2] * Math.abs(AZ[2]));
-        var lo = (wz - ext - clipZ) * clipDir, hi = (wz + ext - clipZ) * clipDir;
-        if (lo > hi) { var tt = lo; lo = hi; hi = tt; }
-        if (hi <= 0) continue;          // 全部しずんでいる
-        if (lo < 0) c._clip = true;     // 一部しずんでいる
+        if (useClip) {
+          var lo = (wz - ext - clipZ) * clipDir, hi = (wz + ext - clipZ) * clipDir;
+          if (lo > hi) { var tt = lo; lo = hi; hi = tt; }
+          if (hi <= 0) continue;          // 全部しずんでいる
+          if (lo < 0) c._clip = true;     // 一部しずんでいる
+        }
+        if (useClip2) {
+          var lo2 = (wz - ext - clipZ2) * clipDir2, hi2 = (wz + ext - clipZ2) * clipDir2;
+          if (lo2 > hi2) { var t3 = lo2; lo2 = hi2; hi2 = t3; }
+          if (hi2 <= 0) continue;
+          if (lo2 < 0) c._clip2 = true;
+        }
       }
       visList.push(c);
     }
@@ -368,8 +463,9 @@ var F58 = window.F58 || (window.F58 = {});
       var cube = list[ci];
       var R = cube.R, Rv = cube.Rv, s = cube.s;
       CX = cube._sx; CY = cube._sy; CZ = cube._wz;
-      clipOn = cube._clip;
-      var oxf = cube.ox;
+      clipOn = cube._clip; clip2On = cube._clip2;
+      var oxf = cube.ox, tAd = cube.tA || 0;
+      gCloud = gMir ? 0 : (cube.cloud || 0);
       var eps = 0.65 / (R * pxPerUnit);
       var bigEnough = R * s * pxPerUnit > 22;
       for (var f = 0; f < 6; f++) {
@@ -386,7 +482,7 @@ var F58 = window.F58 || (window.F58 = {});
         var wU0 = AD[ua] < 0, wU1 = AD[ua] > 0, wV0 = AD[va] < 0, wV1 = AD[va] > 0;
         var m = K + 1;
         for (var k = 1; k <= K; k++) if (eta[k] < s) { m = k; break; }
-        var faceEdge = edges && !clipOn;
+        var faceEdge = edges && !clipOn && !clip2On;
         if (flat) m = K + 1;
         // 面の外枠（画面上）で切り抜く：くぼみの奥が外枠からはみ出さないように
         rectAt(-s, s, -s, s, s);
@@ -406,7 +502,7 @@ var F58 = window.F58 || (window.F58 = {});
               addPoly(ctx, 4);
             }
             if (okp) {
-              ctx.fillStyle = shade(fa, sg, jit[k * 2], jit[k * 2 + 1], thick[k] * oxf, 1 - 0.028 * k);
+              ctx.fillStyle = shade(fa, sg, jit[k * 2], jit[k * 2 + 1], foldT(thick[k] + tAd) * oxf, 1 - 0.028 * k);
               ctx.fill('evenodd');
               if (faceEdge && k < K) {
                 ctx.beginPath();
@@ -420,7 +516,7 @@ var F58 = window.F58 || (window.F58 = {});
             // 穴 k の壁（e から上の段まで）
             var eTop = (k - 1 >= m) ? eta[k - 1] : s;
             eTop += eps;
-            var tw = thick[k] * oxf * 0.92, aoW = 1 - 0.028 * k - 0.05;
+            var tw = foldT(thick[k] + tAd) * oxf * 0.92, aoW = 1 - 0.028 * k - 0.05;
             var jb = jit[k * 2], jc = jit[k * 2 + 1];
             if (wU0) { ctx.beginPath(); V(0, u0, v0, e); V(1, u0, v1, e); V(2, u0, v1, eTop); V(3, u0, v0, eTop); if (addPoly(ctx, 4)) { ctx.fillStyle = shade(ua, 1, jb, jc, tw, aoW); ctx.fill(); } }
             if (wU1) { ctx.beginPath(); V(0, u1, v0, e); V(1, u1, v1, e); V(2, u1, v1, eTop); V(3, u1, v0, eTop); if (addPoly(ctx, 4)) { ctx.fillStyle = shade(ua, -1, jb, jc, tw, aoW); ctx.fill(); } }
@@ -438,7 +534,7 @@ var F58 = window.F58 || (window.F58 = {});
           rectAt(rects[m4], rects[m4 + 1], rects[m4 + 2], rects[m4 + 3], s);
           addPoly(ctx, 4);
         }
-        ctx.fillStyle = shade(fa, sg, jit[0], jit[1], thick[0] * oxf, 1);
+        ctx.fillStyle = shade(fa, sg, jit[0], jit[1], foldT(thick[0] + tAd) * oxf, 1);
         var rimLum = shadeLum;
         ctx.fill('evenodd');
         if (faceEdge) {
@@ -462,9 +558,10 @@ var F58 = window.F58 || (window.F58 = {});
           var g0x = CX + s * (nx - ux + vx), g0y = CY + s * (ny - uy + vy);
           var g1x = CX + s * (nx + ux - vx), g1y = CY + s * (ny + uy - vy);
           var lg = ctx.createLinearGradient(g0x, g0y, g1x, g1y);
-          var sa = (0.06 + 0.1 * Math.min(1, rimLum)) * (o.sheenA === undefined ? 1 : o.sheenA);
-          // 膜の厚みが面の上でなだらかに変わる → 片側の色を少しずらす
-          var shifted = oxf > 0.3 ? shadeA(fa, sg, thick[0] * oxf + 26 * (cube.depthIdx & 1 ? 1 : -1), 0.38) : 'rgba(0,0,0,0.14)';
+          var sa = (0.06 + 0.1 * Math.min(1, rimLum)) * (o.sheenA === undefined ? 1 : o.sheenA) * (1 - 0.8 * gCloud);
+          // 膜の厚みが面の上でなだらかに変わる → 片側の色を少しずらす（もう一度つけた所は大きくずれる）
+          var shd = (cube.dips > 0 ? 70 : 26) * (cube.depthIdx & 1 ? 1 : -1);
+          var shifted = oxf > 0.3 ? shadeA(fa, sg, foldT(thick[0] + tAd + shd) * oxf, 0.38) : 'rgba(0,0,0,0.14)';
           lg.addColorStop(0, cpos > 0.5 ? shifted : 'rgba(255,255,255,0)');
           lg.addColorStop(Math.max(0.01, Math.min(0.99, cpos - 0.3)), 'rgba(255,255,255,0)');
           lg.addColorStop(Math.max(0.02, Math.min(0.98, cpos)), 'rgba(255,253,248,' + sa.toFixed(3) + ')');
@@ -473,7 +570,7 @@ var F58 = window.F58 || (window.F58 = {});
           ctx.fillStyle = lg;
           ctx.beginPath(); rectAt(-s, s, -s, s, s); addPoly(ctx, 4); ctx.fill();
         }
-        if (glints && rimLum > 0.55 && s > 0.5) {
+        if (glints && rimLum > 0.55 && s > 0.5 && gCloud < 0.5) {
           var gu = (f & 2) ? 0.78 : -0.78, gv = (f & 4) || f === 1 ? -0.8 : 0.8;
           glints.push({ x: CX + s * (nx + gu * ux + gv * vx), y: CY + s * (ny + gu * uy + gv * vy), I: rimLum, R: R * pxPerUnit, id: cube.depthIdx * 7 + f });
         }
