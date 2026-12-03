@@ -137,7 +137,7 @@
           if (q > 1) continue;
           const w = 1 - q * q;
           // ひだを寄せる：横（帯と直角）はほぼ0へ、帯の向きには少し縮める
-          const tt = t * 0.72, ss = sp * 0.06;
+          const tt = t * 0.9, ss = sp * 0.3;
           ids.push(j * nx + i); wts.push(w);
           ox.push((tt * ca - ss * sa) / ASP); oy.push(tt * sa + ss * ca); oz.push(-(sp > 0 ? 1 : -1) * Math.min(0.04, Math.abs(sp) * 0.4));
         }
@@ -150,13 +150,13 @@
           const w = Math.max(0.15, 1 - q * q);
           let tx = dx, ty = dy, tz = 0;
           if (b.kind === 'ring') {
-            const sh = 0.22 + 0.2 * q; tx *= sh; ty *= sh; tz = -(1 - q) * R * 0.55 - 0.01;
+            const sh = 0.5 + 0.35 * q; tx *= sh; ty *= sh; tz = -(1 - q) * (1 - q) * R * (0.5 + 0.12 * b.wraps);
           } else if (b.kind === 'spiral') {
-            const a = b.dir * 1.6 * (1 - q), sh = 0.45 + 0.4 * q, ca = Math.cos(a), sa = Math.sin(a);
+            const a = b.dir * 1.3 * (1 - q), sh = 0.62 + 0.3 * q, ca = Math.cos(a), sa = Math.sin(a);
             tx = (dx * ca - dy * sa) * sh; ty = (dx * sa + dy * ca) * sh; tz = -(1 - q) * R * 0.3;
           } else { // crumple
-            const sh = 0.32 + 0.3 * q;
-            tx = dx * sh + (rnd() - 0.5) * R * 0.25; ty = dy * sh + (rnd() - 0.5) * R * 0.25; tz = -(rnd() * 0.8 + 0.2) * R * 0.45 * (1 - q * 0.6);
+            const sh = 0.55 + 0.3 * q;
+            tx = dx * sh + (rnd() - 0.5) * R * 0.18; ty = dy * sh + (rnd() - 0.5) * R * 0.18; tz = -(rnd() * 0.8 + 0.2) * R * 0.35 * (1 - q * 0.6);
           }
           ids.push(j * nx + i); wts.push(w);
           ox.push(tx / ASP); oy.push(ty); oz.push(tz);
@@ -168,18 +168,19 @@
 
     // 布の物理に加える：くくった所を、中心の頂点から見た決まった位置へ引き寄せる
     apply(p, im) {
-      const c = this.c, W = c.w * c.gather, H = c.h;
+      const c = this.c, W = c.w * c.gather, H = c.h, o = c.o;
       for (const b of this.list) {
         if (b.state !== 'tied' || b.s <= 0) continue;
         const cc = b.center * 3, Cx = p[cc], Cy = p[cc + 1], Cz = p[cc + 2];
-        const k = (b.kind === 'ball' ? 0.16 : b.kind === 'band' ? 0.12 : 0.2) * b.s;
+        const k = (b.kind === 'ball' ? 0.16 : b.kind === 'band' ? 0.1 : 0.12) * b.s;
         const mem = b.members, wts = b.wts, ox = b.ox, oy = b.oy, oz = b.oz;
         for (let m = 0; m < mem.length; m++) {
           const i = mem[m]; if (im[i] === 0 || i === b.center) continue;
           const q = i * 3, f = k * wts[m];
-          p[q] += (Cx + ox[m] * W - p[q]) * f;
-          p[q + 1] += (Cy + oy[m] * H - p[q + 1]) * f;
-          p[q + 2] += (Cz + oz[m] * H - p[q + 2]) * f;
+          // 引き寄せた分は前の位置も一緒に動かす（速さを生まない＝布が暴れない）
+          const ex = (Cx + ox[m] * W - p[q]) * f, ey = (Cy + oy[m] * H - p[q + 1]) * f, ez = (Cz + oz[m] * H - p[q + 2]) * f;
+          p[q] += ex; p[q + 1] += ey; p[q + 2] += ez;
+          o[q] += ex * 0.92; o[q + 1] += ey * 0.92; o[q + 2] += ez * 0.92;
         }
       }
     }
@@ -397,7 +398,7 @@
           const pts = this._bandPts(b); d = 1e9;
           for (let i = 0; i < pts.length; i += 2) d = Math.min(d, Math.hypot(pts[i] - x, pts[i + 1] - y));
           d -= 10;
-        } else d = Math.hypot(P.x - x, P.y - y) - Math.max(26, P.rs * (b.kind === 'ring' ? 0.55 : 0.45));
+        } else d = Math.hypot(P.x - x, P.y - y) - Math.max(34, P.rs * (b.kind === 'ring' ? 0.8 : 0.6));
         if (d < bd) { bd = d; best = b; }
       }
       return bd < 8 ? best : null;
@@ -409,12 +410,12 @@
       return [F.lerp(241, 52, Math.min(1, b.dipped) * 0.75 + k * 0.25), F.lerp(233, 70, Math.min(1, b.dipped) * 0.75 + k * 0.25), F.lerp(212, 118, Math.min(1, b.dipped) * 0.75 + k * 0.25)];
     }
 
-    // くくった所の糸（布の上に描く）。clipY より下（液の中）は描かない
-    drawKnobs(ctx, clipY, time) {
+    // くくった所の糸（布の上に描く）。中心が液面（世界の高さ surfY）より下なら描かない
+    drawKnobs(ctx, surfY, time) {
       for (const b of this.list) {
-        if (b.state !== 'tied') continue;
+        if (b.state !== 'tied' || b.growing) continue;
+        if (surfY != null && this.c.p[b.center * 3 + 1] > surfY - this.c.h * 0.06) continue;
         const P = this._screen(b);
-        if (clipY != null && P.y > clipY) continue;
         const tc = this._threadCol(b), col = F.rgb(tc[0], tc[1], tc[2]), dark = F.rgba(tc[0] * 0.45, tc[1] * 0.45, tc[2] * 0.45, 0.9);
         const pop = Math.min(1, b.t * 4), s = (0.6 + 0.4 * F.easeOut(pop)) * (1 + 0.15 * Math.sin(Math.min(1, b.t * 3) * Math.PI));
         ctx.lineCap = 'round';
@@ -452,11 +453,25 @@
           ctx.beginPath(); ctx.arc(X, Y, R * 0.32, 0, 6.283); ctx.fillStyle = col; ctx.fill(); ctx.stroke();
           continue;
         }
-        // 丸くまとめた所のふくらみ（陰と光）
-        const kr = b.kind === 'ring' ? rs * 0.42 : rs * 0.5;
-        let g = ctx.createRadialGradient(P.x - kr * 0.3, P.y - kr * 0.35, kr * 0.1, P.x, P.y, kr * 1.3);
-        g.addColorStop(0, 'rgba(255,255,255,0.18)'); g.addColorStop(0.6, 'rgba(255,255,255,0)'); g.addColorStop(0.85, 'rgba(0,0,0,0.12)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(P.x, P.y, kr * 1.3, 0, 6.283); ctx.fill();
+        // つまんでくくった布のふくらみ（布の色で、上が明るく下に影）
+        const kr = Math.min(P.cell * (b.kind === 'ring' ? 1.0 + 0.25 * b.wraps : 1.5), b.kind === 'ring' ? rs * (0.34 + 0.06 * b.wraps) : rs * 0.5);
+        const ck = b.center, cr = this.c.cr[ck] * 255, cg = this.c.cg[ck] * 255, cb = this.c.cb[ck] * 255;
+        ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        ctx.beginPath(); ctx.ellipse(P.x + kr * 0.15, P.y + kr * 0.55, kr * 1.05, kr * 0.5, 0, 0, 6.283); ctx.fill();
+        let g = ctx.createRadialGradient(P.x - kr * 0.35, P.y - kr * 0.55, kr * 0.1, P.x, P.y - kr * 0.1, kr * 1.15);
+        g.addColorStop(0, F.rgb(Math.min(255, cr * 1.18 + 14), Math.min(255, cg * 1.18 + 14), Math.min(255, cb * 1.18 + 14)));
+        g.addColorStop(0.7, F.rgb(cr * 0.95, cg * 0.95, cb * 0.95)); g.addColorStop(1, F.rgb(cr * 0.7, cg * 0.7, cb * 0.7));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(P.x - kr * 0.95, P.y + kr * 0.35);
+        ctx.bezierCurveTo(P.x - kr * 1.05, P.y - kr * 0.6, P.x - kr * 0.35, P.y - kr * 1.25, P.x + kr * 0.05, P.y - kr * 1.2);
+        ctx.bezierCurveTo(P.x + kr * 0.55, P.y - kr * 1.1, P.x + kr * 1.05, P.y - kr * 0.5, P.x + kr * 0.95, P.y + kr * 0.35);
+        ctx.quadraticCurveTo(P.x, P.y + kr * 0.6, P.x - kr * 0.95, P.y + kr * 0.35);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.12)'; ctx.lineWidth = 1; ctx.stroke();
+        // ひだ
+        ctx.strokeStyle = 'rgba(0,0,0,0.10)';
+        ctx.beginPath(); ctx.moveTo(P.x - kr * 0.3, P.y + kr * 0.3); ctx.quadraticCurveTo(P.x - kr * 0.2, P.y - kr * 0.5, P.x, P.y - kr * 1.0); ctx.moveTo(P.x + kr * 0.35, P.y + kr * 0.3); ctx.quadraticCurveTo(P.x + kr * 0.3, P.y - kr * 0.4, P.x + kr * 0.1, P.y - kr * 1.0); ctx.stroke();
         const lw = Math.max(2, kr * 0.16);
         if (b.kind === 'ring' || b.kind === 'crumple') {
           const n = b.kind === 'ring' ? b.wraps : 2;

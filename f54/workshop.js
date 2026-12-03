@@ -184,8 +184,8 @@
     // 甕の口（釉薬の縁）
     drawLip(x, g);
 
-    // 床に置いた撹拌棒（先が藍に染まっている）
-    {
+    // 床に置いた撹拌棒（先が藍に染まっている）。動かせるようにしたので、ふだんは Props 側で毎フレーム描く
+    if (!WS.dynamicStick) {
       g.proj(0.95 * R, -0.03 * R, -1.55 * R, P); g.proj(1.55 * R, -0.03 * R, -3.8 * R, P2);
       const w0 = 0.045 * R * P[2], w1 = 0.04 * R * P2[2];
       const ang = Math.atan2(P2[1] - P[1], P2[0] - P[0]), len = Math.hypot(P2[0] - P[0], P2[1] - P[1]);
@@ -556,9 +556,9 @@
     st.ripples.push({ x, z, r: 0, v: speed, age: 0, life: life || 1.6, amp });
   };
 
-  WS.addDrop = function (st, x, y, z, vy, r) {
+  WS.addDrop = function (st, x, y, z, vy, r, c) {
     if (st.drops.length > 80) return;
-    st.drops.push({ x, y, z, vx: 0, vy: vy || 0, vz: 0, r });
+    st.drops.push({ x, y, z, vx: 0, vy: vy || 0, vz: 0, r, c });
   };
 
   // ev: {onDrip(x,z,big)}
@@ -646,9 +646,10 @@
     x.restore();
   };
 
-  function drawFoam(ctx, g, foam, bubbles, base, ox, oy, lite) {
+  function drawFoam(ctx, g, foam, bubbles, base, ox, oy, lite, show) {
     const R = g.R;
     foam.sort((a, b) => b.z - a.z);
+    if (show != null && show < 1) foam = foam.filter((b) => Math.hypot(b.hx, b.hz + 0.05 * R) < show * 0.3 * R || b.r < 0.005 * R);
     if (base) {
       const minR = lite ? 0.016 * R : 0.008 * R;
       for (const b of foam) {
@@ -706,10 +707,10 @@
     const foam = st.foam;
     if ((st.foamV || 0) > R * 0.03) {
       fc.ok = false;
-      drawFoam(ctx, g, foam, bubbles, base, 0, 0, true);
+      drawFoam(ctx, g, foam, bubbles, base, 0, 0, true, st.show);
     } else {
       const settled = st.foamStill > 0.4;
-      let need = !fc.ok || (settled && fc.lite);
+      let need = !fc.ok || (settled && fc.lite) || fc.show !== st.show;
       if (!need) {
         const tol = 0.6;
         for (let i = 0; i < foam.length; i++) {
@@ -729,7 +730,7 @@
         fc.c.width = cw; fc.c.height = ch;
         const fx = fc.c.getContext('2d');
         fx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawFoam(fx, g, foam, bubbles, base, x0, y0, !settled);
+        drawFoam(fx, g, foam, bubbles, base, x0, y0, !settled, st.show); fc.show = st.show;
         if (!fc.px || fc.px.length !== foam.length) { fc.px = new Float32Array(foam.length); fc.pz = new Float32Array(foam.length); }
         // drawFoam は奥から順に並べ替えるので、並べ替えた後の位置を覚える
         for (let i = 0; i < foam.length; i++) { fc.px[i] = foam[i].x; fc.pz[i] = foam[i].z; }
@@ -748,7 +749,7 @@
     for (const p of st.drops) {
       g.proj(p.x, p.y, p.z, P);
       const r = p.r * P[2], stretch = 1 + Math.min(2.2, p.vy / (R * 3));
-      ctx.fillStyle = 'rgba(132,138,64,0.85)';
+      ctx.fillStyle = p.c || 'rgba(132,138,64,0.85)';
       ctx.beginPath(); ctx.ellipse(P[0], P[1], r, r * stretch, 0, 0, 6.283); ctx.fill();
       ctx.fillStyle = 'rgba(255,250,220,0.75)';
       ctx.beginPath(); ctx.arc(P[0] - r * 0.3, P[1] - r * stretch * 0.3, r * 0.35, 0, 6.283); ctx.fill();
@@ -778,14 +779,15 @@
   };
 
   // 竹竿と吊り縄
-  WS.drawRod = function (ctx, g, rodY, rodX, clothTop) {
+  WS.drawRod = function (ctx, g, rodY, rodX, clothTop, tilt, noRope) {
     const R = g.R, surfY = g.surfY;
+    tilt = tilt || 0;
     const under = rodY > surfY;
     // 縄
     ctx.lineCap = 'round';
-    for (const sx of [-0.72, 0.72]) {
+    if (!noRope) for (const sx of [-0.72, 0.72]) {
       const xw = rodX + sx * g.rodHalf;
-      g.proj(xw, Math.min(rodY, surfY), 0, P);
+      g.proj(xw, Math.min(rodY + Math.sin(tilt) * sx * g.rodHalf, surfY), 0, P);
       const top = g.beamY;
       const lx = P[0];
       ctx.strokeStyle = '#3a2d1b'; ctx.lineWidth = Math.max(2, R * 0.016);
@@ -794,6 +796,14 @@
       ctx.beginPath(); ctx.moveTo(lx - 0.5, top); ctx.lineTo(P[0] - 0.5, P[1]); ctx.stroke();
     }
     if (under) return;
+    if (tilt) {
+      // 傾いた竿：回転して描く
+      g.proj(rodX, rodY, 0, P);
+      ctx.save(); ctx.translate(P[0], P[1]); ctx.rotate(tilt * 0.95); ctx.translate(-P[0], -P[1]);
+      WS.drawRod(ctx, g, rodY, rodX, clothTop, 0, true);
+      ctx.restore();
+      return;
+    }
     g.proj(rodX - g.rodHalf, rodY, 0, P); const x0 = P[0], y0 = P[1], s = P[2];
     g.proj(rodX + g.rodHalf, rodY, 0, P2); const x1 = P2[0];
     const rr = g.rodR * s;
