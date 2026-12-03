@@ -437,7 +437,7 @@
   function refineInner() {
     let tot = 0;
     for (const p of polys) tot += p.n;
-    const kq = Math.max(1, tot / 26000);
+    const kq = Math.max(1, tot / 22000);
     const mxI = 0.0115 * kq, mnI = 0.0035 * kq, mxO = 0.12, mnO = 0.035;
     totalV = 0;
     for (const p of polys) { refinePoly(p, mxI, mnI, mxO, mnO); totalV += p.n; }
@@ -532,7 +532,7 @@
     prof.ink += performance.now() - t0; prof.inkN++;
   }
   // 紙を剥がしている間は模様が動かないので、描いた結果を写しておいて使い回す
-  let inkCache = null, inkFrozen = false;
+  let inkCache = null, inkFrozen = false, lastFullInk = 0;
   function freezeInk() {
     clearX = null; dirtyAll = true; renderInkInner();
     if (!inkCache || inkCache.width !== IS) inkCache = mk(IS, IS);
@@ -1069,7 +1069,11 @@
   }
   function drawWater() {
     const { cx, cy, R } = L;
-    if (inkDirty) renderInk();
+    // 模様が複雑な時、全体の描き直しは 30 回/秒まで (なぞった周りの部分描き直しは毎フレーム)
+    if (inkDirty && !(dirtyAll && totalV > 9000 && now - lastFullInk < 1 / 32 && !inkFrozen)) {
+      if (dirtyAll) lastFullInk = now;
+      renderInk();
+    }
     ctx.save();
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
     ctx.drawImage(waterBase, cx - R, cy - R, 2 * R, 2 * R);
@@ -1261,6 +1265,13 @@
     ctx.restore();
     ctx.transform(1, 0, sk, 1, 0, 0);
     drawFront(h.sheet, w, hh, wet, -w / 2, 0);
+    // 乾くにつれて和紙がわずかに波打つ (縦の明暗のうねり)
+    const dry = 1 - wet;
+    if (dry > 0.05) {
+      const cg = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+      for (let i = 0; i <= 6; i++) cg.addColorStop(i / 6, i % 2 ? `rgba(255,255,255,${0.07 * dry})` : `rgba(60,40,20,${0.05 * dry})`);
+      ctx.fillStyle = cg; ctx.fillRect(-w / 2 + w * 0.01, hh * 0.01, w * 0.98, hh * 0.98);
+    }
     ctx.restore();
     const k1 = eOut((now - h.pinT) / 0.3), k2 = eOut((now - h.pinT - 0.18) / 0.3);
     drawPin(h.x - w * 0.34, top + 2, k1, alpha); drawPin(h.x + w * 0.34, top + 2, k2, alpha);
@@ -1360,7 +1371,7 @@
   function sNoise(t, dur, f, q, peak, attack, type) {
     const s = AC.createBufferSource(); s.buffer = noiseBuf;
     const bf = AC.createBiquadFilter(); bf.type = type || 'bandpass'; bf.frequency.value = f; bf.Q.value = q;
-    s.connect(bf); bf.connect(envGain(t, attack, peak, dur)); s.start(t, Math.random() * 1.0); s.stop(t + attack + dur + 0.05);
+    s.connect(bf); bf.connect(envGain(t, attack, peak, dur)); s.start(t, Math.random() * 0.3); s.stop(t + attack + dur + 0.05);
   }
   function sTock() {
     if (!AC) return;
@@ -1468,7 +1479,8 @@
 
   layout();
   requestAnimationFrame(loop);
-  setTimeout(makeSamples, 60);
+  let sampleMs = 0;
+  setTimeout(() => { const t0 = performance.now(); makeSamples(); sampleMs = performance.now() - t0; }, 60);
 
   // テスト・確認用 (遊びには影響しない)
   window.__f55 = {
@@ -1477,6 +1489,7 @@
       roundStart, t: now, nextDish, drops: drops.length, hint: hintT0 !== null, baseInk: baseInk ? baseInk.i : null }),
     sheetURL: i => hung[i] && hung[i].sheet.c.toDataURL('image/png'),
     prof,
+    sampleMs: () => sampleMs,
     resetStats: () => { for (const k in prof) prof[k] = 0; stats.by = {}; stats.hist.length = 0; stats.avg = 0; stats.max = 0; stats.drawn = 0; },
   };
 })();
