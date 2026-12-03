@@ -363,8 +363,13 @@
       st.bfly.push({ x: side < 0 ? -40 : g.W + 40, y: g.H * (0.3 + Math.random() * 0.3), vx: 0, vy: 0, ph: Math.random() * 6.28, c0: c[0], c1: c[1], s: Math.min(g.W, g.H) * 0.018, k: -1, rest: 0, t: Math.random() * 2, delay: 1.5 + st.bfly.length * 1.2 });
     }
     if (st.bfly.length > nb) st.bfly.length = nb;
-    if (res.grade >= 1 && !st.perch) st.perch = { x: -30, y: g.H * 0.12, side: Math.random() < 0.5 ? -1 : 1, mode: 'in', t: 0, hop: 0, delay: res.grade === 2 ? 3 : 5 };
-    if (res.grade < 1) st.perch = null;
+    // 小鳥：ふつう以上はとまって休む。いまいちのときは来て首をかしげ、また飛んでいく
+    const newBird = (curious) => ({ x: -30, y: g.H * 0.12, side: Math.random() < 0.5 ? -1 : 1, mode: 'in', t: 0, hop: 0, delay: res.grade === 2 ? 3 : curious ? 3.2 : 5, curious });
+    if (res.grade >= 1) {
+      if (!st.perch) st.perch = newBird(false);
+      else { st.perch.curious = false; if (st.perch.mode === 'out') st.perch.mode = 'in'; }
+    } else if (res.type === 'makkuro') st.perch = null;
+    else if (!st.perch || !st.perch.curious) st.perch = newBird(true);
     st.stars = [];
     if (res.type === 'makkuro') for (let i = 0; i < 16; i++) st.stars.push({ k: cloth.nx * (2 + ((Math.random() * (cloth.ny - 3)) | 0)) + 1 + ((Math.random() * (cloth.nx - 2)) | 0), ph: Math.random() * 6.28, s: 0.6 + Math.random() * 0.8 });
     st.rain = res.type === 'teru' || res.type === 'taiyo' ? 1 : res.grade === 2 ? 0.45 : 0;
@@ -413,7 +418,11 @@
           if (Math.abs(tx - pb.x) < 2 && Math.abs(ty - pb.y) < 2) { pb.mode = 'sit'; pb.x = tx; pb.y = ty; pb.t = 0; }
         } else if (pb.mode === 'sit') {
           pb.hop = Math.max(0, pb.hop - dt * 3);
-          if (Math.random() < dt * 0.25) pb.hop = 1;
+          if (Math.random() < dt * (pb.curious ? 0.6 : 0.25)) pb.hop = 1;
+          if (pb.curious && pb.t > 4.8) { pb.mode = 'out'; pb.t = 0; }
+        } else if (pb.mode === 'out') {
+          pb.x += pb.side * g.W * 0.35 * dt; pb.y -= g.H * 0.12 * dt + Math.sin(pb.t * 12) * 0.6;
+          if (pb.x < -60 || pb.x > g.W + 60 || pb.y < -60) st.perch = null;
         }
       }
     }
@@ -510,8 +519,10 @@
     const pb = st.perch;
     if (pb && pb.delay < 0) {
       const s = Math.max(8, g.cw * 0.045), x = pb.x, y = pb.y - Math.sin(Math.min(1, pb.hop) * Math.PI) * s * 0.8;
-      const fl = pb.mode === 'in' ? Math.sin(pb.t * 22) : 0;
-      ctx.save(); ctx.translate(x, y); ctx.scale(pb.side > 0 ? -1 : 1, 1);
+      const fl = pb.mode !== 'sit' ? Math.sin(pb.t * 22) : 0;
+      // いまいちのとき：首をかしげる（からだごと小さく傾ける）
+      const tilt = pb.curious && pb.mode === 'sit' ? Math.sin(pb.t * 2.4) * 0.32 * Math.min(1, pb.t * 2) : 0;
+      ctx.save(); ctx.translate(x, y); ctx.scale(pb.side > 0 ? -1 : 1, 1); ctx.rotate(tilt);
       ctx.fillStyle = '#7a5434'; ctx.beginPath(); ctx.moveTo(s * 0.7, -s * 0.2); ctx.lineTo(s * 1.4, -s * 0.5); ctx.lineTo(s * 1.35, -s * 0.05); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#8b6440'; ctx.beginPath(); ctx.ellipse(0, -s * 0.45, s * 0.85, s * 0.6, 0, 0, 6.283); ctx.fill();
       ctx.fillStyle = '#efe2c8'; ctx.beginPath(); ctx.ellipse(-s * 0.15, -s * 0.25, s * 0.55, s * 0.35, 0, 0, 6.283); ctx.fill();

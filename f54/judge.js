@@ -52,6 +52,11 @@
     if (['shiro', 'kieta', 'makkuro', 'usui', 'mura'].indexOf(type) >= 0) grade = 0;
     else if (type === 'otoshita') grade = cv > 0.3 ? 0 : 1;
     else if (type === 'kukuri' || type === 'teru') grade = 1;
+    else if (type === 'bokashi') {
+      // ぼかしはムラではない。下の濃さがちょうどよく、上がしっかり白ければ大成功
+      const okBot = s.bot >= 0.8 && s.bot <= 2.6;
+      grade = s.bot > 3.2 ? 0 : okBot && s.top < s.bot * 0.35 && ((flags.slow || 0) + (flags.prewet ? 1 : 0) + (flags.partial >= 2 ? 1 : 0)) >= 1 ? 2 : 1;
+    }
     else if (m > 2.5 || m < 0.42 || cv > 0.22) grade = 0;
     else {
       const neat = evenOK && depthOK && (!sm.open || sm.cmin >= 0.5);

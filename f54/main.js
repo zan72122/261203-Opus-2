@@ -1039,7 +1039,9 @@
       const pd = props.puddles[0]; gW.proj(pd.x, 0, pd.z, PP); x = PP[0]; y = PP[1]; show = true; sinceK = 8;
     }
     if (!show) return;
-    const R = gW.R;
+    hintRing(x, y, gW.R, sinceK);
+  }
+  function hintRing(x, y, R, sinceK) {
     for (let k = 0; k < 2; k++) {
       const ph = ((time * 0.65 + k * 0.5) % 1);
       const r = R * (0.06 + ph * 0.22), a = 0.42 * (1 - ph) * Math.min(1, (idle - sinceK) * 1.5 + (state === 'soak' ? 1 : 0));
@@ -1075,6 +1077,11 @@
     drawClothLayer(view, LEVELS[level].grain);
     YD.drawStars(ctx, g, yst, cloth, time);
     binder.drawKnobs(ctx, null, time);
+    // 干し場でも、くくったままの所があれば光の輪で知らせる（ほどける）
+    if (!ptr && state === 'yard' && idle > 4) {
+      const tied = binder.list.find((b) => b.state === 'tied');
+      if (tied) { const P = binder.screenOf(tied); hintRing(P.x, P.y, g.cw * 0.8, 4); }
+    }
     YD.drawPole(ctx, g, topColor().col);
     YD.drawVisitors(ctx, g, yst, cloth, time);
     YD.drawGrass(ctx, g, yst);
@@ -1134,6 +1141,7 @@
     get cloth() { return cloth; }, get view() { return lastView; }, get liq() { return liq; }, get binder() { return binder; },
     get props() { return props; }, get flags() { return flags; }, get result() { return result; }, get vat() { return vat; },
     get soakT() { return soakT; }, get lastMode() { return lastMode; }, get layout() { return { gW, gY, gP }; }, get tilt() { return tiltA; },
+    get restartBtn() { return restartBtn; }, get yard() { return yst; },
     evaluate: () => J.evaluate(cloth, binder, flags),
     tap: (x, y) => { const X = x == null ? W / 2 : x, Y = y == null ? H / 2 : y; const p = { id: -1, x: X, y: Y, x0: X, y0: Y, t0: time, moved: 0, len: 0, turn: 0, revs: 0, mode: null, sx: 0, sy: 0, n: 0, samples: [[time, X, Y]] }; onDown(p); if (p.mode === 'none') return p.mode; onUp(p); return p.mode; },
     // n フレームを続けて描き、描画の実コスト（ラスタライズ込み）を ms/フレームで返す
