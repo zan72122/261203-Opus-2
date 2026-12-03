@@ -395,10 +395,11 @@
       //  ねじれた四角・液面で切れる四角 … 四隅を結ぶ形を塗る（正確）
       const pat = ctx.createPattern(this.big, 'no-repeat');
       const patR = ctx.createPattern(this.big, 'no-repeat');
-      const B = ctx.getTransform();
-      const bA = B.a, bB = B.b, bC = B.c, bD = B.d, bE = B.e, bF = B.f;
+      // 今の座標変換（古いブラウザで取得できないときは速い方法を使わない）
+      const B = ctx.getTransform ? ctx.getTransform() : null;
+      const bA = B ? B.a : 1, bB = B ? B.b : 0, bC = B ? B.c : 0, bD = B ? B.d : 1, bE = B ? B.e : 0, bF = B ? B.f : 0;
       const M = this.mat, iK = 1 / K, grow = (view.seam || 1) * 0.75;
-      const tol = view.fastTol == null ? 0.4 : view.fastTol;
+      const tol = !B ? -1 : view.fastTol == null ? 0.4 : view.fastTol;
       let cur = 0; // 1: 矩形方式, 2: 形方式
       for (let t = 0; t < q; t++) {
         const c = order[t];
@@ -422,7 +423,7 @@
             continue;
           }
         }
-        if (cur !== 2) { ctx.setTransform(bA, bB, bC, bD, bE, bF); ctx.fillStyle = pat; ctx.strokeStyle = pat; cur = 2; }
+        if (cur !== 2) { if (B) ctx.setTransform(bA, bB, bC, bD, bE, bF); ctx.fillStyle = pat; ctx.strokeStyle = pat; cur = 2; }
         M.a = ux; M.b = uy; M.c = vx; M.d = vy; M.e = me; M.f = mf;
         pat.setTransform(M);
         ctx.beginPath();
@@ -436,7 +437,7 @@
           ctx.fill(); ctx.stroke();
         }
       }
-      ctx.setTransform(bA, bB, bC, bD, bE, bF);
+      if (B) ctx.setTransform(bA, bB, bC, bD, bE, bF);
     }
 
     _quadGrow(ctx, cx, cy, x0, y0, x1, y1, x2, y2, x3, y3, gr) {
