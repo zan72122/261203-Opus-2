@@ -533,7 +533,7 @@
   }
 
   // ---------- 音（Web Audio 合成） ----------
-  const A = { ctx: null, ok: false, bus: null, sing: null, singOscs: [], sizzle: null, click: null, lastUpd: 0, singLvl: -1, sizLvl: -1 };
+  const A = { ctx: null, ok: false, bus: null, sing: null, singOscs: [], sizzle: null, click: null, lastUpd: 0, singLvl: -1, sizLvl: -1, lastStrike: -1, lastBar: -1 };
 
   function audioUnlock() {
     try {
@@ -557,6 +557,7 @@
     const master = ac.createGain(); master.gain.value = 0.75;
     const tone = ac.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 7500; tone.Q.value = 0.4;
     master.connect(tone); tone.connect(comp); comp.connect(ac.destination);
+    A.out = comp;
     // 部屋の残響
     const conv = ac.createConvolver(); conv.buffer = makeIR(ac, 2.6);
     const wet = ac.createGain(); wet.gain.value = 0.3;
@@ -568,7 +569,7 @@
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600; lp.Q.value = 0.3;
     sing.connect(lp); lp.connect(bus);
     const f = MODES[S.cur].f;
-    A.singOscs = [[1, 0.55], [1.0027, 0.32], [2.001, 0.08], [3.003, 0.025]].map(([r, a]) => {
+    A.singOscs = [[1, 0.62], [1.0024, 0.15], [2.001, 0.08], [3.003, 0.025]].map(([r, a]) => {
       const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = f * r;
       const g = ac.createGain(); g.gain.value = a;
       o.connect(g); g.connect(sing); o.start();
@@ -618,6 +619,9 @@
   function strikeSound(f0, vel, pan) {
     if (!A.ok) return;
     const ac = A.ctx, t = ac.currentTime;
+    // たくさんの指で連打されても音が重なりすぎないように
+    if (t - A.lastStrike < 0.07) return;
+    A.lastStrike = t;
     const out = ac.createGain(); out.gain.value = 0.3 * vel;
     let dest = out;
     if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = clamp(pan, -0.8, 0.8); out.connect(p); p.connect(A.bus); dest = p; }
@@ -646,6 +650,8 @@
   function barSound(f, vel) {
     if (!A.ok) return;
     const ac = A.ctx, t = ac.currentTime;
+    if (t - A.lastBar < 0.05) return;
+    A.lastBar = t;
     const out = ac.createGain(); out.gain.value = 0.22 * vel; out.connect(A.bus);
     const R = [1, 2.756, 5.404], AM = [1, 0.28, 0.1], D = [1.6, 0.45, 0.2];
     const nodes = [out];
@@ -677,7 +683,7 @@
     const lvl = Math.max(0.2 * S.Esing, hum);
     if (Math.abs(lvl - A.singLvl) > 0.002) { A.sing.gain.setTargetAtTime(lvl, t, 0.06); A.singLvl = lvl; }
     const airFrac = S.air / N;
-    const sz = Math.min(0.5, airFrac * 1.3) * (0.6 + 0.4 * Math.min(1, S.Esing + S.Etap));
+    const sz = Math.min(0.2, airFrac * 0.75) * (0.6 + 0.4 * Math.min(1, S.Esing + S.Etap));
     if (Math.abs(sz - A.sizLvl) > 0.002) { A.sizzle.gain.setTargetAtTime(sz, t, 0.05); A.sizLvl = sz; }
   }
 
@@ -866,7 +872,7 @@
           const d = Math.sqrt(d2);
           const amp = w.a * (0.18 + 0.82 * Math.exp(-d / 0.13));
           if (amp < 0.25 && rnd() > amp * 3) continue;
-          gvz[i] = 0.26 * amp * (0.5 + 0.9 * rnd());
+          gvz[i] = 0.3 * amp * (0.5 + 0.9 * rnd());
           const ang = rnd() * TAU, sp = 0.025 * amp * rnd();
           gvx[i] = Math.cos(ang) * sp - dk * f * fx * 0.6 + (d > 1e-4 ? dx / d : 0) * 0.012 * amp;
           gvy[i] = Math.sin(ang) * sp - dk * f * fy * 0.6 + (d > 1e-4 ? dy / d : 0) * 0.012 * amp;
@@ -990,7 +996,10 @@
       const k = py * Ld + px;
       const cur = buf[k];
       buf[k] = (cur >>> 24) === 255 ? C_PILE : c;
-      if (gbig[i]) {
+      if (z > 0.0025) {
+        // 高く跳ねた粒は手前に近づいて少し大きく見える
+        buf[k + 1] = C_AIR; buf[k + Ld] = PAL[ci]; buf[k + Ld + 1] = PAL_DIM[ci];
+      } else if (gbig[i]) {
         if ((buf[k + 1] >>> 24) !== 255) buf[k + 1] = PAL_DIM[ci];
         if ((buf[k + Ld] >>> 24) !== 255) buf[k + Ld] = PAL_DIM[ci];
         if ((buf[k + Ld + 1] >>> 24) !== 255) buf[k + Ld + 1] = PAL_DIM2[ci];
@@ -1073,7 +1082,7 @@
         drawPulse(P.x + P.s * 0.66, P.y + P.s * 0.7, (T * 0.55) % 1, sc, a);
       }
     } else if (S.revealT >= 0) {
-      const quietSince = Math.max(S.singUntil + 1.5, S.revealT + 3, S.lastBarTap + 25);
+      const quietSince = Math.max(S.singUntil + 5, S.revealT + 3, S.lastBarTap + 25);
       if (T > quietSince && (!S.barTapped || T > S.lastBarTap + 25)) {
         hintOn = true;
         const a = Math.min(1, (T - quietSince) / 0.8);
@@ -1165,6 +1174,19 @@
       return { state: A.ctx.state, rms: Math.sqrt(s / d.length) };
     },
     unlock() { audioUnlock(); },
+    record(sec) { // 出力音を PCM で取り出す（検証用）
+      return new Promise((res) => {
+        const ac = A.ctx, sp = ac.createScriptProcessor(4096, 2, 2), chunks = [];
+        sp.onaudioprocess = (e) => { chunks.push(Float32Array.from(e.inputBuffer.getChannelData(0))); };
+        A.out.connect(sp); sp.connect(ac.destination);
+        setTimeout(() => { A.out.disconnect(sp); sp.disconnect(); const n = chunks.reduce((a, c) => a + c.length, 0), o = new Float32Array(n); let k = 0; for (const c of chunks) { o.set(c, k); k += c.length; } res({ rate: ac.sampleRate, data: Array.from(o) }); }, sec * 1000);
+      });
+    },
+    near(nx, ny, r) { // 検証用: 指定点の近くの粒の高さ
+      let n = 0, air = 0, zmax = 0, zsum = 0;
+      for (let i = 0; i < N; i++) { const dx = gx[i] - nx, dy = gy[i] - ny; if (dx * dx + dy * dy < r * r) { n++; if (gz[i] > 0) { air++; zsum += gz[i]; if (gz[i] > zmax) zmax = gz[i]; } } }
+      return { n, air, zmax, zavg: air ? zsum / air : 0, L };
+    },
     layoutInfo() { return { W, H, DPR, P: { ...P }, L, bars: bars.map((b) => ({ cx: b.cx, cy: b.cy })) }; },
     stats() {
       let air = 0, dead = 0;
