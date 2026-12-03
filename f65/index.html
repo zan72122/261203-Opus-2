@@ -609,7 +609,7 @@ function dishStep(dt){
   }
   // 少しの水はゆっくり乾く
   let s=0;
-  const ev = Math.exp(-(dwTot<0.6 ? 0.05 : 0.012)*dt);   // たくさんの水もとてもゆっくり減る（スポンジなら一気に）
+  const ev = Math.exp(-(dwTot<0.6 ? 0.05 : 0.025)*dt);   // たくさんの水もとてもゆっくり減る（スポンジなら一気に）
   for (let i=0;i<dwH.length;i++){ if (ev<1) dwH[i]*=ev; s+=dwH[i]; }
   dwTot=s; if (dwTot<0.004){ dwH.fill(0); for (let d=0;d<3;d++) dwC[d].fill(0); dwTot=0; }
   bath = dwTot>BATH;
