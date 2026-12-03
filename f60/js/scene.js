@@ -82,7 +82,7 @@
       for (const a of cands) {
         const bx = x + Math.cos(a) * (need + this.rb * 0.9), by = y + Math.sin(a) * (need + this.rb * 0.9);
         const out = Math.max(0, this.rb - bx) + Math.max(0, bx + this.rb - W) + Math.max(0, this.rb * 0.6 - by) + Math.max(0, by + this.rb - H);
-        const sc = -out * 10 - Math.abs(M.lerp(0, 1, 1) * angDiff(a, this.dirA)) * 8 - (a === -0.75 ? 0 : 6);
+        const sc = -out * 10 - Math.abs(angDiff(a, this.dirA)) * 8 - (a === -0.75 ? 0 : 6);
         if (sc > bs) { bs = sc; best = a; }
       }
       return best;
@@ -105,7 +105,7 @@
     body() {
       const sp = this.spout();
       const c = Math.cos(this.dirA), s = Math.sin(this.dirA);
-      return [sp[0] + c * this.rb * 1.22, sp[1] + s * this.rb * 1.22];
+      return [sp[0] + c * this.rb * 1.16, sp[1] + s * this.rb * 1.16];
     }
     drawShadow(ctx) {
       if (this.vis <= 0) return;
@@ -162,81 +162,85 @@
       if (this.vis <= 0) return;
       const b = this.body();
       const rb = this.rb * (1 + 0.04 * (1 - this.vis));
-      const ang = this.dirA + Math.PI; // 注ぎ口方向
+      const ang = this.dirA + Math.PI; // 注ぎ口方向（ローカル +x）
+      const tilt = this.tilt;
+      const la = -2.3 - ang; // 画面の光の向き（ローカル）
+      const lx = Math.cos(la), ly = Math.sin(la);
+      // 口の形：円＋つまんだ注ぎ口
+      const lipPath = (r0, lip, ox, sx) => {
+        ctx.beginPath();
+        for (let i = 0; i <= 72; i++) {
+          const t = i / 72 * TAU;
+          const c = Math.cos(t);
+          const rr = r0 * (1 + lip * Math.pow(Math.max(0, c), 10));
+          const X = ox + Math.cos(t) * rr * sx, Y = Math.sin(t) * rr;
+          if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+        }
+        ctx.closePath();
+      };
       ctx.save();
       ctx.globalAlpha = Math.min(1, this.vis * 1.5);
       ctx.translate(b[0], b[1]);
-      // 画面座標での光の向きをローカルへ
-      const la = -2.3 - ang;
-      const lx = Math.cos(la), ly = Math.sin(la);
       ctx.rotate(ang);
-      const tilt = this.tilt;
       // 取っ手
       ctx.lineCap = 'round';
-      ctx.strokeStyle = '#d9d4c9'; ctx.lineWidth = rb * 0.2;
+      ctx.strokeStyle = 'rgba(60,50,40,0.25)'; ctx.lineWidth = rb * 0.24;
+      ctx.beginPath(); ctx.arc(-rb * 1.0, rb * 0.04, rb * 0.42, Math.PI * 0.55, Math.PI * 1.45); ctx.stroke();
+      ctx.strokeStyle = '#e4ded2'; ctx.lineWidth = rb * 0.19;
       ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.42, Math.PI * 0.55, Math.PI * 1.45); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = rb * 0.06;
-      ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.45, Math.PI * 0.8, Math.PI * 1.25); ctx.stroke();
-      ctx.strokeStyle = '#27375f'; ctx.lineWidth = rb * 0.035;
-      ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.52, Math.PI * 0.6, Math.PI * 1.4); ctx.stroke();
-      // 本体（傾くと横腹が見える）
-      const bodyStretch = 1 + tilt * 0.1;
-      ctx.save(); ctx.scale(bodyStretch, 1);
-      let g = ctx.createRadialGradient(lx * rb * 0.45, ly * rb * 0.45, rb * 0.1, 0, 0, rb * 1.05);
-      g.addColorStop(0, '#fffdf8'); g.addColorStop(0.6, '#f1ece2'); g.addColorStop(0.92, '#cfc8ba'); g.addColorStop(1, '#a79f90');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rb, 0, TAU); ctx.fill();
-      ctx.restore();
-      // 注ぎ口
-      ctx.fillStyle = '#ece6da';
-      ctx.beginPath();
-      ctx.moveTo(rb * 0.78, -rb * 0.36);
-      ctx.quadraticCurveTo(rb * 1.18, -rb * 0.16, rb * 1.32, 0);
-      ctx.quadraticCurveTo(rb * 1.18, rb * 0.16, rb * 0.78, rb * 0.36);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#27375f'; ctx.lineWidth = rb * 0.045; ctx.stroke();
-      // 口のふち（紺のほうろう）
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = rb * 0.05;
+      ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.44, Math.PI * 0.85, Math.PI * 1.2); ctx.stroke();
+      ctx.strokeStyle = '#2a3b66'; ctx.lineWidth = rb * 0.03;
+      ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.515, Math.PI * 0.6, Math.PI * 1.4); ctx.stroke();
+      // 本体（ほうろうの白）
+      const sx = 1 - tilt * 0.06;
+      let g = ctx.createRadialGradient(lx * rb * 0.45, ly * rb * 0.45, rb * 0.05, 0, 0, rb * 1.08);
+      g.addColorStop(0, '#fffefa'); g.addColorStop(0.55, '#f2ede3'); g.addColorStop(0.85, '#d6cfc1'); g.addColorStop(1, '#a89f8f');
+      ctx.fillStyle = g; lipPath(rb, 0.18, 0, 1); ctx.fill();
+      // 口の紺のふち
       const ir = rb * 0.8;
-      const ex = ir * (1 - tilt * 0.22), ey = ir;
-      const ox = tilt * rb * 0.08;
-      ctx.fillStyle = '#2a3b66';
-      ctx.beginPath(); ctx.ellipse(ox, 0, ex + rb * 0.07, ey + rb * 0.07, 0, 0, TAU); ctx.fill();
-      // 中の水
+      const ox = tilt * rb * 0.06;
+      ctx.fillStyle = '#26375f'; lipPath(ir + rb * 0.075, 0.36, ox, sx); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = rb * 0.02; ctx.stroke();
+      // 中（内側の白い琺瑯と石けん水）
       ctx.save();
-      ctx.beginPath(); ctx.ellipse(ox, 0, ex, ey, 0, 0, TAU); ctx.clip();
-      ctx.fillStyle = '#e9e4da'; ctx.fillRect(-rb, -rb, rb * 2, rb * 2);
+      lipPath(ir, 0.38, ox, sx); ctx.clip();
+      g = ctx.createRadialGradient(ox - lx * ir * 0.4, -ly * ir * 0.4, ir * 0.2, ox, 0, ir * 1.1);
+      g.addColorStop(0, '#d9d4ca'); g.addColorStop(1, '#f5f1ea');
+      ctx.fillStyle = g; ctx.fillRect(-rb * 1.5, -rb * 1.5, rb * 3, rb * 3);
       const wl = this.level;
-      const wx = ox + tilt * ex * 0.35;
-      g = ctx.createRadialGradient(wx - lx * ex * 0.3, -ly * ey * 0.3, 0, wx, 0, ey * wl * 1.1);
-      g.addColorStop(0, 'rgba(232,240,240,0.98)'); g.addColorStop(0.7, 'rgba(205,220,222,0.96)'); g.addColorStop(1, 'rgba(170,190,195,0.95)');
+      const wx = ox + tilt * ir * 0.3;
+      g = ctx.createRadialGradient(wx - lx * ir * 0.3, -ly * ir * 0.3, 0, wx, 0, ir * (0.7 + wl * 0.4));
+      g.addColorStop(0, 'rgba(236,242,242,0.97)'); g.addColorStop(0.7, 'rgba(208,222,224,0.96)'); g.addColorStop(1, 'rgba(178,196,200,0.95)');
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(wx, 0, ex * (0.55 + wl * 0.45), ey * (0.6 + wl * 0.4), 0, 0, TAU); ctx.fill();
-      // 泡（石けん水）
+      ctx.beginPath(); ctx.ellipse(wx, 0, ir * (0.62 + wl * 0.4) * (1 + tilt * 0.25), ir * (0.62 + wl * 0.38), 0, 0, TAU); ctx.fill();
       const rr = rng(7);
-      for (let i = 0; i < 26; i++) {
-        const a = rr() * TAU, d = Math.sqrt(rr()) * ey * 0.8;
-        const bx = wx + Math.cos(a) * d * 0.9 + Math.sin(this.t * 0.8 + i) * U * 0.15, by = Math.sin(a) * d;
-        const br = U * (0.25 + rr() * 0.6);
-        ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
-        ctx.strokeStyle = 'rgba(160,175,185,0.35)'; ctx.lineWidth = 0.6; ctx.stroke();
+      for (let i = 0; i < 30; i++) {
+        const a = rr() * TAU, d = Math.sqrt(rr()) * ir * 0.8;
+        const bx = wx + Math.cos(a) * d + Math.sin(this.t * 0.8 + i) * U * 0.15 + tilt * ir * 0.15, by = Math.sin(a) * d;
+        const br = U * (0.22 + rr() * 0.6);
+        ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(150,165,175,0.32)'; ctx.lineWidth = 0.6; ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(bx - br * 0.35, by - br * 0.35, br * 0.25, 0, TAU); ctx.fill();
       }
-      // 水面のゆらぎ
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = U * 0.25;
-      ctx.beginPath(); ctx.ellipse(wx, 0, ex * 0.55, ey * 0.55, 0, -lx > 0 ? 3.6 : 3.6, 4.6 + Math.sin(this.t * 3) * 0.2); ctx.stroke();
+      // 注ぎ口へ流れる水
+      if (tilt > 0.05) {
+        ctx.fillStyle = 'rgba(220,235,238,' + (0.85 * tilt).toFixed(3) + ')';
+        ctx.beginPath(); ctx.ellipse(ir * 1.05, 0, ir * 0.35, ir * 0.12 * tilt + 1, 0, 0, TAU); ctx.fill();
+      }
       // ふち内側の影
-      g = ctx.createRadialGradient(ox, 0, ey * 0.7, ox, 0, ey);
-      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(40,40,50,0.35)');
-      ctx.fillStyle = g; ctx.fillRect(-rb, -rb, rb * 2, rb * 2);
+      g = ctx.createRadialGradient(ox, 0, ir * 0.72, ox, 0, ir * 1.05);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(40,40,50,0.32)');
+      ctx.fillStyle = g; ctx.fillRect(-rb * 1.5, -rb * 1.5, rb * 3, rb * 3);
       ctx.restore();
-      // ふちの光
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = rb * 0.035;
-      ctx.beginPath(); ctx.ellipse(ox, 0, ex + rb * 0.04, ey + rb * 0.04, 0, la - 0.9, la + 0.9); ctx.stroke();
       ctx.restore();
       // 本体のつや（画面座標で固定）
       ctx.save();
-      ctx.globalAlpha = Math.min(1, this.vis * 1.5) * 0.7;
-      g = ctx.createRadialGradient(b[0] - rb * 0.55, b[1] - rb * 0.6, 0, b[0] - rb * 0.55, b[1] - rb * 0.6, rb * 0.4);
-      g.addColorStop(0, 'rgba(255,255,255,0.85)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b[0] - rb * 0.55, b[1] - rb * 0.6, rb * 0.4, 0, TAU); ctx.fill();
+      ctx.globalAlpha = Math.min(1, this.vis * 1.5) * 0.75;
+      const hx = b[0] - rb * 0.58, hy = b[1] - rb * 0.62;
+      g = ctx.createRadialGradient(hx, hy, 0, hx, hy, rb * 0.32);
+      g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(hx, hy, rb * 0.32, 0, TAU); ctx.fill();
       ctx.restore();
     }
   }
@@ -256,11 +260,13 @@
     return { cols, rows, cs, frame, x: tx, y: ty, w: tw, h: th, cells };
   }
 
-  function buildTray(W, H, U, dpr, lay, seed) {
+  function buildTray(W, H, U, dpr, lay, seed) { return F60.S.runSteps(buildTraySteps(W, H, U, dpr, lay, seed)); }
+  function* buildTraySteps(W, H, U, dpr, lay, seed) {
     const c = canvas(W * dpr, H * dpr), x = c.getContext('2d');
     x.scale(dpr, dpr);
-    // 麻布を敷いたテーブル
+    // テーブル
     F60.S.drawWood(x, 0, 0, W, H, U, seed + 3, { base: [150, 104, 66], plank: 26 });
+    yield;
     const { cs, frame } = lay;
     const div = U * 0.75;
     // 外の影
@@ -272,6 +278,7 @@
     x.save(); roundRect(x, lay.x, lay.y, lay.w, lay.h, U * 1.4); x.clip();
     F60.S.drawWood(x, lay.x, lay.y, lay.w, lay.h, U, seed + 8, { base: [222, 186, 138], plank: 9 });
     x.restore();
+    yield;
     // 各マス（麻布の底）
     const r = rng(seed + 21);
     const linen = canvas(Math.ceil(cs * dpr), Math.ceil(cs * dpr)), lx = linen.getContext('2d');
@@ -285,6 +292,7 @@
       lx.fillStyle = r() < 0.5 ? 'rgba(255,250,235,0.25)' : 'rgba(90,70,40,0.12)';
       lx.fillRect(r() * cs, r() * cs, 1 + r() * 3, 0.8);
     }
+    yield;
     for (const cell of lay.cells) {
       const x0 = cell.x - cs / 2 + div / 2, y0 = cell.y - cs / 2 + div / 2, s = cs - div;
       x.save();
@@ -338,5 +346,5 @@
     return out;
   }
 
-  F60.Scene = { PAL: P, sessionColors, layoutTufts, Jug, trayLayout, buildTray, displaySpecs, roundRect };
+  F60.Scene = { PAL: P, sessionColors, layoutTufts, Jug, trayLayout, buildTray, buildTraySteps, displaySpecs, roundRect };
 })();

@@ -95,10 +95,10 @@ F60.S = (function () {
     x.strokeStyle = 'rgba(30,25,20,0.13)'; x.lineWidth = br * 0.14; x.lineCap = 'round';
     x.beginPath(); x.arc(0, 0, br * 0.78, 0.05, 1.6); x.stroke();
     // 左上のハイライト
-    x.strokeStyle = wet ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.55)'; x.lineWidth = br * (wet ? 0.17 : 0.13);
+    x.strokeStyle = wet ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.42)'; x.lineWidth = br * (wet ? 0.17 : 0.13);
     x.beginPath(); x.arc(0, 0, br * 0.74, Math.PI * 1.08, Math.PI * 1.62); x.stroke();
-    x.fillStyle = 'rgba(255,255,255,0.92)';
-    x.beginPath(); x.arc(-br * 0.38, -br * 0.42, br * (wet ? 0.15 : 0.11), 0, TAU); x.fill();
+    x.fillStyle = wet ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.72)';
+    x.beginPath(); x.arc(-br * 0.38, -br * 0.42, br * (wet ? 0.15 : 0.1), 0, TAU); x.fill();
     x.strokeStyle = 'rgba(255,255,255,0.25)'; x.lineWidth = br * 0.08;
     x.beginPath(); x.arc(0, 0, br * 0.72, 0.4, 1.0); x.stroke();
     if (wet) {
@@ -193,7 +193,7 @@ F60.S = (function () {
     for (let i = 0; i < 5; i++) {
       const cx = rect.x + r2() * rect.w, cy = rect.y + r2() * rect.h, rr = U * (8 + r2() * 14);
       const g = y.createRadialGradient(cx, cy, 0, cx, cy, rr);
-      g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      g.addColorStop(0, 'rgba(255,255,255,0.05)'); g.addColorStop(1, 'rgba(255,255,255,0)');
       y.fillStyle = g; y.fillRect(cx - rr, cy - rr, rr * 2, rr * 2);
     }
     y.restore();
@@ -315,7 +315,8 @@ F60.S = (function () {
 
   // ---------------------------------------------------------------- フェルト（玉・形）
   // opts: {shape, r(css), colors, pattern, fuzz(0..1), seed, ss, rot}
-  function renderFelt(opts) {
+  // 重いので少しずつ進められるジェネレータにしてある
+  function* renderFeltSteps(opts) {
     const r = rng(opts.seed || 1);
     const ss = opts.ss || 1;
     const R = opts.r;
@@ -356,6 +357,7 @@ F60.S = (function () {
     const softPx = Math.max(1, fuzz * 0.16 * Rp);
     const ambient = 0.34;
     for (let py = 0; py < S; py++) {
+      if ((py & 31) === 31) yield;
       for (let px = 0; px < S; px++) {
         const i = py * S + px;
         const ma = mask[i];
@@ -401,8 +403,10 @@ F60.S = (function () {
         D[i * 4] = clamp(R0, 0, 255); D[i * 4 + 1] = clamp(G0, 0, 255); D[i * 4 + 2] = clamp(B0, 0, 255); D[i * 4 + 3] = a;
         // 光沢（別レイヤー）
         const ndh = Math.max(0, nxv * Hv[0] + nyv * Hv[1] + nzv * Hv[2]);
-        const fres = Math.pow(1 - nzv, 3) * Math.max(0, -nxv * 0.6 - nyv * 0.8) * 0.5;
-        const spec = 0.42 * Math.pow(ndh, 14) + 0.75 * Math.pow(ndh, 90) + fres;
+        const fres = Math.pow(1 - nzv, 3) * Math.max(0, -nxv * 0.6 - nyv * 0.8) * 0.45;
+        // 繊維でこまかく割れたサテンのつや（ぬれた羊毛の光り方）
+        const glint = 0.35 + 1.1 * nz(px * 0.42 + 9, py * 0.42 + 5) * (0.5 + r());
+        const spec = (0.32 * Math.pow(ndh, 7) + 0.42 * Math.pow(ndh, 40) * glint) * (0.75 + 0.25 * glint) + fres;
         G[i * 4] = 255; G[i * 4 + 1] = 255; G[i * 4 + 2] = 255; G[i * 4 + 3] = clamp(spec * 255, 0, 255) * (ma / 255);
       }
     }
@@ -424,6 +428,7 @@ F60.S = (function () {
     const nF = Math.min(5000, Math.floor(area / (fuzz > 0.5 ? 9 : 14)));
     const lenK = (fuzz > 0.5 ? 0.22 : 0.09) * Rp;
     for (let n = 0; n < nF && insideList.length; n++) {
+      if (n % 700 === 699) yield;
       const i = insideList[Math.floor(r() * insideList.length)];
       const px = i % S, py = (i / S) | 0;
       const nxv = NX[i], nyv = NY[i], nzv = NZ[i];
@@ -439,13 +444,13 @@ F60.S = (function () {
       const bend = (r() - 0.5) * len * 0.8;
       x.beginPath();
       x.moveTo(px - ex / 2, py - ey / 2);
-      x.quadraticCurveTo(px - ey / tl * bend, py + ex / tl * bend, px + ex / 2, py + ey / 2);
+      x.quadraticCurveTo(px - ty / tl * bend, py + tx / tl * bend, px + ex / 2, py + ey / 2);
       x.stroke();
     }
     // 輪郭の毛羽
     x.globalCompositeOperation = 'source-over';
     const nH = Math.floor(edgeList.length * (fuzz > 0.5 ? 0.9 : 0.35));
-    const hl = (fuzz > 0.5 ? 0.2 : 0.07) * Rp;
+    const hl = (fuzz > 0.5 ? 0.2 : 0.055) * Rp;
     for (let n = 0; n < nH && edgeList.length; n++) {
       const i = edgeList[Math.floor(r() * edgeList.length)];
       const px = i % S, py = (i / S) | 0;
@@ -454,15 +459,18 @@ F60.S = (function () {
       const len = hl * (0.3 + r() * r() * 1.4);
       const sx = px - ox * len * 0.4, sy = py - oy * len * 0.4;
       const ex = px + Math.cos(ang) * len, ey = py + Math.sin(ang) * len;
-      const k = 0.9 + r() * 0.35;
-      x.strokeStyle = css([LC[i * 3] * k, LC[i * 3 + 1] * k, LC[i * 3 + 2] * k], (fuzz > 0.5 ? 0.3 : 0.25) + r() * 0.25);
-      x.lineWidth = (0.4 + r() * 0.5) * ss;
+      // 縁の毛羽は光を受けて明るく見える
+      const k = 1.15 + r() * 0.35;
+      x.strokeStyle = css([LC[i * 3] * k + 20, LC[i * 3 + 1] * k + 18, LC[i * 3 + 2] * k + 15], (fuzz > 0.5 ? 0.28 : 0.16) + r() * (fuzz > 0.5 ? 0.25 : 0.14));
+      x.lineWidth = (0.35 + r() * 0.4) * ss;
       x.beginPath(); x.moveTo(sx, sy);
       x.quadraticCurveTo(px + (r() - 0.5) * len, py + (r() - 0.5) * len, ex, ey);
       x.stroke();
     }
     return { img: c, gloss: gl, size: cssSize, r: R };
   }
+  function runSteps(g) { let v; while (!(v = g.next()).done); return v.value; }
+  function renderFelt(opts) { return runSteps(renderFeltSteps(opts)); }
 
   // ---------------------------------------------------------------- 共有の小さなスプライト
   const shared = {};
@@ -476,8 +484,9 @@ F60.S = (function () {
     // 球の陰影オーバーレイ（ふわふわ玉用）
     s = Math.ceil(256 * ss); c = canvas(s, s); x = c.getContext('2d');
     const h = s / 2;
-    g = x.createRadialGradient(h - h * 0.34, h - h * 0.4, 0, h - h * 0.1, h - h * 0.12, h * 1.02);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, 'rgba(10,5,15,0.06)'); g.addColorStop(0.82, 'rgba(10,5,15,0.32)'); g.addColorStop(0.95, 'rgba(10,5,15,0.42)'); g.addColorStop(1, 'rgba(10,5,15,0)');
+    // 外円はキャンバス内に収める（はみ出すと四角い切れ目が出る）
+    g = x.createRadialGradient(h - h * 0.3, h - h * 0.36, 0, h, h, h * 0.99);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, 'rgba(10,5,15,0.05)'); g.addColorStop(0.8, 'rgba(10,5,15,0.28)'); g.addColorStop(0.93, 'rgba(10,5,15,0.4)'); g.addColorStop(1, 'rgba(10,5,15,0)');
     x.fillStyle = g; x.fillRect(0, 0, s, s);
     g = x.createRadialGradient(h - h * 0.38, h - h * 0.44, 0, h - h * 0.38, h - h * 0.44, h * 0.55);
     g.addColorStop(0, 'rgba(255,250,240,0.22)'); g.addColorStop(1, 'rgba(255,250,240,0)');
@@ -491,8 +500,9 @@ F60.S = (function () {
       if (d2 >= 1) continue;
       const nzv = Math.sqrt(1 - d2);
       const ndh = Math.max(0, ux * Hv[0] + uy * Hv[1] + nzv * Hv[2]);
-      const fres = Math.pow(1 - nzv, 3) * Math.max(0, -ux * 0.6 - uy * 0.8) * 0.5;
-      const spec = 0.42 * Math.pow(ndh, 14) + 0.75 * Math.pow(ndh, 90) + fres;
+      const fres = Math.pow(1 - nzv, 3) * Math.max(0, -ux * 0.6 - uy * 0.8) * 0.45;
+      const gn = 0.4 + Math.random() * 1.0;
+      const spec = 0.32 * Math.pow(ndh, 7) + 0.4 * Math.pow(ndh, 40) * gn + fres;
       const i = (py * s + px) * 4;
       GD[i] = GD[i + 1] = GD[i + 2] = 255; GD[i + 3] = clamp(spec * 255 * clamp((1 - Math.sqrt(d2)) * h, 0, 1), 0, 255);
     }
@@ -563,5 +573,5 @@ F60.S = (function () {
     return shared;
   }
 
-  return { drawWood, buildMat, renderFelt, buildShared, shared, shapePath, L };
+  return { drawWood, buildMat, renderFelt, renderFeltSteps, runSteps, buildShared, shared, shapePath, L };
 })();

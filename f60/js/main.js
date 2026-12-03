@@ -14,7 +14,7 @@
   const T = { fluffMin: 3, fluffMax: 8, pourMin: 4.5, pourMax: 15, rollMin: 7, rollMax: 24, turnBy: 46 };
 
   let seed = params.has('seed') ? (parseInt(params.get('seed'), 10) || 1) : ((Date.now() % 100000) + 1);
-  let mat = null, matWetMask = null, matWetComp = null, matWetDirty = false, matWetAny = false;
+  let mat = null, bgCanvas = null, wetTmp = null, wetQueue = [];
   let trayLay = null, trayBg = null, trayA = 0;
   let tufts = [], items = [], dispSpecs = [], dispSprites = [];
   const fx = new F60.FX();
@@ -30,8 +30,12 @@
   let guide = { a: 0, x: 0, y: 0, ang: 0, idx: 0, t: 0, vx: 0, vy: 0, px: 0, py: 0 };
   let timeScale = params.has('speed') ? parseFloat(params.get('speed')) || 1 : 1;
   let splashAcc = 0, rippleAcc = 0, foamAcc = 0, soapAcc = 0, fluffSnd = 0, autoTarget = -1, autoAng = 0;
-  let turnInfo = null;
+  let turnInfo = null, compRR = 0;
   let paused = false;
+  let workMs = 0;
+  const FLAGS = {};
+  const PROF = {};
+  function prof(k, t0) { const d = performance.now() - t0; k = state + ':' + k; const o = PROF[k] || (PROF[k] = { sum: 0, max: 0, n: 0 }); o.sum += d; o.max = Math.max(o.max, d); o.n++; o.avg = +(o.sum / o.n).toFixed(2); }
   const marks = {}; // 検証用タイムスタンプ
 
   // ------------------------------------------------------------ 画面サイズ
@@ -47,9 +51,7 @@
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
     S.buildShared(G.ss);
     mat = S.buildMat(W, H, G.U, dpr, 4242);
-    matWetMask = M.canvas(Math.ceil(W / 8), Math.ceil(H / 8));
-    matWetComp = M.canvas(cv.width, cv.height);
-    matWetDirty = true;
+    resetBg();
     if (tufts.length && oldW) {
       const k = G.U / oldU;
       for (const t of tufts) {
@@ -57,14 +59,12 @@
         t.y = clamp(t.y * H / oldH, mat.rect.y + t.R * 0.5, mat.rect.y + mat.rect.h - t.R * 0.5);
         t.R *= k; t.ballR *= k; t.U = G.U;
       }
-      matWetMask.getContext('2d').clearRect(0, 0, matWetMask.width, matWetMask.height);
-      matWetAny = false;
       if (jug) { jug.U = G.U; jug.rb = G.U * 8.6; jug.streamLen = G.U * 5.5; }
     }
     trayLay = SC.trayLayout(W, H, G.U, N_TUFT);
     trayBg = null;
     if (state === 'after') { trayBg = SC.buildTray(W, H, G.U, dpr, trayLay, seed); retargetItems(); }
-    else if (tufts.length) jobs.push(() => { trayBg = SC.buildTray(G.W, G.H, G.U, G.dpr, trayLay, seed); });
+    else if (tufts.length) jobs.push(trayJob);
   }
 
   // ------------------------------------------------------------ セッション
@@ -78,29 +78,29 @@
     const pos = SC.layoutTufts(inner, N_TUFT, R, r);
     tufts = specs.map((sp, i) => {
       const Ri = R * (0.88 + r() * 0.24);
-      return new F60.Tuft({ idx: i, x: pos[i][0], y: pos[i][1], R: Ri, ballR: Ri * 0.47, colors: sp.colors, pattern: sp.pattern, seed: seed * 13 + i * 101, ss: G.ss, U: G.U, nFibers: 230 });
+      return new F60.Tuft({ idx: i, x: pos[i][0], y: pos[i][1], R: Ri, ballR: Ri * 0.47, colors: sp.colors, pattern: sp.pattern, seed: seed * 13 + i * 101, ss: G.ss, U: G.U, nFibers: 190 });
     });
     let maxS = 0; for (const t of tufts) maxS = Math.max(maxS, t.cloudS);
     if (!tmpCanvas || tmpCanvas.width < maxS) tmpCanvas = M.canvas(maxS, maxS);
     jobs = [];
-    for (const t of tufts) { jobs.push(() => t.buildFuzzy()); }
-    for (const t of tufts) { jobs.push(() => t.buildFinal()); }
-    jobs.push(() => { trayBg = SC.buildTray(G.W, G.H, G.U, G.dpr, trayLay, seed); });
+    for (const t of tufts) jobs.push(() => t.wetCloudSteps());
+    for (const t of tufts) jobs.push(() => t.fuzzySteps());
+    for (const t of tufts) jobs.push(() => t.finalSteps());
+    jobs.push(trayJob);
     // 展示品
     const nDisp = trayLay.cells.length - N_TUFT;
     dispSpecs = SC.displaySpecs(rng(seed + 999), nDisp);
     dispSprites = new Array(nDisp).fill(null);
-    dispSpecs.forEach((sp, i) => jobs.push(() => {
+    dispSpecs.forEach((sp, i) => jobs.push(function* () {
       const cs = trayLay.cs;
       const rr = sp.shape === 'ball' ? cs * (0.27 + rng(sp.seed)() * 0.09) : cs * 0.39;
-      dispSprites[i] = S.renderFelt({ shape: sp.shape, r: rr, colors: sp.colors, pattern: sp.pattern, fuzz: 0, seed: sp.seed, ss: G.ss, rot: sp.rot });
+      dispSprites[i] = yield* S.renderFeltSteps({ shape: sp.shape, r: rr, colors: sp.colors, pattern: sp.pattern, fuzz: 0, seed: sp.seed, ss: G.ss, rot: sp.rot });
     }));
     fx.clear();
     jug = new SC.Jug(G.U);
     jug.px = jug.tx = G.W + G.U * 30; jug.py = jug.ty = -G.U * 30;
     items = []; trayA = 0;
-    matWetMask.getContext('2d').clearRect(0, 0, matWetMask.width, matWetMask.height);
-    matWetAny = false; matWetDirty = false;
+    resetBg();
     replay.a = 0; guide.a = 0; turnInfo = null;
     sessT = 0; touchAmt = 0; lastInput = 0;
     for (const k in marks) delete marks[k];
@@ -121,6 +121,7 @@
       Snd.setPour(0);
     } else if (s === 'turn') {
       Snd.setRoll(0);
+      for (const t of tufts) { if (!t.fuzzy) t.buildFuzzy(); if (!t.final) t.buildFinal(); }
       const order = tufts.slice().sort((a, b) => a.x - b.x);
       turnInfo = { order, popped: new Array(order.length).fill(false), shimmer: false };
       for (const t of tufts) t.quiver = 0.6;
@@ -131,9 +132,9 @@
 
   // ------------------------------------------------------------ 余韻：箱に並べる
   function enterAfter() {
+    // 未完成のスプライトはここで仕上げる
+    runJobs(1e9);
     if (!trayBg) trayBg = SC.buildTray(G.W, G.H, G.U, G.dpr, trayLay, seed);
-    // 未完成の展示スプライトはここで作る
-    while (jobs.length) jobs.shift()();
     const list = [];
     tufts.forEach((t) => {
       list.push({ kind: 'mine', tuft: t, sprite: t.final, hue: M.hue(t.colors[0]), r: Math.min(t.ballR, trayLay.cs * 0.37), gloss: 1.0 });
@@ -174,24 +175,51 @@
     });
   }
 
-  // ------------------------------------------------------------ マットの濡れ
-  function addMatWet(x, y, r, a) {
-    const m = matWetMask.getContext('2d');
-    const X = x / 8, Y = y / 8, R = r / 8;
-    const g = m.createRadialGradient(X, Y, 0, X, Y, R);
-    g.addColorStop(0, 'rgba(255,255,255,' + a + ')'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    m.fillStyle = g; m.fillRect(X - R, Y - R, R * 2, R * 2);
-    matWetDirty = true; matWetAny = true;
+  // ------------------------------------------------------------ マットの濡れ（背景に少しずつ焼き込む）
+  function resetBg() {
+    bgCanvas = M.canvas(cv.width, cv.height);
+    bgCanvas.getContext('2d').drawImage(mat.dry, 0, 0);
+    wetQueue = [];
   }
-  function updateMatWet() {
-    if (!matWetDirty || frame % 5) return;
-    matWetDirty = false;
-    const c = matWetComp.getContext('2d');
-    c.globalCompositeOperation = 'copy';
-    c.drawImage(mat.wet, 0, 0);
-    c.globalCompositeOperation = 'destination-in';
-    c.drawImage(matWetMask, 0, 0, matWetMask.width, matWetMask.height, 0, 0, matWetComp.width, matWetComp.height);
-    c.globalCompositeOperation = 'source-over';
+  function addMatWet(x, y, r, a) {
+    if (wetQueue.length < 24) wetQueue.push([x, y, r, a]);
+  }
+  function flushWet() {
+    if (!wetQueue.length || frame % 3) return;
+    const d = G.dpr;
+    const bx = bgCanvas.getContext('2d');
+    for (const [x, y, r, a] of wetQueue.splice(0, 8)) {
+      const X0 = Math.max(0, Math.floor((x - r) * d)), Y0 = Math.max(0, Math.floor((y - r) * d));
+      const X1 = Math.min(bgCanvas.width, Math.ceil((x + r) * d)), Y1 = Math.min(bgCanvas.height, Math.ceil((y + r) * d));
+      const w = X1 - X0, h = Y1 - Y0;
+      if (w <= 0 || h <= 0) continue;
+      if (!wetTmp || wetTmp.width < w || wetTmp.height < h) wetTmp = M.canvas(Math.max(w, wetTmp ? wetTmp.width : 0), Math.max(h, wetTmp ? wetTmp.height : 0));
+      const tx = wetTmp.getContext('2d');
+      tx.globalCompositeOperation = 'copy';
+      tx.drawImage(mat.wet, X0, Y0, w, h, 0, 0, w, h);
+      tx.globalCompositeOperation = 'destination-in';
+      const cx = x * d - X0, cy = y * d - Y0;
+      const g = tx.createRadialGradient(cx, cy, 0, cx, cy, r * d);
+      g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(0.6, 'rgba(0,0,0,' + (a * 0.6) + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      tx.fillStyle = g; tx.fillRect(0, 0, w, h);
+      tx.globalCompositeOperation = 'source-over';
+      bx.drawImage(wetTmp, 0, 0, w, h, X0, Y0, w, h);
+    }
+  }
+
+  // ------------------------------------------------------------ 下ごしらえのジョブ
+  function trayJob() { return (function* () { trayBg = yield* SC.buildTraySteps(G.W, G.H, G.U, G.dpr, trayLay, seed); })(); }
+  function runJobs(budget) {
+    const t0 = performance.now();
+    while (jobs.length && performance.now() - t0 < budget) {
+      const j = jobs[0];
+      if (typeof j === 'function') {
+        const r = j();
+        if (r && typeof r.next === 'function') jobs[0] = r; else jobs.shift();
+        continue;
+      }
+      if (j.next().done) jobs.shift();
+    }
   }
 
   // ------------------------------------------------------------ 入力
@@ -304,22 +332,31 @@
     if (state !== 'after') {
       for (const t of tufts) t.update(dt, sessT);
       relax(dt);
-      for (const t of tufts) t.updateComp(tmpCanvas);
+      let p0 = performance.now();
+      // 濡れの合成は1フレーム1つまで（順番に）
+      for (let k = 0; k < tufts.length; k++) {
+        const t = tufts[(compRR + k) % tufts.length];
+        if (t.compDirty && !t.wetDone && frame - (t.lastComp || 0) >= 3) { t.lastComp = frame; t.updateComp(tmpCanvas); compRR = (compRR + k + 1) % tufts.length; break; }
+      }
+      prof('comp', p0);
     }
     if (jug) {
       if (state !== 'pour') { jug.vis = Math.max(0, jug.vis - dt * 1.4); jug.tx = G.W + U * 25; jug.ty = -U * 25; }
       else jug.vis = Math.min(1, jug.vis + dt * 1.6);
       jug.update(dt, G.W, G.H);
-      if (jug.vis > 0.3 && Math.random() < dt * 9) {
+      if (jug.vis > 0.3 && Math.random() < dt * 7) {
         const b = jug.body();
-        fx.addSteam(b[0] + (Math.random() - 0.5) * jug.rb, b[1] + (Math.random() - 0.5) * jug.rb, U * (3 + Math.random() * 3));
+        fx.addSteam(b[0] + (Math.random() - 0.5) * jug.rb * 0.9, b[1] + (Math.random() - 0.5) * jug.rb * 0.9, U * (2 + Math.random() * 2.2), jug);
       }
     }
     fx.update(dt, () => Snd.blip(0.03));
-    updateMatWet();
-    // 下ごしらえのジョブ（1フレームに1つ、重い時は控える）
-    if (jobs.length && (frame % 2 === 0) && emaDt < 1 / 40) jobs.shift()();
-    else if (jobs.length && frame % 12 === 0) jobs.shift()();
+    let p1 = performance.now();
+    flushWet();
+    prof('matwet', p1);
+    p1 = performance.now();
+    // 下ごしらえ（1フレームあたりの時間を決めて少しずつ）
+    runJobs(emaDt < 1 / 40 ? 5 : 2.5);
+    prof('jobs', p1);
     // フェード
     const fk = 1 - Math.exp(-dt * 4);
     fade += (fadeTarget - fade) * fk;
@@ -443,6 +480,7 @@
 
   function updateRoll(dt, anyDown) {
     const U = G.U;
+    for (const t of tufts) if (!t.fuzzy && t.F > 0.12) t.buildFuzzy();
     let maxSp = 0;
     const K = U * 330;
     const rollers = [];
@@ -551,7 +589,7 @@
           const e = M.easeInOut(o.fly);
           o.x = lerp(o.sx, o.cx, e); o.y = lerp(o.sy, o.cy, e);
           o.h = Math.sin(o.fly * Math.PI) * 1.1;
-          if (o.fly >= 1) { o.h = 0; o.landed = true; o.sq = 0.35; o.hv = 0.6; Snd.note(o.pitch, 0.13); }
+          if (o.fly >= 1) { o.h = 0; o.landed = true; o.sq = 0.2; o.hv = 0.6; Snd.note(o.pitch, 0.13); }
         }
         continue;
       }
@@ -580,10 +618,7 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     const matA = state === 'after' ? 1 : 1;
-    if (trayA < 1) {
-      ctx.drawImage(mat.dry, 0, 0);
-      if (matWetAny) ctx.drawImage(matWetComp, 0, 0);
-    }
+    if (trayA < 1) ctx.drawImage(bgCanvas, 0, 0);
     if (state === 'after' && trayBg) {
       ctx.globalAlpha = M.easeInOut(trayA);
       ctx.drawImage(trayBg, 0, 0);
@@ -595,8 +630,8 @@
       fx.drawUnder(ctx);
       for (const t of tufts) t.drawShadow(ctx);
       const order = tufts.slice().sort((a, b) => a.F - b.F || a.y - b.y);
-      for (const t of order) t.draw(ctx, quality);
-      fx.drawFoam(ctx);
+      if (!FLAGS.noTufts) for (const t of order) t.draw(ctx, quality);
+      if (!FLAGS.noFX) fx.drawFoam(ctx);
     } else {
       fx.drawFoam(ctx);
       drawItems();
@@ -606,7 +641,7 @@
       jug.drawStream(ctx, U);
       jug.draw(ctx, U);
     }
-    fx.drawOver(ctx);
+    if (!FLAGS.noFX) fx.drawOver(ctx);
     drawGuide();
     drawReplay();
     if (fade > 0.002) {
@@ -733,14 +768,19 @@
       if (emaDt > 1 / 44 && quality > 0.4) quality = Math.max(0.4, quality - 0.1);
       else if (emaDt < 1 / 57 && quality < 1) quality = Math.min(1, quality + 0.05);
     }
+    const w0 = performance.now();
     if (dt > 0) update(dt);
+    const w1 = performance.now();
     render();
+    prof('render', w1); prof('update', w0);
+    workMs = lerp(workMs, performance.now() - w0, 0.05);
   }
 
   // ------------------------------------------------------------ 検証用フック
   window.F60dbg = {
     get state() { return state; }, get sessT() { return sessT; }, get stateT() { return stateT; },
-    get quality() { return quality; }, get fps() { return 1 / emaDt; }, get jobs() { return jobs.length; },
+    flags: FLAGS, resetProf() { for (const k in PROF) delete PROF[k]; },
+    get quality() { return quality; }, get workMs() { return workMs; }, get prof() { return JSON.parse(JSON.stringify(PROF)); }, get fps() { return 1 / emaDt; }, get jobs() { return jobs.length; },
     get marks() { return Object.assign({}, marks); },
     tufts: () => tufts.map((t) => ({ x: t.x, y: t.y, F: t.F, wet: t.wet, shrink: t.shrink })),
     speed(k) { timeScale = k; },

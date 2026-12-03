@@ -15,7 +15,7 @@
       bs.push({
         cx: Math.cos(ang) * rad, cy: Math.sin(ang) * rad,
         dir: flow + r.gauss() * 0.75 + (r() < 0.25 ? Math.PI / 2 : 0),
-        len: 0.5 + r() * 0.75, wid: 0.07 + r() * 0.2,
+        len: 0.35 + r() * 0.55, wid: 0.07 + r() * 0.2,
         col: hasAccent && r() < accentFrac ? 1 : 0,
       });
     }
@@ -29,7 +29,7 @@
         cx = b.cx + ux * along - uy * across; cy = b.cy + uy * along + ux * across;
         dir = b.dir + r.gauss() * 0.14;
         L = b.len * (0.55 + r() * 0.6);
-        A = 0.012 + r() * 0.028; K = 0.8 + r() * 2.2;
+        A = 0.014 + r() * 0.03; K = 1.0 + r() * 1.6;
         col = b.col;
         if (hasAccent && r() < 0.08) col = 1 - col;
       } else {
@@ -68,10 +68,10 @@
     out[o] = sx / l; out[o + 1] = sy / l; out[o + 2] = sz / l;
   }
 
-  const SHADE_K = [0.7, 1.0, 1.0];
+  const SHADE_K = [0.78, 1.0, 1.0];
   const SHADE_L = [0, 0, 0.28];
-  const SHADE_A = [0.5, 0.55, 0.45];
-  const SHADE_W = [1.55, 1.15, 0.8];
+  const SHADE_A = [0.4, 0.45, 0.42];
+  const SHADE_W = [1.05, 0.85, 0.62];
 
   class Tuft {
     constructor(o) {
@@ -109,92 +109,143 @@
       this.styles = this.groups.map((g) => {
         const base = this.colors[g.c] || this.colors[0];
         const dry = lighten(mul(base, SHADE_K[g.s]), SHADE_L[g.s]);
-        const wt = lighten(mul(wetColor(base), SHADE_K[g.s] * 1.02), SHADE_L[g.s] * 0.8);
+        const wt = lighten(mul(wetColor(base), g.s === 0 ? 0.92 : 1.02), SHADE_L[g.s] * 0.8);
         return [0, 1, 2].map((b) => {
           const t = b / 2;
-          return { col: css(mix(dry, wt, t), SHADE_A[g.s] + t * 0.2), w: SHADE_W[g.s] * (1 + t * 0.3) };
+          return { col: css(mix(dry, wt, t), SHADE_A[g.s] + t * (g.s === 0 ? 0.02 : 0.12)), w: SHADE_W[g.s] * (1 + t * 0.25) };
         });
       });
       this.wetPts = [];
       for (let i = 0; i < 40; i++) { const a = i * 2.39996, rr = Math.sqrt((i + 0.5) / 40) * 0.95; this.wetPts.push([Math.cos(a) * rr, Math.sin(a) * rr]); }
-      this.buildClouds(r);
+      this.buildClouds();
       this.fuzzy = null; this.final = null;
     }
 
-    // ふわふわの見た目（静止部分）を事前描画
-    buildClouds(r) {
-      const R = this.R, ss = this.ss, U = this.U;
-      const ext = 1.38;
+    // ふわふわの見た目（静止部分）を事前描画：綿のようなふくらみ＋細かく縮れた繊維
+    buildClouds() {
+      const R = this.R, ss = this.ss;
+      const ext = 1.4;
       const S = Math.ceil(R * ext * 2 * ss);
-      this.cloudExt = ext;
-      const fibers = genFibers(rng(this.seed + 77), 1500, 30, 0.32, !!this.colors[1]);
-      const mk = (wet) => {
-        const c = canvas(S, S), x = c.getContext('2d');
-        x.translate(S / 2, S / 2);
-        const K = R * ss * (wet ? 0.9 : 1);
-        // 下地（密な中心部）
-        const base = wet ? wetColor(this.colors[0]) : this.colors[0];
-        let g = x.createRadialGradient(0, 0, 0, 0, 0, K * 0.95);
-        g.addColorStop(0, css(base, wet ? 0.92 : 0.8)); g.addColorStop(0.55, css(base, wet ? 0.7 : 0.55)); g.addColorStop(1, css(base, 0));
-        x.fillStyle = g; x.beginPath(); x.arc(0, 0, K * 0.95, 0, TAU); x.fill();
-        if (this.colors[1]) {
-          const ac = wet ? wetColor(this.colors[1]) : this.colors[1];
-          const rr = rng(this.seed + 3);
-          for (let i = 0; i < 6; i++) {
-            const a = rr() * TAU, d = rr() * 0.55 * K, s = K * (0.2 + rr() * 0.25);
-            g = x.createRadialGradient(Math.cos(a) * d, Math.sin(a) * d, 0, Math.cos(a) * d, Math.sin(a) * d, s);
-            g.addColorStop(0, css(ac, 0.55)); g.addColorStop(1, css(ac, 0));
-            x.fillStyle = g; x.fillRect(-K * 1.4, -K * 1.4, K * 2.8, K * 2.8);
-          }
+      this.cloudExt = ext; this.cloudS = S;
+      const rr = rng(this.seed + 77);
+      const hasAcc = !!this.colors[1];
+      const puffs = [];
+      for (let i = 0; i < 46; i++) {
+        const rad = Math.pow(rr(), 0.75) * 0.7, a = rr() * TAU;
+        puffs.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad * 0.94, r: (0.15 + rr() * 0.2) * (1.1 - rad * 0.45), col: hasAcc && rr() < 0.3 ? 1 : 0, k: 0.93 + rr() * 0.14 });
+      }
+      const flow = rr() * TAU;
+      const fib = [];
+      const NF = 2100;
+      for (let i = 0; i < NF; i++) {
+        const fly = rr() < 0.09;
+        let cx, cy, dir, L, A, K, col;
+        if (!fly) {
+          const p = puffs[Math.floor(rr() * puffs.length)];
+          const a = rr() * TAU, d = Math.sqrt(rr()) * p.r * 1.15;
+          cx = p.x + Math.cos(a) * d; cy = p.y + Math.sin(a) * d;
+          dir = flow + rr.gauss() * 0.85;
+          L = 0.16 + rr() * 0.4; A = 0.01 + rr() * 0.02; K = 2 + rr() * 3.5; col = p.col;
+          if (hasAcc && rr() < 0.1) col = 1 - col;
+        } else {
+          const a = rr() * TAU, rad = 0.66 + rr() * 0.36;
+          cx = Math.cos(a) * rad; cy = Math.sin(a) * rad;
+          dir = a + (rr() - 0.5) * 1.8; L = 0.22 + rr() * 0.42; A = 0.022 + rr() * 0.035; K = 1.5 + rr() * 2.5;
+          col = hasAcc && rr() < 0.3 ? 1 : 0;
         }
-        x.lineCap = 'round'; x.lineJoin = 'round';
-        for (let pass = 0; pass < 3; pass++) {
-          for (let ci = 0; ci < 2; ci++) {
-            const col = this.colors[ci] || this.colors[0];
-            const cc = wet ? wetColor(col) : col;
-            const sc = lighten(mul(cc, SHADE_K[pass]), SHADE_L[pass] * (wet ? 0.6 : 1));
-            x.strokeStyle = css(sc, (wet ? 0.5 : 0.36) + (pass === 2 ? -0.05 : 0));
-            x.lineWidth = SHADE_W[pass] * ss * (U / 10) * (wet ? 1.45 : 1);
-            x.beginPath();
-            for (const f of fibers) {
-              if (f.shade !== pass || f.col !== ci) continue;
-              const p = f.pts;
-              // 濡れると毛羽が寝て、外側の飛び毛が内へ寄る
-              const pull = wet && f.fly ? 0.82 : 1;
-              for (let k = 0; k < NP; k++) {
-                const X = p[k * 2] * K * pull, Y = p[k * 2 + 1] * K * pull;
-                if (k === 0) x.moveTo(X, Y); else x.lineTo(X, Y);
-              }
-            }
-            x.stroke();
-          }
-        }
-        if (wet) {
-          // 濡れたつや（細い白い反射）
-          x.strokeStyle = 'rgba(255,255,255,0.22)';
-          x.lineWidth = 0.7 * ss * (U / 10);
+        fib.push({ cx, cy, dir, L, A, K, ph: rr() * TAU, bend: (rr() - 0.5) * 0.6, col, sh: rr(), fly });
+      }
+      this._cloudData = { puffs, fib };
+      this.cloudDry = this.makeCloud(false);
+      this.cloudWet = null;
+    }
+    ensureWetCloud() { if (!this.cloudWet) this.cloudWet = this.makeCloud(true); return this.cloudWet; }
+    *wetCloudSteps() { if (!this.cloudWet) { const c = yield* this.makeCloudSteps(true); if (!this.cloudWet) this.cloudWet = c; } }
+    makeCloud(wet) { return F60.S.runSteps(this.makeCloudSteps(wet)); }
+    *makeCloudSteps(wet) {
+      const { puffs, fib } = this._cloudData;
+      const R = this.R, ss = this.ss, U = this.U, S = this.cloudS;
+      const c = canvas(S, S), x = c.getContext('2d');
+      x.translate(S / 2, S / 2);
+      const K = R * ss * (wet ? 0.9 : 1);
+      const cols = [this.colors[0], this.colors[1] || this.colors[0]].map((q) => (wet ? wetColor(q) : q));
+      // 下地
+      let g = x.createRadialGradient(0, 0, 0, 0, 0, K * 0.9);
+      g.addColorStop(0, css(cols[0], wet ? 0.88 : 0.8)); g.addColorStop(0.55, css(cols[0], wet ? 0.62 : 0.5)); g.addColorStop(1, css(cols[0], 0));
+      x.fillStyle = g; x.fillRect(-K, -K, K * 2, K * 2);
+      // ふくらみ：下側の影 → 上側の光
+      for (const p of puffs) {
+        const X = p.x * K, Y = p.y * K, Rr = p.r * K, col = mul(cols[p.col], p.k);
+        g = x.createRadialGradient(X + Rr * 0.22, Y + Rr * 0.28, 0, X + Rr * 0.22, Y + Rr * 0.28, Rr);
+        g.addColorStop(0, css(mul(col, 0.66), wet ? 0.45 : 0.42)); g.addColorStop(1, css(mul(col, 0.66), 0));
+        x.fillStyle = g; x.fillRect(X - Rr, Y - Rr, Rr * 2.5, Rr * 2.5);
+      }
+      for (const p of puffs) {
+        const X = p.x * K, Y = p.y * K, Rr = p.r * K, col = mul(cols[p.col], p.k);
+        g = x.createRadialGradient(X - Rr * 0.22, Y - Rr * 0.28, 0, X - Rr * 0.1, Y - Rr * 0.12, Rr * 0.95);
+        g.addColorStop(0, css(lighten(col, wet ? 0.05 : 0.26), wet ? 0.55 : 0.62)); g.addColorStop(0.55, css(lighten(col, 0.06), wet ? 0.34 : 0.34)); g.addColorStop(1, css(col, 0));
+        x.fillStyle = g; x.fillRect(X - Rr * 1.3, Y - Rr * 1.3, Rr * 2.6, Rr * 2.6);
+      }
+      yield;
+      // 繊維
+      const NPc = 11;
+      const pts = new Float32Array(NPc * 2);
+      const sk = [0.74, 1.0, 1.0], sl = [0, 0.06, 0.38];
+      const al = wet ? [0.3, 0.44, 0.34] : [0.32, 0.36, 0.42];
+      const wd = wet ? [1.25, 1.0, 0.75] : [0.85, 0.68, 0.52];
+      x.lineCap = 'round'; x.lineJoin = 'round';
+      for (let pass = 0; pass < 3; pass++) {
+        for (let ci = 0; ci < 2; ci++) {
+          x.strokeStyle = css(lighten(mul(cols[ci], sk[pass]), sl[pass] * (wet ? 0.5 : 1)), al[pass]);
+          x.lineWidth = wd[pass] * ss * (U / 10);
           x.beginPath();
-          for (let i = 0; i < fibers.length; i += 6) {
-            const p = fibers[i].pts;
-            for (let k = 1; k < NP - 2; k++) {
-              const X = p[k * 2] * K - ss * 0.8, Y = p[k * 2 + 1] * K - ss * 0.8;
-              if (k === 1) x.moveTo(X, Y); else x.lineTo(X, Y);
+          for (const f of fib) {
+            const fp = f.sh < 0.28 ? 0 : f.sh < 0.8 ? 1 : 2;
+            if (fp !== pass || f.col !== ci) continue;
+            const ux = Math.cos(f.dir), uy = Math.sin(f.dir);
+            const A = f.A * (wet ? 0.3 : 1), pull = wet && f.fly ? 0.74 : 1;
+            for (let k = 0; k < NPc; k++) {
+              const s2 = k / (NPc - 1) - 0.5, along = s2 * f.L;
+              const across = A * Math.sin(TAU * f.K * s2 + f.ph) + f.bend * (s2 * s2 * 4 - 1) * f.L * 0.25;
+              pts[k * 2] = (f.cx + ux * along - uy * across) * K * pull;
+              pts[k * 2 + 1] = (f.cy + uy * along + ux * across) * K * pull;
             }
+            x.moveTo(pts[0], pts[1]);
+            for (let k = 1; k < NPc - 1; k++) x.quadraticCurveTo(pts[k * 2], pts[k * 2 + 1], (pts[k * 2] + pts[k * 2 + 2]) / 2, (pts[k * 2 + 1] + pts[k * 2 + 3]) / 2);
+            x.lineTo(pts[(NPc - 1) * 2], pts[(NPc - 1) * 2 + 1]);
           }
           x.stroke();
-          // 石けん水の膜
-          g = x.createRadialGradient(-K * 0.3, -K * 0.35, 0, 0, 0, K * 0.9);
-          g.addColorStop(0, 'rgba(255,255,255,0.16)'); g.addColorStop(0.6, 'rgba(255,255,255,0.04)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-          x.fillStyle = g; x.beginPath(); x.arc(0, 0, K * 0.9, 0, TAU); x.fill();
+          yield;
         }
-        return c;
-      };
-      this.cloudDry = mk(false);
-      this.cloudWet = mk(true);
-      this.cloudS = S;
+      }
+      // かたまり全体の立体感（羊毛の上だけに陰影）
+      x.globalCompositeOperation = 'source-atop';
+      g = x.createLinearGradient(-K * 0.8, -K * 0.9, K * 0.8, K * 0.9);
+      g.addColorStop(0, wet ? 'rgba(255,255,255,0.12)' : 'rgba(255,250,240,0.2)'); g.addColorStop(0.5, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(25,10,30,0.24)');
+      x.fillStyle = g; x.fillRect(-S / 2, -S / 2, S, S);
+      x.globalCompositeOperation = 'source-over';
+      if (wet) {
+        // ぬれたつや：繊維に沿った細い光と石けん水の膜
+        x.strokeStyle = 'rgba(255,255,255,0.3)';
+        x.lineWidth = 0.6 * ss * (U / 10);
+        x.beginPath();
+        for (let i = 0; i < fib.length; i += 7) {
+          const f = fib[i]; if (f.fly) continue;
+          const ux = Math.cos(f.dir), uy = Math.sin(f.dir);
+          const X = f.cx * K - ss, Y = f.cy * K - ss, L = f.L * K * 0.3;
+          x.moveTo(X - ux * L, Y - uy * L); x.lineTo(X + ux * L, Y + uy * L);
+        }
+        x.stroke();
+        g = x.createRadialGradient(-K * 0.3, -K * 0.35, 0, 0, 0, K * 0.85);
+        g.addColorStop(0, 'rgba(255,255,255,0.18)'); g.addColorStop(0.6, 'rgba(255,255,255,0.05)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = g; x.beginPath(); x.arc(0, 0, K * 0.85, 0, TAU); x.fill();
+      }
+      return c;
     }
 
     // ジョブキュー用：玉スプライト
+    *fuzzySteps() { this.fuzzy = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR * 1.25, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss }); }
+    *finalSteps() { this.final = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 0, seed: this.seed + 5, ss: this.ss }); }
     buildFuzzy() {
       this.fuzzy = F60.S.renderFelt({ shape: 'ball', r: this.ballR * 1.25, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss });
     }
@@ -267,7 +318,7 @@
       }
       const tx = tmp.getContext('2d');
       tx.globalCompositeOperation = 'copy';
-      tx.drawImage(this.cloudWet, 0, 0, S, S, 0, 0, S, S);
+      tx.drawImage(this.ensureWetCloud(), 0, 0, S, S, 0, 0, S, S);
       tx.globalCompositeOperation = 'destination-in';
       tx.drawImage(this.mask, 0, 0, ms, ms, 0, 0, S, S);
       tx.globalCompositeOperation = 'source-over';
@@ -390,7 +441,7 @@
       // 1) ふわふわ雲
       const cloudA = (1 - smooth(0.12, 0.62, F)) * A;
       if (cloudA > 0.01) {
-        const img = this.wetDone ? this.cloudWet : (this.comp && this.blobs.length ? this.comp : this.cloudDry);
+        const img = this.wetDone ? this.ensureWetCloud() : (this.comp && this.blobs.length ? this.comp : this.cloudDry);
         const sc = lerp(1, rs / R, smooth(0, 0.7, F));
         const hs = R * this.cloudExt * Rc / R * sc;
         ctx.globalAlpha = cloudA;
@@ -469,7 +520,7 @@
               const z = m[6] * sph[o] + m[7] * sph[o + 1] + m[8] * sph[o + 2];
               if (z < zCut) continue;
             }
-            const wetK = 1 - this.fwet[i] * 0.1;
+            const wetK = 1 - this.fwet[i] * (f.fly ? 0.28 : 0.1);
             const ddx = dX[i] * dispK, ddy = dY[i] * dispK;
             for (let k = 0; k < NP; k++) {
               const fx = f.pts[k * 2] * Rc * wetK, fy = f.pts[k * 2 + 1] * Rc * wetK;
