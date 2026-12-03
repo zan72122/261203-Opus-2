@@ -225,9 +225,14 @@
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, V.W, V.H);
-    const evOn = ev.state >= 1;
-    const dimA = ev.state === 1 ? smooth(0, 0.75, ev.t) : ev.state === 2 ? 1 : 0;
-    const reveal = ev.state === 1 ? N.easeOutCubic((ev.t - 0.75) / 2.0) : ev.state === 2 ? 1 : 0;
+    let evOn = ev.state >= 1;
+    let dimA = ev.state === 1 ? smooth(0, 0.75, ev.t) : ev.state === 2 ? 1 : 0;
+    let reveal = ev.state === 1 ? N.easeOutCubic((ev.t - 0.75) / 2.0) : ev.state === 2 ? 1 : 0;
+    if (S.rev) {
+      // going home: the jewel world closes back into the leaf it came from
+      const r = smooth(Z_EVENT - 0.7, Z_EVENT - 0.05, z);
+      reveal = r; dimA = r; evOn = r > 0;
+    }
     const aC = smooth(3.5, 4.3, z);
     const aE = smooth(7.2, 7.9, z), aF = smooth(9.25, 9.95, z), aG = smooth(11.3, 12.0, z);
     const info = [];
