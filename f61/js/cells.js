@@ -371,6 +371,16 @@
     }
     ctx.restore();
   };
+  // the jewel cell under a world point (used by taps)
+  CL.cellAt = function (wx, wy) {
+    const i = Math.floor((wx - G.ox) / SP), j = Math.floor((wy - G.oy) / SP);
+    let best = null, bd = Infinity;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      const s = G.site(i + di, j + dj), d = Math.hypot(s[0] - wx, s[1] - wy);
+      if (d < bd) { bd = d; best = [i + di, j + dj]; }
+    }
+    return cellData(best[0], best[1]);
+  };
   CL.burst = function (g) { CL.pendingBurst = (g === undefined ? 1 : g) + 1; };
 
   CL.drawIgnition = function (ctx, V, et, reveal) {

@@ -104,7 +104,7 @@
     tg.globalCompositeOperation = 'source-over';
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = xf.edge ? '#e7e3d6' : '#121317';
+    ctx.fillStyle = xf.edge ? '#e7e3d6' : xf.swap ? '#d8cdb8' : '#121317';
     ctx.fillRect(box.x, box.y, box.w, box.h);
     const cx = V.cx * V.rs, cy = V.cy * V.rs;
     ctx.translate(cx + xf.dx * V.rs, cy + xf.dy * V.rs);
@@ -207,7 +207,8 @@
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (o.dark > 0.005) {
-      ctx.fillStyle = 'rgba(2,2,6,' + Math.min(0.975, o.dark * 0.975) + ')';
+      // never a full blackout: a dim, night-blue view keeps shapes faintly visible
+      ctx.fillStyle = 'rgba(6,8,24,' + Math.min(0.85, o.dark * 0.86) + ')';
       ctx.fillRect(box.x, box.y, box.w, box.h);
     }
     if (o.white > 0.005) {

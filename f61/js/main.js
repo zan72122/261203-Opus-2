@@ -245,7 +245,7 @@
       if (sw.t >= 0.5 && !sw.switched) {
         sw.switched = true;
         S.world = sw.to; S.z = 0; S.pending = 0; S.zv = 0; S.finger = null;
-        N.alt.clearFx();
+        N.alt.clearFx(); N.taps.clear();
         resetRun();
       }
       if (sw.t >= 1) { S.swap = null; if (sw.askew) PL.makeAskew(S, V); }

@@ -223,7 +223,7 @@
     }
     if (S.shake > 0) { dx += Math.sin(S.t * 63) * S.shake * 14; dy += Math.cos(S.t * 51) * S.shake * 8; }
     if (!rot && !dx && !dy) return null;
-    return { rot, dx, dy, edge: !!S.askew };
+    return { rot, dx, dy, edge: !!S.askew, swap: !!S.swap };
   };
 
   // ------------------------------------------------------------ per-frame update
