@@ -569,6 +569,7 @@
     var c = this.c, cx = wx / c, cy = wy / c, rr = r / c;
     var gw = this.gw, gh = this.gh, H = this.H, mask = this.mask;
     var R = rr * 1.55;
+    var base = this._localMean(cx, cy, R);
     var x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(gw - 1, Math.ceil(cx + R));
     var y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(gh - 1, Math.ceil(cy + R));
     for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
@@ -576,11 +577,23 @@
       if (!mask[i]) continue;
       var d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / rr;
       if (d >= 1.55) continue;
-      if (d < 1) H[i] += (-depth + rim * 0.2 - H[i]) * 0.7 * (1 - d * d * d);
+      if (d < 1) H[i] += (base - depth + rim * 0.2 - H[i]) * 0.7 * (1 - d * d * d);
       H[i] += rim * Math.exp(-Math.pow((d - 1.12) / 0.17, 2));
       this.q[i] = 0; this.foot[i] = 0;
     }
     this.markDirty(x0, y0, x1, y1);
+  };
+
+  // まわりの砂の平均の高さ（くぼみの基準）
+  Sand.prototype._localMean = function (cx, cy, R) {
+    var gw = this.gw, gh = this.gh, H = this.H, mask = this.mask, sum = 0, n = 0;
+    var x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(gw - 1, Math.ceil(cx + R));
+    var y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(gh - 1, Math.ceil(cy + R));
+    for (var y = y0; y <= y1; y += 2) for (var x = x0; x <= x1; x += 2) {
+      var i = y * gw + x;
+      if (mask[i]) { sum += H[i]; n++; }
+    }
+    return n ? sum / n : 0;
   };
 
   // 小さな足あと（子どもの足）。ang: つま先の向き、side: -1 左足 / +1 右足、kind: 0 歩く 1 走る
@@ -597,6 +610,7 @@
     if (x0 > x1 || y0 > y1) return 0;
     var dS = kind === 1 ? 1.3 : 1.7, dT = kind === 1 ? 2.0 : 1.5, heelK = kind === 1 ? 0.45 : 1;
     var cnt = 0, j, e, qq;
+    var base = this._localMean(cx, cy, R);
     for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
       var i = y * gw + x;
       if (!mask[i] || block[i]) continue;
@@ -619,9 +633,9 @@
         if (qq < qs) qs = qq;
       }
       if (d > 0.05) {
-        H[i] += (-d - H[i] * 0.3 - H[i]) * 0.9;
+        H[i] += (base - d - H[i]) * 0.9;
         foot[i] = 1; qa[i] = 0; cnt++;
-        var wv = 0.16 * U.smooth(0.05, 0.8, d / dS);
+        var wv = 0.42 * U.smooth(0.05, 0.6, d / dS);
         if (wet[i] < wv) wet[i] = wv;
       } else if (qs < 1.6) {
         H[i] += 0.55 * Math.exp(-Math.pow((qs - 1.18) / 0.16, 2)) * (U1 > 0.5 ? 1.4 : 1);   // 押しのけた砂のふち

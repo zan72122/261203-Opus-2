@@ -34,7 +34,7 @@
     lastHit: -9, rockTaps: 0, lastRockTap: -9, want: false, grade: 'normal', tally: null,
     nextRain: 1e9, nextRainC: 1e9, rainN: 0, afterRain: -1, stoneDirty: false,
     foot: { x: 0, y: 0, t: -9, side: 1, n: 0, ang: -Math.PI / 2, fx: 0, fy: 0, jumped: false }, footTotal: 0,
-    flyBack: -1, glintBoost: 0
+    flyBack: -1, glintBoost: 0, nextWiggle: 12
   };
   var rake = { x: 0, y: 0, ang: 0, lift: 0, fly: false, flyT: 0, rod: 0, dist: 0, speed: 0, missing: -1, wob: 0, shake: 0 };
   var stats = { inpAcc: 0, inp: 0, inpMax: 0, cpu: 0, fps: 60, frames: 0, maxCpu: 0, flushTiles: 0, upd: 0, fl: 0, drw: 0, updMax: 0, flMax: 0 };
@@ -63,6 +63,7 @@
   }
   // 新しい結果を見つけたら、光の粒が縁側のしるしへ飛んでいく
   function markFound(k, x, y) {
+    if (S.ghost || S.firstTouch < 0) return;   // 見本の指がしたことは数えない
     if (found[k]) { found[k]++; if (found[k] % 5 === 0) saveFound(); return; }
     found[k] = 1; saveFound();
     if (x === undefined) { x = L.W / 2; y = L.gH / 2; }
@@ -120,7 +121,7 @@
     rainbow.t = -1; rainbow.a = 0;
     S.mode = 'none'; S.press = null; S.held = null; S.want = false; S.afterRain = -1; S.stoneDirty = false;
     S.foot = { x: 0, y: 0, t: -9, side: 1, n: 0, ang: -Math.PI / 2, fx: 0, fy: 0, jumped: false };
-    S.grade = 'normal'; S.tally = null; S.rockTaps = 0;
+    S.grade = 'normal'; S.tally = null; S.rockTaps = 0; S.nextWiggle = 12;
     // はじめの1分のうちに雨が来るかどうか（庭ごとに決まる）
     var r = U.rng(seed * 13 + 5);
     S.nextRain = FORCE_RAIN >= 0 ? FORCE_RAIN : (r() < 0.6 ? 14 + r() * 6 : 1e9);
@@ -277,7 +278,7 @@
     for (var i = 0; i < 2; i++) {
       var hx = L.bandH * 0.62 + i * r0 * 2.7, hy = L.gH + L.bandH * 0.7;
       stones.push({ i: i, x: hx, y: hy, hx: hx, hy: hy, r: rr[i], sp: F.buildStone(L, rr[i], (seed % 997) + i * 17 + 3, tints[i]),
-        st: 'home', z: 0, t: 0, fx: 0, fy: 0, tx: hx, ty: hy, gx: 0, gy: 0, rot: 0, land: 1 });
+        st: 'home', z: 0, t: 0, fx: 0, fy: 0, tx: hx, ty: hy, gx: 0, gy: 0, rot: 0, land: 1, hop: -1 });
     }
     sand.setStones([]);
   }
@@ -364,6 +365,20 @@
       } else {
         s.z = Math.max(0, s.z - dt * 5);
         if (s.land < 1) s.land = Math.min(1, s.land + dt * 3);
+        if (s.hop >= 0) {
+          s.hop += dt / 0.55;
+          s.z = Math.max(s.z, Math.abs(Math.sin(s.hop * Math.PI * 2)) * 0.35 * (1 - s.hop));
+          if (s.hop >= 1) s.hop = -1;
+        }
+      }
+    }
+    // 縁側の石がときどき「ころん」と動いて、さわってみたくなるように
+    if (S.T > S.nextWiggle && S.phase !== 'trans' && !S.hold) {
+      S.nextWiggle = S.T + 9 + Math.random() * 6;
+      var homes = stones.filter(function (q) { return q.st === 'home'; });
+      if (homes.length && S.T - S.lastInput > 4 && !found.stone) {
+        var h = homes[(Math.random() * homes.length) | 0];
+        h.hop = 0; AU.chime(1568, 0.015); AU.chime(1975.5, 0.01, 0.12);
       }
     }
   }
@@ -1746,6 +1761,7 @@
     get phase() { return S.phase; }, get T() { return S.T; }, get stage() { return S.trans ? S.trans.stage : ''; },
     cov: function () { return sand.rakedCount / sand.sandCount; },
     stats: stats, S: S, rake: rake,
+    _sand: function () { return sand; },
     layout: function () { return L; }, garden: function () { return { cx: G.cx, cy: G.cy, Ri: G.Ri, Wz: G.Wz, s: G.s, Bmax: G.Bmax, rock: { x: G.rocks[0].x, y: G.rocks[0].y, R: G.rocks[0].R } }; },
     forceTrans: function () { if (S.phase !== 'trans') startTrans(); },
     forceRain: function () { if (rain.st === 'none') startRain(); },
