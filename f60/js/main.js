@@ -36,7 +36,7 @@
   let compRR = 0, pourTotal = 0, idleT = 0;
   let paused = false, workMs = 0;
   let finishing = false, coldTarget = null, hotTarget = null, demoPending = false, doneT = 0, shockCount = 0;
-  let merging = [], tuftSeq = 100, spongeKeep = 0, iceRefill = 0, shakeT = 0, pukuT = 0, squishT = 0, hintT = 0;
+  let merging = [], tuftSeq = 100, spongeKeep = 0, iceRefill = 0, shakeT = 0, pukuT = 0, squishT = 0, hintT = 0, autoCoolT = 0;
   let ending = 'plain', endFxT = 0;
   const FLAGS = {};
   const PROF = {};
@@ -127,6 +127,8 @@
       dispSprites[i] = yield* S.renderFeltSteps({ shape: spc.shape, r: rr, colors: spc.colors, pattern: spc.pattern, fuzz: 0, seed: spc.seed, ss: G.ss, rot: spc.rot });
     }));
     fx.clear(); puddles.clear(); pieces.clear(); ice.clear(); needles.clear();
+    // 前のセッションの指はつかんでいたものを放す
+    pointers.clear(); if (sponge) sponge.held = null;
     hot = new SC.Jug(G.U, 'hot'); cold = new SC.Jug(G.U, 'cold'); cold.ice = 4;
     for (const j of [hot, cold]) { j.px = j.tx = G.W + G.U * 30; j.py = j.ty = -G.U * 30; }
     cold.py = cold.ty = G.H + G.U * 30;
@@ -136,7 +138,7 @@
     resetBg();
     replay.a = 0; guide.a = 0; guide.target = null;
     sessT = 0; touchAmt = 0; lastInput = 0; pourTotal = 0; pourHold = 0; lastDrag = 0;
-    finishing = false; coldTarget = null; hotTarget = null; demoPending = false; doneT = 0; shockCount = 0; spongeKeep = 0;
+    finishing = false; coldTarget = null; hotTarget = null; demoPending = false; doneT = 0; shockCount = 0; spongeKeep = 0; autoCoolT = 0;
     ending = 'plain'; endFxT = 0;
     for (const k in marks) delete marks[k];
     log.length = 0;
@@ -161,7 +163,8 @@
     } else if (s === 'roll') {
       hot.pouring = false; lastDrag = 0;
       Snd.setPour(0);
-      for (const p of pointers.values()) if (p.kind === 'pourjug') p.kind = 'hot';
+      // 注いでいた指はそのまま「転がす指」になる（水差しは自分ですみへ戻る）
+      for (const p of pointers.values()) if (p.kind === 'pourjug') { p.kind = 'none'; p.ax = undefined; }
     } else if (s === 'after') {
       Snd.setPour(0); Snd.setRoll(0);
       enterAfter();
@@ -408,8 +411,11 @@
     if (state === 'after') { p.kind = 'after'; afterDown(p); return; }
     // 道具を先に
     if (sponge.hit(x, y) && !sponge.held) { p.kind = 'sponge'; sponge.held = p; Snd.squish(); return; }
-    if (state === 'roll' && jugHit(hot, x, y) && !heldBy('hot')) { p.kind = 'hot'; hot.mode = 'held'; hotTarget = null; ev('grab:hot'); return; }
-    if (state === 'roll' && jugHit(cold, x, y) && !heldBy('cold')) { p.kind = 'cold'; cold.mode = 'held'; coldTarget = null; ev('grab:cold'); return; }
+    // 水差しが自分で動いている（おてつだい中・もどる途中）ときは、下の羊毛をさわるほうを優先
+    const tuftUnder = () => { const r = nearestTuft(x, y); return r[0] && r[1] < U * 1.5; };
+    const jugOk = (j) => j.settled() || !tuftUnder();
+    if (state === 'roll' && jugHit(hot, x, y) && !heldBy('hot') && jugOk(hot)) { p.kind = 'hot'; hot.mode = 'held'; hotTarget = null; ev('grab:hot'); return; }
+    if (state === 'roll' && jugHit(cold, x, y) && !heldBy('cold') && jugOk(cold)) { p.kind = 'cold'; cold.mode = 'held'; coldTarget = null; ev('grab:cold'); return; }
     if (state === 'roll') {
       const pc = pieces.hit(x, y);
       if (pc && !pc.held) { p.kind = 'piece'; p.piece = pc; pc.held = p; pc.sq = -0.2; Snd.pofu(500); return; }
@@ -485,7 +491,7 @@
     if (t.broken) return;
     const rapid = clock - t.lastPoke < 0.42;
     t.combo = rapid ? t.combo + 1 : 0;
-    t.lastPoke = clock;
+    t.lastPoke = clock; t.touchT = clock;
     lastInput = 0;
     if (t.done && t.res && t.res.kind === 'sheep') { t.squash = 0.6; t.nod = 1; Snd.mee(300 + Math.random() * 60); ev('poke:sheep'); return; }
     needles.add(x, y, t.combo);
@@ -549,6 +555,7 @@
       t.felt = Math.min(1.2, t.felt + gain);
     }
     if (player && w > 0.5) {
+      t.touchT = clock;
       // ごしごし強すぎ ↔ やさしく
       if (sp > U * 85) {
         t.rough = Math.min(1, t.rough + dt * 0.6);
@@ -593,6 +600,7 @@
     t.cold = 0;
     if (res.kind === 'broken') { breakApart(t); return; }
     if (!marks.firstShock) marks.firstShock = sessT;
+    autoCoolT = 0;
     t.res = res;
     t.shock = { t: 0, popped: false, re: !!(re && t.final), res };
     t.shrinkBase = t.sphereR(); t.shrink = 0.0001;
@@ -855,7 +863,7 @@
       if (p.ax === undefined || Math.hypot(p.x - p.ax, p.y - p.ay) > U * 1.3) { p.ax = p.x; p.ay = p.y; p.still = 0; } else p.still += dt;
     }
     for (const t of tufts) t.held = false;
-    for (const p of pointers.values()) if (p.tuft) p.tuft.held = true;
+    for (const p of pointers.values()) if (p.tuft) { p.tuft.held = true; p.tuft.touchT = clock; }
 
     if (state === 'fluff') updateFluff(dt, anyDown);
     else if (state === 'pour') updatePour(dt, anyDown);
@@ -1087,9 +1095,9 @@
     if (!manual && lastInput <= 2.0) hot.pouring = false;
     if (applyHot(dt, manual)) pourTotal += dt;
     // 進み具合
-    const allWet = tufts.every((t) => !live(t) || t.wet > 0.9);
-    if ((stateT > 7.5 || sessT > T.turnBy - T.rollMin - 14) && lastInput > 2) {
-      // 保険（放っておいたとき）：残りを一気に染み込ませる
+    const allWet = tufts.every((t) => !live(t) || t.wet > 0.78);
+    if ((stateT > 7.5 || sessT > T.turnBy - T.rollMin - 14) && (lastInput > 2 || (!p && stateT > 9))) {
+      // 保険（放っておいた・トントンしているだけのとき）：残りを一気に染み込ませる
       for (const t of tufts) {
         if (live(t) && t.wet < 0.97) {
           if (!t.blobs.length) t.blobs.push({ x: 0, y: 0, r: 0.2, wick: 1 });
@@ -1224,28 +1232,37 @@
       rollTuft(t, guide.vx, guide.vy, 0.55, dt, false);
     } else { guide.t = 0; if (anyDown) guide.target = null; }
     // ---- 放っておいたときの自動（いつも少しずつ進む）
-    const idle = lastInput > 2.2;
+    // （トントンしているだけ・こすっていないときも、見本の指といっしょに少しずつ進む）
+    const idle = lastInput > 2.2 || lastDrag > 2.5;
     for (const t of pend) {
       const wk = smooth(0.25, 0.85, t.wet);
-      if (idle) { t.F = Math.min(0.97, t.F + dt * 0.04); if (t.felt < 0.92) t.felt = Math.min(0.92, t.felt + dt * 0.03 * wk); }
+      if (idle && !t.held && stateT > 8) { t.F = Math.min(0.97, t.F + dt * 0.04); if (t.felt < 0.92) t.felt = Math.min(0.92, t.felt + dt * 0.045 * wk); }
       if (finishing) { t.F = Math.min(0.97, t.F + dt * 0.3); if (t.felt < 0.92) t.felt = Math.min(0.92, t.felt + dt * 0.3 * wk); }
       if (stateT > T.rollMax - 10 && t.felt < 0.9) t.felt = Math.min(0.92, t.felt + dt * 0.2);
       // 乾いている羊毛が残っていたら、お湯が手伝う
-      if (!hotTarget && !hp && t.wet < 0.6 && (lastInput > 3 || finishing)) hotTarget = t;
+      // （夢中でさわっている子でも、しばらくしたら触っていない羊毛にはお湯が手伝いに行く）
+      if (!hotTarget && !hp && t.wet < 0.6 && !t.held && (lastInput > 3 || finishing || stateT > 9)) hotTarget = t;
     }
     // ---- 冷たい水差し：さそう・見本・しあげ
     const ready = pend.length > 0 && pend.every((t) => t.felt >= 0.8);
     hintT += dt;
-    if (cold.isParked() && cold.vis > 0.9 && hintT > 2.6 && (ready || stateT > 14) && lastInput > 1.2) { hintT = 0; cold.wig = 1; }
+    if (cold.isParked() && cold.vis > 0.9 && hintT > 2.6 && (ready || stateT > 14) && (lastInput > 1.2 || lastDrag > 2)) { hintT = 0; cold.wig = 1; }
     if (!marks.firstShock && sessT > T.turnBy && !cp && !coldTarget && pend.length) {
       // 最初の「ぎゅっ」は必ず見せる
       demoPending = true;
       let best = null, bf = -1;
-      for (const t of pend) if (!t.held && t.felt > bf) { bf = t.felt; best = t; }
+      for (const t of pend) if (!t.held && t !== hotTarget && t.felt > bf) { bf = t.felt; best = t; }
       coldTarget = best;
       if (best) ev('demo');
     }
     if (marks.firstShock) demoPending = false;
+    // 夢中で別のことをしていても：できあがって、しばらく触っていない玉は冷たい水差しが自分で冷やしにくる
+    autoCoolT += dt;
+    if (!cp && !coldTarget && !finishing && autoCoolT > 4.5 && stateT > 10) {
+      let best = null, bf = marks.firstShock ? 0.85 : 0.75;
+      for (const t of pend) if (!t.held && clock - (t.touchT || 0) > 4 && t !== hotTarget && t.wet >= 0.7 && t.felt >= bf) { bf = t.felt; best = t; }
+      if (best) { coldTarget = best; autoCoolT = 0; ev('auto-cool'); }
+    }
     const wantFinish = (lastInput > 6 && stateT > 9) || (ready && lastInput > 3.5 && stateT > T.rollMin + 2) || stateT > T.rollMax;
     if (!finishing && wantFinish && (pend.length || pieces.list.length)) { finishing = true; ev('finishing'); }
     if (finishing && lastInput < 0.2 && stateT < T.rollMax) finishing = false;

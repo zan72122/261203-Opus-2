@@ -100,6 +100,8 @@
     // すみに置く
     park(bx, by, dir) { this.mode = 'park'; this.parkX = bx; this.parkY = by; this.parkDir = dir; this.pouring = false; }
     isParked() { return this.mode === 'park'; }
+    // すみに置かれて止まっている（もどる途中ではない）
+    settled() { return this.mode === 'park' && Math.hypot(this.tx - this.px, this.ty - this.py) < this.rb * 0.6; }
     update(dt, W, H) {
       this.t += dt;
       if (this.mode === 'park') {
