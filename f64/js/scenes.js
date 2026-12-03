@@ -721,4 +721,13 @@
   }
   F.bt = bt;
 
+  // =========================================================
+  // 見つけた結果（この回のぶん）。余韻の場面で保存し、バッジとして並べる
+  F.disc = { run: [], log: [] };
+  F.discover = function (id) {
+    F.disc.log.push({ id, t: +F.clock.toFixed(2) });
+    if (F.disc.log.length > 400) F.disc.log.shift();
+    if (F.disc.run.indexOf(id) < 0) F.disc.run.push(id);
+  };
+
 })();

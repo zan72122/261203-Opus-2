@@ -44,7 +44,7 @@
   const GNS = 8, GNT = 4; // 溝
   const CW = TW / NT, CH = TH / NS, GCH = TH / GNS;
   // 彫る深さ（芯までの厚み (Rf-rc) に対する割合）: 0 あさい / 1 ふつう / 2 ふかい（芯の白がのぞく）/ 3 ふかすぎ（穴）
-  const DEPTHS = (F.DEPTHS = [0.36, 0.64, 1.07, 1.62]);
+  const DEPTHS = (F.DEPTHS = [0.46, 0.74, 1.07, 1.62]);
   const LSTEP = TW + PAD;
   const GRID = (NS + 1) * (NT + 1);
 
