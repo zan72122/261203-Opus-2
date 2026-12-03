@@ -46,7 +46,9 @@
     return [k, 0, 0, k, lampBX() * (1 - m), C.LY * (1 - k)];
   }
   // 影のぼけ具合（ぼけ幅 ÷ 影の高さ）と大きさ（ふだんの何倍か）
-  function extraR(o) { return o.pup ? 0.022 * F.sstep(0.16, 0.045, lampL() - o.st.z) : 0; }
+  // 電球のすぐそばでは、ガラスのにじみ全体が光源になる＝影がぼやける（人形の大きさに合わせて、どれも「灰色のもや」になる程度）
+  var NEAR = 0.07;
+  function extraR(o) { return o.pup ? 0.04 * o.pup.h * F.sstep(0.16, NEAR, lampL() - o.st.z) : 0; }
   P.extraR = extraR;
   function blurRatio(o) {
     var z = o.st.z, m = Mc(z), k = m / o.Ms;
@@ -152,7 +154,7 @@
     } else st.sx += (st.face - st.sx) * Math.min(1, dt * 6);
     if (!st.rotating) st.rot += angDiff(st.rotT, st.rot) * Math.min(1, dt * 7);
     st.droop += ((st.steaming ? 0.28 * (st.face > 0 ? -1 : 1) : 0) - st.droop) * Math.min(1, dt * 2);
-    var zmax = lampL() - 0.035;
+    var zmax = lampL() - NEAR;
     if (st.z > zmax) st.z = zmax;
     if (st.z < 0.3) st.z = 0.3;
     st.x = F.clamp(st.x, -1.7, 1.7);
@@ -321,7 +323,7 @@
       addFx({ type: 'dots', x: wx, y: wy + 0.08, dur: 2.2 });
       A().oops();
     }
-    addFx({ type: 'badge', id: id, x: wx, y: wy, dur: 1.6, fresh: isNew });
+    addFx({ type: 'badge', id: id, x: wx, y: Math.min(2.0, wy + 0.17), dur: 1.6, fresh: isNew });
   }
 
   function addFx(f) { f.t = -(f.d || 0); fx.push(f); if (fx.length > 160) fx.shift(); }
@@ -339,7 +341,7 @@
     if (S.phase === 'play' && !(fin && fin.kind === 'party')) {
       var n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
       for (var i = 0; i < n; i++) {
-        lamp.wv += (-OM * OM * lamp.wa - 2 * 0.07 * OM * lamp.wv - F.clamp(ax, -12, 12) * 2.6) * h;
+        lamp.wv += (-OM * OM * lamp.wa - 2 * 0.09 * OM * lamp.wv - F.clamp(ax, -12, 12) * 2.6) * h;
         lamp.wa += lamp.wv * h;
       }
       if (lamp.wa > 0.6) { lamp.wa = 0.6; lamp.wv = Math.min(0, lamp.wv); }
@@ -375,9 +377,9 @@
       if (E > 0.012) lampFx.danceT += dt; else lampFx.danceT = Math.max(0, lampFx.danceT - dt * 0.8);
       if (lampFx.danceT > 1.0 && Math.random() < dt * 2) addFx({ type: 'note', x: (Math.random() - 0.5) * 1.6, y: 1.9 + Math.random() * 0.15, dur: 1.6 });
       if (lampFx.danceT > 4 && !lampFx.danceDone) { lampFx.danceDone = true; result('dance', rhythmGrade(), 0, 1.75); }
-      if (lampFx.danceT > 10) startFinale('party', rhythmGrade());
+      if (lampFx.danceT > 8) startFinale('party', rhythmGrade());
       if (lampFx.danceT < 0.3) lampFx.danceDone = false;
-      if (E > 0.2) lampFx.overT += dt; else lampFx.overT = Math.max(0, lampFx.overT - dt * 0.6);
+      if (E > 0.24) lampFx.overT += dt; else lampFx.overT = Math.max(0, lampFx.overT - dt * 0.6);
       if (lampFx.overT > 1.7 || recent >= 8) loosen();
     }
     A().setTempo(danceOn() || (fin && fin.kind === 'party') ? 0.42 : 0.75);
@@ -419,7 +421,7 @@
       return;
     }
     var dir = Math.abs(lamp.wv) > 0.4 ? (lamp.wv > 0 ? 1 : -1) : (lampFx.tapDir = -(lampFx.tapDir || 1));
-    lamp.wv += 1.9 * dir;
+    lamp.wv += 1.5 * dir * Math.max(0.15, 1 - (lampFx.E || 0) / 0.16);
     impulse();
     A().pon();
     lamp.tapT = S.t;
@@ -522,7 +524,7 @@
     if (st.ctl !== 'held') return;
     var w = toWorld(g.px, g.py), m = Mc(st.tz), k = m / o.Ms;
     st.tx = F.clamp((w[0] - lampBX() * (1 - m)) / k + g.offX, -1.65, 1.65);
-    var dwy = -dpy / K.vA(0), zmax = lampL() - 0.035, zRate = (zmax - o.z) / (0.34 * K.H());
+    var dwy = -dpy / K.vA(0), zmax = lampL() - NEAR, zRate = (zmax - o.z) / (0.34 * K.H());
     if (dwy > 0) {
       if (st.tz > o.z + 1e-4) st.tz = Math.max(o.z, st.tz - -dpy * zRate);
       else st.tl = Math.min(1.25, st.tl + dwy / k);
@@ -555,7 +557,7 @@
       if (!g.moved && dur < 0.45 && st.ctl === 'link') { st.wig = 0.3; rootOf(o).st.wig = -0.15; A().pop(1.4); hopGroup(rootOf(o)); }
       return;
     }
-    if (g.rot) { finishRotate(o, st); return; }
+    if (g.rot) { g.rot = false; finishRotate(o, st); return; }
     if (st.ctl === 'fall') { if (!g.moved && dur < 0.6) standUp(o, st); return; }
     if (!g.moved && dur < 0.42) { tapPup(o, st, g); return; }
     if (st.ctl === 'held') {
@@ -585,7 +587,7 @@
       return;
     }
     // ぼやけた影：とんとん叩くと一歩ずつ下がってピントが合う
-    if (blurRatio(o) > 0.28) {
+    if (blurRatio(o) > 0.22) {
       st.z = Math.max(o.z, st.z - 0.06);
       A().chime(Math.round(8 - 8 * Math.min(1, blurRatio(o))), 0.06);
       st.wig = 0.2;
@@ -708,22 +710,22 @@
       var o = pups[i], st = o.st;
       if (st.ctl === 'link') continue;
       var br = blurRatio(o), sr = sizeRatio(o), c;
-      if (br > 0.42) {
+      if (br > 0.26) {
         st.blobT += dt;
         if (st.blobT > 0.6 && !st.blobbed) { st.blobbed = true; c = shadowTop(o); result('blob', 0, F.clamp(c[0], -1, 1), Math.min(c[1], 1.9)); }
       } else {
         st.blobT = 0;
-        if (st.blobbed && br < 0.14) { st.blobbed = false; fixedFx(o); A().chime(9, 0.09); }
+        if (st.blobbed && br < 0.16) { st.blobbed = false; fixedFx(o); A().chime(9, 0.09); }
       }
-      if (sr > 1.55 && br < 0.33 && !st.blobbed) {
+      if (sr > 1.55 && br < 0.24 && !st.blobbed) {
         st.giantT += dt;
         if (st.giantT > 1.0 && !st.giantDone) {
           st.giantDone = true; c = shadowTop(o);
-          result('giant', br < 0.1 ? 3 : br < 0.2 ? 2 : 1, F.clamp(c[0], -1, 1), Math.min(c[1], 1.9));
+          result('giant', br < 0.14 ? 3 : br < 0.19 ? 2 : 1, F.clamp(c[0], -1, 1), Math.min(c[1], 1.9));
         }
       } else if (sr < 1.3) { st.giantT = 0; st.giantDone = false; }
       var near = lampL() - st.z;
-      if (near < 0.08) st.heat += dt / 2.4; else st.heat -= dt / (st.ctl === 'held' ? 9 : 7);
+      if (near < NEAR + 0.015) st.heat += dt / 2.4; else st.heat -= dt / (st.ctl === 'held' ? 9 : 7);
       st.heat = F.clamp(st.heat, 0, 1.3);
       if (st.heat >= 1 && !st.steaming) { st.steaming = true; c = shadowTop(o); result('steam', 0, F.clamp(c[0], -1, 1), Math.min(c[1], 1.9)); }
       if (st.steaming && st.heat < 0.2) { st.steaming = false; fixedFx(o); }
@@ -811,7 +813,7 @@
       result('peek', 2, c[0], c[1] + 0.3);
       return;
     }
-    if (blurRatio(walker) > 0.3) return;
+    if (blurRatio(walker) > 0.22) return;
     var ride = walker !== ch, hug = PK.rabbit.st.ctl === 'link' && rootOf(PK.rabbit) === walker;
     var sp = walker.st.relSpeed || 0;
     var grade = sp < 0.6 ? 3 : sp < 1.4 ? 2 : 1;

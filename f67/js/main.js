@@ -232,7 +232,7 @@
       g.rect(0, 0, LW, ytb);
       g.clip();
       g.globalCompositeOperation = 'multiply';
-      if (!DBG.noShadow) for (i = 0; i < scene.length; i++) if (scene[i].st.vis !== false) shadowObj(scene[i]);
+      if (!DBG.noShadow) for (i = 0; i < scene.length; i++) if (scene[i].st.vis !== false && (!DBG.only || DBG.only === scene[i].id)) shadowObj(scene[i]);
       g.restore();
       // 机の上の光
       g.save();
@@ -772,6 +772,9 @@
       ctx.getImageData(0, 0, 1, 1);
       return (performance.now() - t0) / n;
     },
+    scrURL: function () { return scr.toDataURL(); },
+    lightURL: function () { return light.toDataURL(); },
+    lightAt: function (px, py) { var d = lctx.getImageData(Math.round(px * LBS), Math.round(py * LBS), 1, 1).data; return [d[0], d[1], d[2]]; },
     info: function () { return { W: W, H: H, LW: LW, LH: LH, q: qLevel, pxScale: pxScale }; },
     quality: function (q) { qLevel = q; layout(); }
   };
