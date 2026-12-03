@@ -106,7 +106,7 @@
       L.spots = [[0.12, 0.97, 0.4], [0.93, 0.08, -0.35], [0.95, 0.99, 0.3], [0.05, 0.3, -0.45], [0.55, 1.0, -0.15]];
     }
     L.fan.ang = Math.atan2(L.cy - L.fan.y, L.cx - L.fan.x);
-    L.skimLen = R * 1.0; L.skimW = R * 0.095;
+    L.skimLen = R * 1.0; L.skimW = R * 0.12;
 
     // 物干し (壁) のスロット。上の帯は見つけた印を並べる板
     const cols = L.land ? 3 : 2, rows = L.land ? 2 : 3;
@@ -588,7 +588,7 @@
   }
   // 水面の絵の具の量 (広がりにくさ・沈む目安)。水面全体を覆った色は 1
   function inkLoad() { let s = baseInk ? 1 : 0; for (const p of polys) s += p.a || 0; return s; }
-  const SINK_LOAD = 1.5;
+  const SINK_LOAD = 0.82;
 
   // ---------------------------------------------------------------- 濁り (模様が崩れて混ざった所)
   // 水面を 48x48 の升目で持ち、色と濃さを覚える。描く時はなめらかに拡大する。
@@ -822,7 +822,7 @@
   // 分岐のための状態
   const waves = [], winds = [], windFx = [], sinking = [], clouds = [], puddles = [], splashes = [], scattered = [], sparks = [], recentDrops = [], knockFx = [];
   const agit = new Float32Array(144);
-  let knockE = 0, lastKnockT = -9, fanE = 0, lastFanT = -9, shakeT0 = -9, shakeDur = 0, shakeAmp = 0, lastScrubMud = 0, lastSinkT = -99;
+  let multiT = -9, knockE = 0, lastKnockT = -9, fanE = 0, lastFanT = -9, shakeT0 = -9, shakeDur = 0, shakeAmp = 0, lastScrubMud = 0, lastSinkT = -99;
   const fan = { sw: 0, sv: 0, lift: 0, hold: null, holdT0: 0, nextPuff: 0 };
   let skim = { mode: 'rest', x: 0, y: 0, ang: 0, len: 100, t0: -9, dirt: [], amt: 0, gx: 0, gy: 0, vx: 0, vy: 0 };
   const boxBalls = [];
@@ -880,7 +880,7 @@
     // 一度にたくさんの色 (3 本指以上で同時に) → 混ざって濁った色に
     recentDrops.push(d);
     while (recentDrops.length && now - recentDrops[0].t0 > 0.22) recentDrops.shift();
-    if (recentDrops.length >= 3 && !over) {
+    if (recentDrops.length >= 3 && !over && now - multiT < 0.6) {
       const mp = mixPaints(recentDrops.map(q => q.paint0));
       if (mp.mix >= 3) {
         for (const q of recentDrops) {
@@ -1026,11 +1026,15 @@
     const [nx, ny] = toN(x, y), r = Math.hypot(nx, ny);
     if (r < 1.02) {
       cap();
+      // 3 本以上の指で同時に (手のひらでばん) → 色がいっぺんに落ちて混ざる
+      let fingers = 1; for (const q of ptrs.values()) if (q.mode === 'pending' || q.mode === 'drop' || q.mode === 'stroke') fingers++;
+      if (fingers >= 3) multiT = now;
       ptrs.set(id, { mode: 'pending', t0: now, sx: x, sy: y, x: nx, y: ny, lx: nx, ly: ny, vx: 0, vy: 0, lt: performance.now() / 1000, acc: 0, drop: null, len: 0, turn: 0, la: null });
       if (roundStart === null) roundStart = now;
       return;
     }
-    if (r < 1.25) { knock(Math.atan2(ny, nx)); return; }
+    // ふちをトンと叩く (指を離した時)。ふちから水へなぞり始めたら、かき混ぜになる
+    if (r < 1.25) { cap(); ptrs.set(id, { mode: 'rim', t0: now, sx: x, sy: y, ang: Math.atan2(ny, nx) }); if (roundStart === null) roundStart = now; return; }
     if (hitStack(x, y)) { cap(); ptrs.set(id, { mode: 'stack', sx: x, sy: y, t0: now }); }
   }
   function onMove(e) {
@@ -1054,6 +1058,13 @@
       case 'wipe': moveWipe(p, x, y); break;
       case 'skim': moveSkim(p, x, y, t); break;
       case 'stack': if (Math.hypot(x - p.sx, y - p.sy) > 14) startCarry(p, x, y, t); break;
+      case 'rim': {
+        const [nx, ny] = toN(x, y);
+        if (Math.hypot(x - p.sx, y - p.sy) > 14 && Math.hypot(nx, ny) < 1) {
+          Object.assign(p, { mode: 'stroke', sx: x, sy: y, x: nx, y: ny, lx: nx, ly: ny, vx: 0, vy: 0, lt: t, acc: 0, drop: null, len: 0, turn: 0, la: null });
+        }
+        break;
+      }
       case 'carry': moveCarry(p, x, y, t); break;
       case 'paper': movePaper(p, x, y, t); break;
     }
@@ -1116,6 +1127,7 @@
         if (p.len > 0.9 && Math.abs(p.turn) < 1.6) round.comb++;
         break;
       }
+      case 'rim': if (!cancel && now - p.t0 < 0.8) knock(p.ang); break;
       case 'wipe': endWipe(p, cancel); break;
       case 'fan': fan.hold = null; break;
       case 'skim': skimRelease(); break;
@@ -1230,7 +1242,7 @@
     for (let i = 0; i < 3; i++) { const o = (i - 1) * 0.3 + (Math.random() - 0.5) * 0.1; addRipple(ex * 0.8 + px * o, ey * 0.8 + py * o, 0.07 + 0.03 * s, 0.7, 0.35); }
     sPuff(s);
     note('puff');
-    if (fanE >= 4.6) { gale(); fanE = 2.4; }
+    if (fanE >= 3.6) { gale(); fanE = 1.6; }
   }
   function applyWind(w) {
     const age = now - w.t0;
@@ -2440,15 +2452,24 @@
     ctx.scale(sx, sy);
     // 影
     ctx.fillStyle = `rgba(0,0,0,${0.22 + z * 0.1})`; ctx.fillRect(-len / 2 + 3 + z * 8, -w / 2 + 4 + z * 10, len, w);
-    // 新聞紙のような薄い紙
-    ctx.fillStyle = '#e8e3d6'; ctx.fillRect(-len / 2, -w / 2, len, w);
-    ctx.fillStyle = 'rgba(90,85,75,0.22)';
-    for (let i = 0; i < 18; i++) { const x = -len / 2 + len * (i + 0.5) / 18; ctx.fillRect(x - len * 0.018, -w * 0.3, len * 0.03, w * 0.08); ctx.fillRect(x - len * 0.02, w * 0.05, len * 0.034, w * 0.07); }
+    // 細長い和紙 (ふちがふわっと破れた紙。端が少しめくれている)
+    const edge = (sgn) => { for (let i = 0; i <= 24; i++) { const x = -len / 2 + len * i / 24, yy = sgn * (w / 2 + Math.sin(i * 2.3 + sgn) * w * 0.035 + Math.sin(i * 5.1) * w * 0.02); i ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); } };
+    const strip = () => { ctx.beginPath(); edge(-1); for (let i = 24; i >= 0; i--) { const x = -len / 2 + len * i / 24, yy = w / 2 + Math.sin(i * 1.9 + 2) * w * 0.035 + Math.cos(i * 4.3) * w * 0.02; ctx.lineTo(x, yy); } ctx.closePath(); };
+    let gr = ctx.createLinearGradient(0, -w / 2, 0, w / 2);
+    gr.addColorStop(0, '#fbf7ec'); gr.addColorStop(0.55, '#f1ead8'); gr.addColorStop(1, '#ddd3bc');
+    strip(); ctx.fillStyle = gr; ctx.fill();
+    ctx.save(); strip(); ctx.clip();
+    ctx.strokeStyle = 'rgba(150,135,105,0.28)'; ctx.lineWidth = 1;
+    for (let i = 0; i < 9; i++) { const x = -len / 2 + len * ((i * 0.37) % 1), y0 = (((i * 0.61) % 1) - 0.5) * w * 0.7; ctx.beginPath(); ctx.moveTo(x, y0); ctx.quadraticCurveTo(x + len * 0.03, y0 + w * 0.2, x + len * 0.06, y0 - w * 0.05); ctx.stroke(); }
     for (const d of skim.dirt) {
       const a = Math.min(0.85, 0.25 + d.w * 0.02), x = (d.x - 0.5) * len * 0.9, rw = len * (0.08 + Math.min(0.2, d.w * 0.004));
-      ctx.fillStyle = rgb(d.c, a); ctx.beginPath(); ctx.ellipse(x, (d.y - 0.5) * w * 0.4, rw, w * 0.42, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = rgb(d.c, a); ctx.beginPath(); ctx.ellipse(x, (d.y - 0.5) * w * 0.4, rw, w * 0.5, 0, 0, TAU); ctx.fill();
     }
-    ctx.strokeStyle = 'rgba(120,110,90,0.5)'; ctx.lineWidth = 1; ctx.strokeRect(-len / 2, -w / 2, len, w);
+    ctx.restore();
+    // めくれた端
+    ctx.fillStyle = 'rgba(255,253,245,0.95)'; ctx.beginPath(); ctx.moveTo(len / 2 - w * 1.1, -w / 2); ctx.lineTo(len / 2, -w / 2); ctx.lineTo(len / 2 - w * 0.2, w * 0.25); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(140,125,95,0.35)'; ctx.beginPath(); ctx.moveTo(len / 2 - w * 1.1, -w / 2); ctx.lineTo(len / 2 - w * 0.2, w * 0.25); ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(140,125,95,0.3)'; strip(); ctx.stroke();
     ctx.restore();
   }
   function drawBall(x, y, r, dirt, rot) {
@@ -2651,7 +2672,7 @@
   function startFall(h) {
     const g = hungGeom(h.th), top = hungTop(h);
     const r0 = h.dang * 0.5;
-    h.fall = { ph: 'fall', t0: now, x0: h.x, x: h.x, y: top + g.cy, vy: 0, rot: r0, r0, p: Math.random() * TAU, floorY: L.H * 0.955 - g.dh * 0.22, rest: (Math.random() - 0.5) * 0.3 };
+    h.fall = { ph: 'fall', t0: now, x0: h.x, x: h.x, y: top + g.cy, vy: 0, rot: r0, r0, p: Math.random() * TAU, floorY: L.H * 0.955 - g.dh * 0.45, rest: (Math.random() - 0.5) * 0.3 };
     sFlutter(); note('fall');
   }
   function inBB(b, x, y) { return b && x > b.x0 - 10 && x < b.x1 + 10 && y > b.y0 - 10 && y < b.y1 + 10; }

@@ -111,8 +111,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await log('heavy', { perf: await perf() });
     // 5) 紙をのせて持ち上げる
     await resetPerf();
-    const sx = land ? cx - R * 1.2 - 40 : W * 0.36, sy = land ? cy + R * 0.12 : cy - R * 1.2 - 40;
-    await page.mouse.click(Math.max(10, sx), Math.max(10, sy));
+    // 紙の束をタップ (見えている所)
+    const gs = (await page.evaluate(() => window.__f55.geo())).stack;
+    const sx = land ? Math.max(60, gs.x + R * 0.5) : gs.x, sy = land ? gs.y : Math.max(60, gs.y + R * 0.3);
+    await page.mouse.click(sx, sy);
     await sleep(500); await shot('07_paper_fly');
     await sleep(1100); await shot('08_paper_lay');
     await sleep(1200); await shot('09_paper_soak');
