@@ -581,8 +581,8 @@ function spillToDish(vol){
 }
 function dishStep(dt){
   if (dwTot<=1e-4){ if (dwTot!==0){ dwH.fill(0); for (let d=0;d<3;d++) dwC[d].fill(0); dwTot=0; dwDirty=true; } bath=false; return; }
-  const HOLD=4*DWA, k=Math.min(0.24, dt*6);
-  for (let pass=0;pass<2;pass++){
+  const HOLD=(dwTot>0.3?0.6:3.0)*DWA, k=Math.min(0.24, dt*8);
+  for (let pass=0;pass<3;pass++){
     for (let iy=0;iy<DWN;iy++) for (let ix=0;ix<DWN;ix++){
       const i=iy*DWN+ix; if (!dwM[i]) continue;
       for (const n of [ix+1<DWN?i+1:-1, iy+1<DWN?i+DWN:-1]){
@@ -599,9 +599,17 @@ function dishStep(dt){
       }
     }
   }
+  // 色は水の中でゆっくり混ざる
+  if (dwTot>0.2){
+    const kd=Math.min(0.2,dt*1.5);
+    for (let iy=0;iy<DWN;iy++) for (let ix=0;ix+1<DWN;ix++){ const i=iy*DWN+ix, n=i+1; if (!dwM[i]||!dwM[n]||dwH[i]<1e-4||dwH[n]<1e-4) continue;
+      for (let d=0;d<3;d++){ const ci=dwC[d][i]/dwH[i], cn=dwC[d][n]/dwH[n], f=(ci-cn)*kd*Math.min(dwH[i],dwH[n]); dwC[d][i]-=f; dwC[d][n]+=f; } }
+    for (let iy=0;iy+1<DWN;iy++) for (let ix=0;ix<DWN;ix++){ const i=iy*DWN+ix, n=i+DWN; if (!dwM[i]||!dwM[n]||dwH[i]<1e-4||dwH[n]<1e-4) continue;
+      for (let d=0;d<3;d++){ const ci=dwC[d][i]/dwH[i], cn=dwC[d][n]/dwH[n], f=(ci-cn)*kd*Math.min(dwH[i],dwH[n]); dwC[d][i]-=f; dwC[d][n]+=f; } }
+  }
   // 少しの水はゆっくり乾く
   let s=0;
-  const ev = dwTot<0.4 ? Math.exp(-0.035*dt) : 1;
+  const ev = dwTot<0.6 ? Math.exp(-0.05*dt) : 1;
   for (let i=0;i<dwH.length;i++){ if (ev<1) dwH[i]*=ev; s+=dwH[i]; }
   dwTot=s; if (dwTot<0.004){ dwH.fill(0); for (let d=0;d<3;d++) dwC[d].fill(0); dwTot=0; }
   bath = dwTot>BATH;
@@ -611,10 +619,10 @@ function renderDish(){
   const d=dwImg.data; let mxa=0;
   for (let i=0;i<DWN*DWN;i++){
     const h=dwH[i], dep=h/DWA;
-    const a=clamp(dep/5,0,1);
+    const a=clamp(dep/2.2,0,1);
     if (a<0.01){ d[i*4+3]=0; continue; }
     const iv=1/(h+1e-6);
-    const c0=dwC[0][i]*iv*1.6, c1=dwC[1][i]*iv*1.6, c2=dwC[2][i]*iv*1.6;
+    const c0=Math.min(3,dwC[0][i]*iv*4), c1=Math.min(3,dwC[1][i]*iv*4), c2=Math.min(3,dwC[2][i]*iv*4);
     const ar=c0*KA[0][0]+c1*KA[1][0]+c2*KA[2][0], ag=c0*KA[0][1]+c1*KA[1][1]+c2*KA[2][1], ab=c0*KA[0][2]+c1*KA[1][2]+c2*KA[2][2];
     d[i*4]=200*Math.exp(-ar); d[i*4+1]=222*Math.exp(-ag); d[i*4+2]=238*Math.exp(-ab);
     d[i*4+3]=255*(0.18+0.42*a)*Math.min(1,a*3);
@@ -627,7 +635,7 @@ function dishWipe(x,y,rad,dt){
   let got=0; const gd=[0,0,0];
   const ix0=clamp(Math.floor((x-rad-DW0)/DWS),0,DWN-1), ix1=clamp(Math.floor((x+rad-DW0)/DWS),0,DWN-1);
   const iy0=clamp(Math.floor((y-rad-DW0)/DWS),0,DWN-1), iy1=clamp(Math.floor((y+rad-DW0)/DWS),0,DWN-1);
-  const fr=Math.min(1,dt*7);
+  const fr=Math.min(1,dt*10);
   for (let iy=iy0;iy<=iy1;iy++) for (let ix=ix0;ix<=ix1;ix++){
     const cxx=DW0+(ix+0.5)*DWS, cyy=DW0+(iy+0.5)*DWS; if (Math.hypot(cxx-x,cyy-y)>rad) continue;
     const i=iy*DWN+ix; const t=dwH[i]*fr; if (t<=0) continue;
@@ -1041,7 +1049,9 @@ function updateDropper(dt){
   const usable = (state==='ready'||state==='water') && penActive<0 && flipT===0 && flip<0.01 && cup.state==='rest' && !(fan.state==='auto'||fan.state==='held');
   const present = dp.mode!=='drop' || dp.queue.length>0 || dp.busy || usable;
   const tipY0 = dp.sy;
-  dp.targetDy = present ? 0 : -(tipY0+1.5*R);
+  // ペンを持っている間は少し上で待つ（スポイトをさわるとペンを置いて水が出る）
+  const parked = !present && penActive>=0 && (state==='ready'||state==='water');
+  dp.targetDy = present ? 0 : parked ? -0.32*R : -(tipY0+1.5*R);
   if (dp.mode==='drop'){
     if (!dp.busy && dp.queue.length){
       const q=dp.queue[0], P=proj(q.tx,q.ty,0); dp.gx=P[0]; dp.gy=P[1]-GAP*R;
@@ -1199,7 +1209,7 @@ function updateCup(dt){
     if (cup.tilt<=0) cup.mv=Math.max(0,cup.mv-dt/0.4);
     if (cup.mv<=0){ cup.state='rest'; bgDirty=true; }
   }
-  const rate = cup.state==='pour' ? 1.25*Math.max(0,cup.tilt-0.3) : (cup.tilt>0.3?1.25*(cup.tilt-0.3):0);
+  const rate = cup.tilt>0.25 ? 2.6*(cup.tilt-0.25) : 0;
   cup.rate=rate;
   if (rate>0 && cup.mv>0.95){
     const v=rate*dt;
@@ -1269,7 +1279,7 @@ function updateSponge(dt){
   if (sponge.state==='held'){
     const pc=toPaper(sponge.x,sponge.y);
     if (pc.x*pc.x+pc.y*pc.y<DISH_R*DISH_R){
-      const [got,gd]=dishWipe(pc.x,pc.y,0.22,dt);
+      const [got,gd]=dishWipe(pc.x,pc.y,0.30,dt);
       if (got>0){ sponge.wet=Math.min(1,sponge.wet+got*1.2); for (let d=0;d<3;d++) sponge.dye[d]+=gd[d]; sponge.sq=1;
         if (T-sponge.lastSnd>0.12){ sWipe(); sponge.lastSnd=T; } }
       // 濡れた紙をおさえると水を吸う（広がりが止まる）＋色が少し抜ける
@@ -1306,7 +1316,12 @@ function liftDye(x,y,rad,dt){
 /* ---------------- 入力 ---------------- */
 const ptrs=new Map();
 let viewer=null;
+function dropperHit(x,y){
+  const [tx,ty]=dropperTip(); if (ty<-0.2*R) return false;
+  return Math.abs(x-tx)<0.11*R && y<ty+0.02*R && y>ty-1.0*R;
+}
 function hitTest(x,y){
+  if (penActive>=0 && dropperHit(x,y)) return {t:'dropper'};
   if (Lo.slots){ for (let i=0;i<Lo.slots.length;i++){ const s=Lo.slots[i]; if (Math.hypot(x-s.x,(y-s.y)/TILT)<s.r*1.1) return {t:'slot',i}; } }
   const tr=Lo.tray;
   if (Math.abs(x-tr.x)<tr.w/2 && Math.abs(y-tr.y)<tr.h/2){
@@ -1331,6 +1346,7 @@ function toolDown(hit,p){
     case 'fan':
       p.kind='fan'; p.fanT=T; fan.px=p.x; fan.py=p.y; break;
     case 'sponge': p.kind='sponge'; sponge.state='held'; sponge.x=p.x; sponge.y=p.y; putPenBack(); bgDirty=true; break;
+    case 'dropper': { putPenBack(); const h=homeTarget(); p.kind='drop'; p.pc={x:h[0],y:h[1]}; p.onP=true; p.onD=true; p.lastStream=T; requestDrop(p.pc,true,true,true,false); break; }
     case 'slot': { const t=TYPES[hit.i]; if (coll[t]&&coll[t].img){ viewer={i:hit.i, t:0}; sClick(); } else { slotHint[hit.i]=0.6; sBoing(); } break; }
   }
 }
@@ -1408,10 +1424,10 @@ function classify(){
   q=clamp(q,1,3);
   let type;
   if (lostFrac>0.38 || (m.flooded && lostFrac>0.22)) { type='flood'; q=0; }
-  else if (m.perm>1.2) type='magic';
-  else if (m.bleed>0.8) type='bleed';
+  else if (m.perm>2.0) type='magic';
+  else if (m.bleed>2.0) type='bleed';
   else if (m.rewet>0) type='double';
-  else if (m.mix>0.8) type='mix';
+  else if (m.mix>2.0) type='mix';
   else if (m.pens.size>=3) type='rainbow';
   else if (m.colorPen) type='hidden';
   else if (shape==='strip') type='ladder';
@@ -1508,7 +1524,7 @@ function update(dt){
       const h=homeTarget(); dp.queue.push({tx:h[0],ty:h[1],glass:false,user:false,stream:false}); lastAuto=T;
     }
   }
-  if (penActive>=0 && !penSt.draw && T-penSt.idleT>5) putPenBack();
+  if (penActive>=0 && !penSt.draw && T-penSt.idleT>2.6) putPenBack();
   // ペンを止めて押しつづけるとにじんでインクがたまる
   if (penActive>=0 && penSt.draw && penSt.last){ penSt.dwellT+=dt; if (penSt.dwellT>0.18){ stampPen(penSt.last.x,penSt.last.y,0.9*dt*4,0.024+Math.min(0.02,penSt.dwellT*0.006)); } }
   updateDropper(dt);
@@ -1811,13 +1827,13 @@ function drawSheen(){
 }
 function drawSheet(){
   if (sheetVis<0.02 || !srcSet) return;
-  ctx.save(); shapePath(ctx,shape); ctx.clip();
-  const rr=Math.max(0.05,Math.min(2.2,sheetR));
+  ctx.save(); frontPath(2); ctx.clip();
+  const rr=Math.max(0.3,Math.min(2.2,sheetR));
   const g=ctx.createRadialGradient(SX,SY,0,SX,SY,rr);
-  g.addColorStop(0,`rgba(170,200,225,${0.22*sheetVis})`); g.addColorStop(0.85,`rgba(150,185,215,${0.20*sheetVis})`); g.addColorStop(1,`rgba(120,160,195,0)`);
-  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(SX,SY,rr,0,TAU); ctx.fill();
-  ctx.lineWidth=0.006; ctx.strokeStyle=`rgba(255,255,255,${0.5*sheetVis})`;
-  for (let k=0;k<3;k++){ const ph=(T*0.8+k/3)%1; ctx.beginPath(); ctx.arc(SX,SY,rr*(0.3+0.7*ph),0,TAU); ctx.globalAlpha=(1-ph); ctx.stroke(); }
+  g.addColorStop(0,`rgba(165,195,222,${0.16*sheetVis})`); g.addColorStop(0.7,`rgba(150,185,215,${0.10*sheetVis})`); g.addColorStop(1,`rgba(150,185,215,0)`);
+  ctx.fillStyle=g; ctx.fillRect(-1.2,-1.2,2.4,2.4);
+  ctx.lineWidth=0.005;
+  for (let k=0;k<3;k++){ const ph=(T*0.7+k/3)%1; ctx.beginPath(); ctx.arc(SX,SY,0.08+rr*0.6*ph,0,TAU); ctx.strokeStyle=`rgba(255,255,255,${0.35*sheetVis*(1-ph)})`; ctx.stroke(); }
   ctx.restore();
 }
 function drawPool(){
@@ -2032,7 +2048,7 @@ function drawCupTop(){
   if (cup.state!=='rest'){
     const geo=cupGeom();
     if (cup.rate>0 && cup.mv>0.9){
-      const lip=cupLip(geo), P=proj(cup.tx,cup.ty,0), wd=(0.012+0.03*Math.min(1,cup.rate))*R;
+      const lip=cupLip(geo), P=proj(cup.tx,cup.ty,0), wd=(0.012+0.022*Math.min(1,cup.rate))*R;
       g.save(); g.beginPath(); g.moveTo(lip[0]-wd*0.5,lip[1]);
       g.quadraticCurveTo(lip[0]-0.06*R,lip[1]+0.1*R,P[0]-wd*0.4,P[1]);
       g.lineTo(P[0]+wd*0.4,P[1]); g.quadraticCurveTo(lip[0]-0.02*R,lip[1]+0.1*R,lip[0]+wd*0.5,lip[1]); g.closePath();
