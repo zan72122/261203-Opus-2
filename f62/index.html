@@ -174,6 +174,23 @@ clouds.forEach(placeCloud);
   }
 })();
 
+// さざ波（横に流れる2枚を重ねてきらめかせる）
+function makeWave(seed) {
+  const r = rng(seed), h = QY - HZ, cvs = mk(SW, h), c = cvs.getContext('2d');
+  for (let i = 0; i < 460; i++) {
+    const y = 2 + Math.pow(r(), 1.25) * (h - 3);
+    const d = y / h;
+    const l = 2 + d * 15 * (0.4 + r());
+    const x = r() * SW;
+    c.fillStyle = r() < 0.55 ? rgba(255, 255, 255, 0.08 + 0.12 * r()) : rgba(8, 35, 70, 0.08 + 0.1 * r());
+    const th = d < 0.15 ? 0.7 : 0.8 + d * 1.1;
+    c.fillRect(x, y, l, th);
+    if (x + l > SW) c.fillRect(x - SW, y, l, th);
+  }
+  return cvs;
+}
+const WAVE1 = makeWave(31), WAVE2 = makeWave(57);
+
 function drawLighthouse(c, x, base, s, col) {
   c.save(); c.translate(x, base); c.scale(s, s);
   const g = c.createLinearGradient(-8, 0, 8, 0);
@@ -209,6 +226,12 @@ function drawLighthouse(c, x, base, s, col) {
   c.fillStyle = 'rgba(255,255,255,0.4)';
   for (let x = 0; x < x1 + 4; x += 6) { c.beginPath(); c.ellipse(x + R() * 4, BWY + 8.5, 2 + R() * 3, 0.7, 0, 0, TAU); c.fill(); }
   drawLighthouse(c, x1 - 10, BWY - 3, 1, '#c8312d');
+  // 灯台の映り込み（防波堤の手前の水面）
+  for (let i = 0; i < 12; i++) {
+    const y = BWY + 10 + i * 2.1, w = 9 - i * 0.35 + R() * 2;
+    c.fillStyle = (i % 5 < 2) ? rgba(200, 60, 55, 0.3 - i * 0.02) : rgba(250, 248, 240, 0.32 - i * 0.022);
+    c.fillRect(x1 - 10 - w / 2 + (R() - 0.5) * 2, y, w, 1.2);
+  }
   // 右の突堤＋小さな灯台（緑）
   const x2 = 432, y2 = BWY + 10;
   for (let x = x2 - 4; x < SW + 6; x += 4) {
@@ -432,6 +455,7 @@ function updateScene(dt, t) {
     if (cl.x > SW + 6) { cl.x = -cl.img.width - R() * 60; placeCloud(cl); }
   }
   for (const b of boats) {
+    if (b.poke) b.poke = Math.max(0, b.poke - dt * 0.7);
     b.x += b.v * dt;
     const m = b.type === 'ferry' || b.type === 'cargo' ? 90 : 40;
     if (b.v > 0 && b.x > SW + m) b.x = -m;
@@ -464,7 +488,7 @@ function updateScene(dt, t) {
   for (let i = tgulls.length - 1; i >= 0; i--) {
     const g = tgulls[i];
     g.life += dt; g.x += g.vx * dt; g.y += g.vy * dt + Math.sin(g.life * 2 + g.ph) * 6 * dt;
-    g.vy -= 2.5 * dt;
+    g.vy *= (1 - 0.3 * dt);
     if (g.x < -40 || g.x > SW + 40 || g.y < -40 || g.life > 16) tgulls.splice(i, 1);
   }
 }
@@ -483,8 +507,11 @@ function drawBoat(c, b, t) {
   const dir = b.v >= 0 ? 1 : -1;
   const bob = Math.sin(t * 1.4 + b.ph) * 0.5;
   c.save(); c.translate(b.x, b.y + bob); c.scale(dir * b.s, b.s);
+  const pk = b.poke || 0;
+  if (pk > 0) c.rotate(Math.sin(t * 14) * 0.05 * pk);
   if (b.type === 'ferry') {
     boatShadowLine(c, 30); wake(c, -29, 46, 0.55);
+    c.fillStyle = 'rgba(255,255,255,0.14)'; c.fillRect(-24, 2.6, 44, 3); c.fillStyle = 'rgba(210,63,54,0.12)'; c.fillRect(-9, 5.6, 6, 3);
     c.fillStyle = '#24344f';
     c.beginPath(); c.moveTo(-31, -8); c.lineTo(32, -8); c.lineTo(28, 0); c.lineTo(-29, 0); c.closePath(); c.fill();
     c.fillStyle = '#c63b33'; c.fillRect(-31, -8, 63, 1.4);
@@ -509,6 +536,7 @@ function drawBoat(c, b, t) {
     const heel = Math.sin(t * 0.9 + b.ph) * 0.06;
     c.rotate(heel);
     boatShadowLine(c, 9); wake(c, -9, 14, 0.4);
+    c.fillStyle = 'rgba(255,255,255,0.13)'; c.fillRect(-8, 2.6, 16, 5);
     c.fillStyle = b.hull;
     c.beginPath(); c.moveTo(-9, -2.6); c.lineTo(10, -2.6); c.lineTo(6.5, 1); c.lineTo(-7.5, 1); c.closePath(); c.fill();
     c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(-8.5, -0.4, 16, 1.2);
@@ -581,6 +609,13 @@ function drawScene(t) {
   c.drawImage(L_sky, 0, 0);
   for (const cl of clouds) c.drawImage(cl.img, cl.x, cl.y);
   c.drawImage(L_mid, 0, 0);
+  {
+    const o1 = (t * 2.6) % SW, o2 = SW - ((t * 1.7) % SW);
+    c.globalAlpha = 0.6;
+    c.drawImage(WAVE1, o1, HZ); c.drawImage(WAVE1, o1 - SW, HZ);
+    c.drawImage(WAVE2, o2, HZ); c.drawImage(WAVE2, o2 - SW, HZ);
+    c.globalAlpha = 1;
+  }
   for (const g of glints) {
     const b = Math.sin(t * g.sp + g.ph);
     if (b < 0.5) continue;
@@ -746,7 +781,7 @@ function fillPoly(pp, style) { ctx.fillStyle = style; ctx.beginPath(); tracePoly
 const W2 = RW / 2;
 const FACES = [
   { k: 'floor', n: [0, 1, 0], p: [0, 0, 0], v: [[-W2, 0, 0], [W2, 0, 0], [W2, 0, RL], [-W2, 0, RL]], base: [10, 8, 7], spill: [92, 132, 188], e: [0, 0, RL], g: [0, 0, RL - 3.4] },
-  { k: 'ceil', n: [0, -1, 0], p: [0, RH, 0], v: [[-W2, RH, 0], [-W2, RH, RL], [W2, RH, RL], [W2, RH, 0]], base: [7, 7, 7], spill: [150, 122, 96], e: [0, RH, RL], g: [0, RH, RL - 3.4] },
+  { k: 'ceil', n: [0, -1, 0], p: [0, RH, 0], v: [[-W2, RH, 0], [-W2, RH, RL], [W2, RH, RL], [W2, RH, 0]], base: [7, 7, 7], spill: [122, 100, 80], e: [0, RH, RL], g: [0, RH, RL - 3.4] },
   { k: 'left', n: [1, 0, 0], p: [-W2, 0, 0], v: [[-W2, 0, 0], [-W2, 0, RL], [-W2, RH, RL], [-W2, RH, 0]], base: [9, 8, 8], spill: [112, 126, 142], e: [-W2, 1.5, RL], g: [-W2, 1.5, RL - 3.4] },
   { k: 'right', n: [-1, 0, 0], p: [W2, 0, 0], v: [[W2, 0, 0], [W2, RH, 0], [W2, RH, RL], [W2, 0, RL]], base: [9, 8, 8], spill: [118, 124, 134], e: [W2, 1.5, RL], g: [W2, 1.5, RL - 3.4] },
   { k: 'hole', n: [0, 0, 1], p: [0, 0, 0], v: [[-W2, 0, 0], [-W2, RH, 0], [W2, RH, 0], [W2, 0, 0]], base: [9, 8, 8], spill: [118, 134, 152] },
@@ -863,7 +898,7 @@ function update(dt) {
   lit = openness * sstep(0, 1, coneGrow) * (0.32 + 0.68 * sstep(0, 1, adapt));
   if (phase === 'dark' && tPhase > AUTO_OPEN) openShutter(false);
   if (phase === 'reveal') {
-    if (tPhase > 1.3) glide = Math.min(1, glide + dt / 6.5);
+    if (tPhase > 1.6) glide = Math.min(1, glide + dt / 6.5);
     if (glide >= 1) { phase = 'view'; tPhase = 0; }
   }
   if (!dragging && tAll - lastInteract > 2.4) yawOffT *= Math.exp(-dt * 0.9);
@@ -945,10 +980,10 @@ function drawHoleWall(leak) {
   // 穴の光（フタの下に描く）
   const hp = P(0, HOLE_Y, 0.006);
   if (hp && openness > 0.001) {
-    const hs = F / hp[2];
+    const hs = Math.min(F / hp[2], Math.min(cw, ch) * 0.22);
     sprite(SPR_COOL, hp[0], hp[1], hs * (0.9 + 0.6 * openness), 0.95 * openness);
     ctx.globalCompositeOperation = 'lighter';
-    sprite(SPR_COOL, hp[0], hp[1], hs * 0.22, openness);
+    sprite(SPR_COOL, hp[0], hp[1], Math.min(hs * 0.22, 40 * DPR), openness);
     ctx.globalCompositeOperation = 'source-over';
   }
   // 腕
@@ -1112,8 +1147,8 @@ function render() {
     if (sk) fillPoly(sk, rgba(24, 16, 10, 0.5));
     const sp = projectPoly([[1.62, 1.08, RL - 0.008], [1.72, 1.08, RL - 0.008], [1.72, 1.23, RL - 0.008], [1.62, 1.23, RL - 0.008]]);
     if (sp) {
-      fillPoly(sp, rgba(255, 252, 245, 0.05 + 0.04 * k));
-      ctx.strokeStyle = rgba(0, 0, 0, 0.18 + 0.2 * k); ctx.lineWidth = Math.max(1, DPR);
+      fillPoly(sp, rgba(255, 252, 245, 0.035 + 0.03 * k));
+      ctx.strokeStyle = rgba(0, 0, 0, 0.1 + 0.08 * k); ctx.lineWidth = Math.max(1, DPR * 0.8);
       ctx.beginPath(); tracePoly(sp); ctx.stroke();
     }
     // 閉じているときのすき間の光が壁にうっすら
@@ -1211,6 +1246,8 @@ function resize() {
   { const c = VIGF.getContext('2d'); c.imageSmoothingEnabled = true; c.drawImage(VIG, 0, 0, cw, ch); }
   const d = RL - CAMF.z;
   F = Math.min(0.94 * cw * d / RW, 0.94 * ch * d / RH);
+  // 縦向きでは壁が小さくなりすぎるので、左右を少しはみ出させても高さ 55% を確保
+  if (ch > cw) F = Math.min(Math.max(F, 0.55 * ch * d / RH), 1.18 * cw * d / RW);
   // はじめの視点：部屋の横から（手前の壁は取り払った断面）
   const zs = 2.95;
   const holeFrac = cw > ch ? 0.16 : 0.12;
@@ -1239,14 +1276,28 @@ function spawnGulls(sx, sy) {
   const dir = sx < SW / 2 ? -1 : 1;
   for (let i = 0; i < 2; i++) {
     if (tgulls.length > 14) tgulls.shift();
-    tgulls.push({ x: sx + i * 9 * dir, y: sy + i * 5, vx: dir * (20 + R() * 12), vy: -(7 + R() * 8), s: 1.5 + R() * 0.5 - i * 0.3, ph: R() * TAU, life: -i * 0.15 });
+    tgulls.push({ x: sx + i * 12 * dir, y: sy + i * 7, vx: dir * (18 + R() * 12), vy: (sy < 90 ? 1 : -1) * (3 + R() * 6), s: 2.1 + R() * 0.5 - i * 0.4, ph: R() * TAU, life: -i * 0.15 });
   }
+}
+function pokeBoat(sx, sy) {
+  let best = null, bd = 1e9;
+  for (const b of boats) {
+    const d = Math.hypot(sx - b.x, (sy - (b.y - 8 * b.s)) * 1.3);
+    const lim = (b.type === 'ferry' || b.type === 'cargo' ? 34 : 18) * b.s + 10;
+    if (d < lim && d < bd) { bd = d; best = b; }
+  }
+  if (!best) return false;
+  best.poke = 1;
+  if (best.type === 'ferry') { for (let i = 0; i < 5; i++) emitPuff(best.x - Math.sign(best.v) * 6, best.y - 27 - i * 2, 1.8 + i * 0.3, 225, 3 + R() * 2, -(6 + R() * 3), 5); }
+  if (AC) { if (best.type === 'ferry' || best.type === 'cargo') sHorn(); else sToot(); }
+  return true;
 }
 function tap(px, py) {
   if (shTarget === 0) { openShutter(true); return; }
   const hp = P(0, HOLE_Y, 0.01);
   if (hp && phase === 'view' && Math.hypot(px - hp[0], py - hp[1]) < Math.max(80 * DPR, F * 0.4 / hp[2])) { closeShutter(); return; }
   const w = screenToWall(px, py);
+  if (w && pokeBoat(w[0], w[1])) return;
   if (w) spawnGulls(w[0], w[1]); else spawnGulls(60 + R() * (SW - 120), 40 + R() * 140);
   if (AC) sGull(0.9);
 }
@@ -1384,6 +1435,14 @@ function sHorn() {
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.3); g.gain.setValueAtTime(0.09, t + 1.6); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.7);
   lp.connect(g); g.connect(MASTER);
   [98, 147.5, 196.4].forEach(f => { const o = AC.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(lp); o.start(t); o.stop(t + 2.8); });
+}
+function sToot() {
+  const t = AC.currentTime + 0.03;
+  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.06); g.gain.setValueAtTime(0.08, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+  lp.connect(g); g.connect(MASTER);
+  [262, 330].forEach(f => { const o = AC.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(lp); o.start(t); o.stop(t + 0.6); });
 }
 function sBell() {
   const t0 = AC.currentTime + 0.05;
