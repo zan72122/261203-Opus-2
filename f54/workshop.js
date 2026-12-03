@@ -80,21 +80,36 @@
     for (const [hx, len, col] of hangs) {
       g.proj(hx, 0, g.zWall - 0.02 * R, P);
       const top = wallBase * 0.2, bw = 0.3 * R * P[2], bh = (wallBase - top) * len * 0.78;
-      const strips = 14;
-      for (let k = 0; k < strips; k++) {
-        const u0 = k / strips, u1 = (k + 1) / strips;
-        const f = 0.72 + 0.28 * Math.sin(u0 * Math.PI * 3.2 + hx) + 0.1 * Math.sin(u0 * 17);
-        const xl = P[0] - bw / 2 + u0 * bw, xr = P[0] - bw / 2 + u1 * bw + 0.6;
-        const b0 = top + bh * (0.985 + 0.015 * Math.sin(u0 * 9 + hx));
-        x.fillStyle = F.rgb(col[0] * f, col[1] * f, col[2] * f);
-        x.fillRect(xl, top, xr - xl, b0 - top);
+      const x0 = P[0] - bw / 2, x1 = P[0] + bw / 2, N = 48;
+      // ひだ：横方向になめらかな明暗（細かい段にならないよう多めの色止め）
+      const fg = x.createLinearGradient(x0, 0, x1, 0);
+      for (let k = 0; k <= N; k++) {
+        const u = k / N;
+        let f = 0.74 + 0.24 * Math.sin(u * Math.PI * 3.2 + hx) + 0.07 * Math.sin(u * 17 + hx * 0.3);
+        f *= 0.86 + 0.14 * Math.sin(Math.PI * u); // 両端は少し陰る
+        fg.addColorStop(u, F.rgb(col[0] * f, col[1] * f, col[2] * f));
       }
+      // 布の形：上は棒に沿ってまっすぐ、すそはひだに合わせてゆるく波打つ
+      x.beginPath(); x.moveTo(x0, top); x.lineTo(x1, top);
+      for (let k = N; k >= 0; k--) {
+        const u = k / N;
+        x.lineTo(x0 + u * bw, top + bh * (0.985 + 0.012 * Math.sin(u * Math.PI * 3.2 + hx + 1.2)));
+      }
+      x.closePath();
+      x.fillStyle = fg; x.fill();
+      x.save(); x.clip();
       const sg = x.createLinearGradient(0, top, 0, top + bh);
-      sg.addColorStop(0, 'rgba(0,0,0,0.25)'); sg.addColorStop(0.3, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,0.2)');
-      x.fillStyle = sg; x.fillRect(P[0] - bw / 2, top, bw, bh);
+      sg.addColorStop(0, 'rgba(0,0,0,0.3)'); sg.addColorStop(0.25, 'rgba(0,0,0,0)'); sg.addColorStop(0.8, 'rgba(0,0,0,0.05)'); sg.addColorStop(1, 'rgba(0,0,0,0.25)');
+      x.fillStyle = sg; x.fillRect(x0, top, bw, bh * 1.02);
+      x.restore();
       // 竹の棒
-      x.fillStyle = '#4a3a22'; x.fillRect(P[0] - bw * 0.62, top - 3, bw * 1.24, 5);
-      x.fillStyle = 'rgba(0,0,0,0.25)'; x.fillRect(P[0] - bw / 2 + 3, top + bh, bw, 0.06 * R);
+      const rg = x.createLinearGradient(0, top - 3, 0, top + 3);
+      rg.addColorStop(0, '#6a5532'); rg.addColorStop(1, '#3a2c18');
+      x.fillStyle = rg; x.fillRect(P[0] - bw * 0.62, top - 3, bw * 1.24, 5.5);
+      // 壁に落ちる淡い影
+      const shg = x.createLinearGradient(0, top + bh * 0.97, 0, top + bh + 0.08 * R);
+      shg.addColorStop(0, 'rgba(0,0,0,0.22)'); shg.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = shg; x.fillRect(x0 + 2, top + bh * 0.97, bw, 0.08 * R + bh * 0.03);
     }
 
     // 床（板の間）
@@ -297,45 +312,94 @@
     const sky = Math.max(0, -ny) * Math.max(0, Math.sin(a));
     return [ndl, Math.pow(nh, 14), sky];
   }
+  // 縁の模様と陰影を（角度, 断面）の帯に1画素ずつ計算しておく。四角ごとに貼るのでモザイクにならない
+  let lipTex = null;
+  const LIP_NA = 1440, LIP_NT = 40;
+  function lipTexture() {
+    if (lipTex) return lipTex;
+    const c = F.canvas(LIP_NA + 1, LIP_NT), cx = c.getContext('2d');
+    const img = cx.createImageData(LIP_NA + 1, LIP_NT), d8 = img.data;
+    for (let q = 0; q < LIP_NT; q++) {
+      const t = q / (LIP_NT - 1);
+      const inner = 1 - F.smooth(F.clamp((t - 0.4) / 0.25, 0, 1));
+      for (let p = 0; p <= LIP_NA; p++) {
+        const a = p / LIP_NA * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        const sh = lipShade(a, t), dd = sh[0], s = sh[1], sky = sh[2];
+        // 焦げ茶の釉薬（むら）、ところどころに藍がこびりつく
+        const stain = F.fbm(ca * 4 + 10, sa * 4 + t * 1.5, 4);
+        const glz = F.fbm(ca * 9 + 3, sa * 9 + t * 3, 3);
+        const fine = F.noise2(ca * 60 + t * 7, sa * 60 - t * 5);
+        let r = 26 + 46 * dd + 12 * glz + 4 * fine, gg = 19 + 32 * dd + 8 * glz + 3 * fine, bb = 14 + 22 * dd + 6 * glz + 2 * fine;
+        let k2 = F.clamp((stain - 0.52) / 0.14, 0, 1); k2 = k2 * k2 * (3 - 2 * k2) * inner;
+        if (k2 > 0) { r = F.lerp(r, 17 + 6 * dd, k2); gg = F.lerp(gg, 23 + 8 * dd, k2); bb = F.lerp(bb, 44 + 14 * dd, k2); }
+        r += 120 * s + 30 * sky; gg += 108 * s + 28 * sky; bb += 92 * s + 26 * sky;
+        const o = (q * (LIP_NA + 1) + p) * 4;
+        d8[o] = r > 255 ? 255 : r; d8[o + 1] = gg > 255 ? 255 : gg; d8[o + 2] = bb > 255 ? 255 : bb; d8[o + 3] = 255;
+      }
+    }
+    cx.putImageData(img, 0, 0);
+    lipTex = c;
+    return c;
+  }
+
   function drawLip(x, g, frontOnly) {
-    const R = g.R, n = 220, bands = 12;
+    const R = g.R, n = 240, bands = 14;
     const h = (t) => g.lipTop * Math.pow(Math.sin(Math.PI * F.clamp((t + 0.08) / 1.08, 0, 1)), 0.7);
+    const tex = lipTexture();
+    const pat = (window.DOMMatrix && x.createPattern) ? x.createPattern(tex, 'no-repeat') : null;
+    const du = LIP_NA / n, dv = (LIP_NT - 1) / bands, M = pat && pat.setTransform ? new DOMMatrix() : null;
+    const A = [0, 0], B = [0, 0], E = [0, 0], D = [0, 0];
     for (let b = 0; b < bands; b++) {
       const t0 = b / bands, t1 = (b + 1) / bands;
       const r0 = F.lerp(R, g.lipOut, t0), r1 = F.lerp(R, g.lipOut, t1);
       const y0 = h(t0), y1 = h(t1);
       for (let k = 0; k < n; k++) {
-        const a0 = k / n * Math.PI * 2, a1 = (k + 1.05) / n * Math.PI * 2;
+        const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
         if (frontOnly && Math.sin((a0 + a1) / 2) > 0.02) continue;
-        const am = (a0 + a1) / 2;
-        const sh = lipShade(am, (t0 + t1) / 2);
-        const d = sh[0], s = sh[1], sky = sh[2];
-        // 焦げ茶の釉薬。ところどころに藍がこびりつく
-        const stain = F.fbm(Math.cos(am) * 4 + 10, Math.sin(am) * 4 + t0 * 1.5, 4);
-        const glz = F.fbm(Math.cos(am) * 9 + 3, Math.sin(am) * 9 + t0 * 3, 2);
-        let r = 26 + 46 * d + 10 * glz, gg = 19 + 32 * d + 7 * glz, bb = 14 + 22 * d + 5 * glz;
-        if (stain > 0.56 && t0 < 0.55) { const k2 = Math.min(1, (stain - 0.56) * 4); r = F.lerp(r, 20, k2); gg = F.lerp(gg, 26, k2); bb = F.lerp(bb, 52, k2); }
-        r += 120 * s + 30 * sky; gg += 108 * s + 28 * sky; bb += 92 * s + 26 * sky;
-        x.fillStyle = F.rgb(Math.min(255, r), Math.min(255, gg), Math.min(255, bb));
+        g.proj(Math.cos(a0) * r0, y0, Math.sin(a0) * r0, P); A[0] = P[0]; A[1] = P[1];
+        g.proj(Math.cos(a1) * r0, y0, Math.sin(a1) * r0, P); B[0] = P[0]; B[1] = P[1];
+        g.proj(Math.cos(a1) * r1, y1, Math.sin(a1) * r1, P); E[0] = P[0]; E[1] = P[1];
+        g.proj(Math.cos(a0) * r1, y1, Math.sin(a0) * r1, P); D[0] = P[0]; D[1] = P[1];
+        const cx = (A[0] + B[0] + E[0] + D[0]) * 0.25, cy = (A[1] + B[1] + E[1] + D[1]) * 0.25;
+        if (M) {
+          const ux = (B[0] - A[0] + E[0] - D[0]) * 0.5 / du, uy = (B[1] - A[1] + E[1] - D[1]) * 0.5 / du;
+          const vx = (D[0] - A[0] + E[0] - B[0]) * 0.5 / dv, vy = (D[1] - A[1] + E[1] - B[1]) * 0.5 / dv;
+          const tx = (k + 0.5) * du + 0.5, ty = (b + 0.5) * dv + 0.5;
+          M.a = ux; M.b = uy; M.c = vx; M.d = vy; M.e = cx - (ux * tx + vx * ty); M.f = cy - (uy * tx + vy * ty);
+          pat.setTransform(M);
+          x.fillStyle = pat;
+        } else {
+          const sh = lipShade((a0 + a1) / 2, (t0 + t1) / 2);
+          x.fillStyle = F.rgb(26 + 46 * sh[0] + 120 * sh[1] + 30 * sh[2], 19 + 32 * sh[0] + 108 * sh[1] + 28 * sh[2], 14 + 22 * sh[0] + 92 * sh[1] + 26 * sh[2]);
+        }
+        // 四隅を少し外へ広げてすき間（細い筋）を防ぐ
         x.beginPath();
-        g.proj(Math.cos(a0) * r0, y0, Math.sin(a0) * r0, P); x.moveTo(P[0], P[1]);
-        g.proj(Math.cos(a1) * r0, y0, Math.sin(a1) * r0, P); x.lineTo(P[0], P[1]);
-        g.proj(Math.cos(a1) * r1, y1, Math.sin(a1) * r1, P); x.lineTo(P[0], P[1]);
-        g.proj(Math.cos(a0) * r1, y1, Math.sin(a0) * r1, P); x.lineTo(P[0], P[1]);
+        growTo(x, cx, cy, A, true); growTo(x, cx, cy, B); growTo(x, cx, cy, E); growTo(x, cx, cy, D);
         x.closePath(); x.fill();
       }
     }
     // 内側の縁の暗い線と、外側の土との境目
-    x.strokeStyle = 'rgba(0,0,0,0.55)'; x.lineWidth = 1.5;
-    x.beginPath(); ringPath(x, g, R, 0.005 * R, 120); x.stroke();
-    x.strokeStyle = 'rgba(0,0,0,0.35)'; x.lineWidth = 2;
-    x.beginPath(); ringPath(x, g, g.lipOut, 0, 120); x.stroke();
+    x.strokeStyle = 'rgba(0,0,0,0.5)'; x.lineWidth = 1.2;
+    x.beginPath(); ringPath(x, g, R, 0.005 * R, 160); x.stroke();
+    x.strokeStyle = 'rgba(0,0,0,0.3)'; x.lineWidth = 1.6;
+    x.beginPath(); ringPath(x, g, g.lipOut, 0, 160); x.stroke();
+  }
+  function growTo(x, cx, cy, Pt, first) {
+    const dx = Pt[0] - cx, dy = Pt[1] - cy, l = 0.6 / (Math.sqrt(dx * dx + dy * dy) + 1e-6);
+    if (first) x.moveTo(Pt[0] + dx * l, Pt[1] + dy * l); else x.lineTo(Pt[0] + dx * l, Pt[1] + dy * l);
   }
 
-  WS.buildFrontLip = function (g, dpr) {
+  // 布より手前に来る縁。形だけ描いて、色は仕上がった背景（光の筋・周辺減光込み）から写す
+  WS.buildFrontLip = function (g, dpr, bg) {
     const c = F.canvas(g.W * dpr, g.H * dpr), x = c.getContext('2d');
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawLip(x, g, true);
+    if (bg) {
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.globalCompositeOperation = 'source-in';
+      x.drawImage(bg, 0, 0, c.width, c.height);
+      x.globalCompositeOperation = 'source-over';
+    }
     // 必要な範囲だけ切り出す
     g.proj(0, 0, -g.lipOut, P);
     const y1 = P[1] + 4;

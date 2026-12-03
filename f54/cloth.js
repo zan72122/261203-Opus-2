@@ -391,7 +391,7 @@
       this.bcx.clearRect(0, 0, this.big.width, this.big.height);
       this.bcx.drawImage(this.tc, 0, 0, this.big.width, this.big.height);
       const pat = ctx.createPattern(this.big, 'no-repeat');
-      const M = this.mat, iK = 1 / K;
+      const M = this.mat, iK = 1 / K, grow = (view.seam || 1) * 0.75;
       ctx.fillStyle = pat; ctx.strokeStyle = pat;
       for (let t = 0; t < q; t++) {
         const c = order[t];
@@ -407,13 +407,27 @@
         pat.setTransform(M);
         ctx.beginPath();
         if (qa[c] === 1) {
-          ctx.moveTo(sx[a], sy[a]); ctx.lineTo(sx[b], sy[b]); ctx.lineTo(sx[e], sy[e]); ctx.lineTo(sx[d], sy[d]);
+          // 線で縁どる代わりに四隅を少し外へ広げて、すき間をふさぐ（描く回数が半分）
+          this._quadGrow(ctx, cx, cy, sx[a], sy[a], sx[b], sy[b], sx[e], sy[e], sx[d], sy[d], grow);
+          ctx.fill();
         } else {
           this._clipPath(ctx, view, a, b, e, d);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
         }
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
       }
+    }
+
+    _quadGrow(ctx, cx, cy, x0, y0, x1, y1, x2, y2, x3, y3, gr) {
+      let dx = x0 - cx, dy = y0 - cy, l = gr / (Math.sqrt(dx * dx + dy * dy) + 1e-6);
+      ctx.moveTo(x0 + dx * l, y0 + dy * l);
+      dx = x1 - cx; dy = y1 - cy; l = gr / (Math.sqrt(dx * dx + dy * dy) + 1e-6);
+      ctx.lineTo(x1 + dx * l, y1 + dy * l);
+      dx = x2 - cx; dy = y2 - cy; l = gr / (Math.sqrt(dx * dx + dy * dy) + 1e-6);
+      ctx.lineTo(x2 + dx * l, y2 + dy * l);
+      dx = x3 - cx; dy = y3 - cy; l = gr / (Math.sqrt(dx * dx + dy * dy) + 1e-6);
+      ctx.lineTo(x3 + dx * l, y3 + dy * l);
+      ctx.closePath();
     }
 
     _drawGradient(ctx, view, q) {

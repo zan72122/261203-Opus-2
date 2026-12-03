@@ -3,7 +3,10 @@
 (function (F) {
   const WS = F.Workshop, YD = F.Yard, A = F.Audio;
   const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d');
+  // 動かない背景は下の層のキャンバスに一度だけ描く（毎フレーム描き直さないので軽い）
+  const bgCanvas = document.getElementById('bg');
+  const bgCtx = bgCanvas.getContext('2d', { alpha: false });
 
   const Q = new URLSearchParams(location.search);
   const OFF = (Q.get('no') || '').split(',');
@@ -32,8 +35,10 @@
     const nw = window.innerWidth, nh = window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (nw * nh * dpr * dpr > maxPix) dpr = Math.sqrt(maxPix / (nw * nh));
-    canvas.width = Math.round(nw * dpr); canvas.height = Math.round(nh * dpr);
-    canvas.style.width = nw + 'px'; canvas.style.height = nh + 'px';
+    for (const c of [canvas, bgCanvas]) {
+      c.width = Math.round(nw * dpr); c.height = Math.round(nh * dpr);
+      c.style.width = nw + 'px'; c.style.height = nh + 'px';
+    }
     const oldW = gW, oldY = gY;
     W = nw; H = nh;
     gW = WS.layout(W, H); gY = YD.layout(W, H);
@@ -51,8 +56,10 @@
   function buildShop() {
     if (asset.shopBuilt) return;
     asset.liq = WS.buildLiquid(gW, Math.min(dpr, 1.5));
-    asset.bgW = WS.buildBackground(gW, dpr, asset.liq);
-    asset.front = WS.buildFrontLip(gW, dpr);
+    const bg = WS.buildBackground(gW, dpr, asset.liq);
+    paintBg(bg);
+    asset.front = WS.buildFrontLip(gW, dpr, bg);
+    bg.width = 1;
     if (!asset.bubble) { asset.bubble = WS.buildBubbleSprites(); asset.foamBase = WS.buildFoamBase(); }
     if (!asset.dust) asset.dust = WS.buildDustSprite();
     asset.grain = buildGrain();
@@ -61,13 +68,18 @@
   }
   function buildYard() {
     if (asset.yardBuilt) return;
-    asset.bgY = YD.buildBackground(gY, dpr);
+    const bg = YD.buildBackground(gY, dpr);
+    paintBg(bg); bg.width = 1;
     asset.grain = buildGrain();
     asset.yardBuilt = true;
     if (!yst) yst = YD.makeState(gY);
   }
-  function freeShop() { if (asset.bgW) { asset.bgW.width = 1; asset.bgW = null; } if (asset.front) { asset.front.width = 1; asset.front = null; } asset.shopBuilt = false; }
-  function freeYard() { if (asset.bgY) { asset.bgY.width = 1; asset.bgY = null; } asset.yardBuilt = false; }
+  function paintBg(c) {
+    bgCtx.setTransform(1, 0, 0, 1, 0, 0);
+    bgCtx.drawImage(c, 0, 0, bgCanvas.width, bgCanvas.height);
+  }
+  function freeShop() { if (asset.front) { asset.front.width = 1; asset.front = null; } asset.shopBuilt = false; }
+  function freeYard() { asset.yardBuilt = false; }
 
   // 木綿の地合い（ごく弱い糸むら：ところどころ太い糸、細かなざらつき）
   function buildGrain() {
@@ -161,10 +173,12 @@
     ptr.x = x; ptr.y = y;
     onDrag(x, y, dx, dy);
   }, { passive: false });
-  const up = (e) => { if (ptr && e.pointerId === ptr.id) ptr = null; };
+  // iOS では指を離したときの方が確実に音を出せるので、そこでも準備する
+  const up = (e) => { A.init(); if (ptr && e.pointerId === ptr.id) ptr = null; };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('touchend', () => A.init(), { passive: true });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('dblclick', (e) => e.preventDefault());
 
@@ -421,7 +435,7 @@
 
   function renderShop() {
     const g = gW, R = g.R;
-    if (on('bg')) ctx.drawImage(asset.bgW, 0, 0, W, H); else { ctx.fillStyle = '#222'; ctx.fillRect(0, 0, W, H); }
+    ctx.clearRect(0, 0, W, H);
     if (on('liq')) WS.drawLiquid(ctx, g, liq, asset.bubble, asset.foamBase, dpr);
     clipBox.y = g.surfY; clipBox.r = R; clipBox.wob = (x, z) => Math.sin(x / R * 9 + time * 3) * R * 0.004;
     const view = {
@@ -498,7 +512,7 @@
 
   function renderYard() {
     const g = gY;
-    ctx.drawImage(asset.bgY, 0, 0, W, H);
+    ctx.clearRect(0, 0, W, H);
     YD.drawSky(ctx, g, yst);
     YD.drawBirds(ctx, g, yst);
     YD.drawShadow(ctx, g, cloth, 1);
