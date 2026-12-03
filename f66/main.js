@@ -153,13 +153,13 @@ function buildLeaf() {
       else if (tt > right) { w = 2 * s1; f = w > 1e-5 ? (tt - (a1 - s1)) / w : 0.5; }
       else { w = right - left; f = (tt - left) / w; }
       const arc = Math.min(w * rho, 0.16);
-      const rib = 0.05 * arc * Math.sin(Math.PI * clamp(f, 0, 1)) * smooth(0.05, 0.25, rho);
+      const rib = 0.032 * arc * Math.sin(Math.PI * clamp(f, 0, 1)) * smooth(0.05, 0.25, rho);
       let h = 0.05 * rho * rho + rib;
       if (rho > 0.84) { const q = (rho - 0.84) / 0.16; h += 0.045 * q * q * (0.75 + 0.25 * Math.sin(7 * th + 0.7)); }
       // the outer lamina undulates up and down
       if (rho > 0.55) { const q = (rho - 0.55) / 0.45; h += q * q * (0.018 * Math.sin(6 * th + 1.1) + 0.01 * Math.sin(9 * th + 2.6)); }
       const n1 = nd[p * 4] / 255, n2 = nd[p * 4 + 1] / 255, n3 = nd[p * 4 + 2] / 255;
-      h += (n1 - 0.5) * 0.022 + (n2 - 0.5) * 0.006 + (n3 - 0.5) * 0.0016;
+      h += (n1 - 0.5) * 0.03 + (n2 - 0.5) * 0.008 + (n3 - 0.5) * 0.0016;
       hf[p] = h;
     }
   }
@@ -167,8 +167,8 @@ function buildLeaf() {
   // colour ramp by radius
   const ramp = new Float32Array(257 * 3);
   const stops = [
-    [0.00, 196, 200, 136], [0.05, 172, 188, 116], [0.13, 116, 150, 88], [0.30, 76, 124, 80],
-    [0.55, 62, 112, 76], [0.82, 58, 106, 70], [0.93, 68, 110, 64], [1.00, 86, 116, 60],
+    [0.00, 196, 200, 134], [0.05, 170, 188, 110], [0.13, 112, 150, 82], [0.30, 72, 124, 74],
+    [0.55, 58, 112, 68], [0.82, 54, 104, 62], [0.93, 64, 108, 58], [1.00, 84, 114, 56],
   ];
   for (let k = 0; k <= 256; k++) {
     const r = k / 256; let s = 0;
@@ -198,7 +198,7 @@ function buildLeaf() {
       const n1 = nd[p * 4] / 255 - 0.5, n2 = nd[p * 4 + 1] / 255 - 0.5, n3 = nd[p * 4 + 2] / 255 - 0.5;
       let r = ramp[k * 3] + n1 * 22 + n2 * 8, g = ramp[k * 3 + 1] + n1 * 12 + n2 * 6, b = ramp[k * 3 + 2] - n1 * 8 + n3 * 4;
       // glaucous bloom (powdery blue-grey haze)
-      const bloom = 0.1 + 0.07 * n2;
+      const bloom = 0.085 + 0.07 * n2;
       r = lerp(r, 150, bloom); g = lerp(g, 178, bloom); b = lerp(b, 174, bloom);
       const shade = 0.38 + 0.76 * dif;
       const grain = 1 + (lr() - 0.5) * 0.06;
@@ -830,8 +830,10 @@ function stepDrop(d, dt, env) {
   }
 
   // --- vertical: hop / contact ---
-  const an = -(tilt.ax * d.u + tilt.ay * d.v);          // leaf surface vertical acceleration
+  // leaf surface vertical acceleration (x1.7: a real leaf is flexible and flutters more than a rigid plate)
+  const an = -1.7 * (tilt.ax * d.u + tilt.ay * d.v);
   const arel = -G * env.cosT - an;
+  if (d.z === 0) d.hv -= an * 0.25 * dt;                   // shaking squashes / stretches the drop
   if (d.z > 0 || d.vz > 0 || arel > 0) {
     d.vz += arel * dt; d.z += d.vz * dt;
     if (d.z <= 0) {
@@ -902,7 +904,7 @@ function step(dt) {
   st.idle += dt;
   computeTarget(dt);
   // leaf: damped spring toward the target tilt (slightly bouncy, like a real leaf on its stalk)
-  const ax = 55 * (tilt.tx - tilt.x) - 8 * tilt.vx, ay = 55 * (tilt.ty - tilt.y) - 8 * tilt.vy;
+  const ax = 90 * (tilt.tx - tilt.x) - 11 * tilt.vx, ay = 90 * (tilt.ty - tilt.y) - 11 * tilt.vy;
   tilt.vx += ax * dt; tilt.vy += ay * dt;
   tilt.x += tilt.vx * dt; tilt.y += tilt.vy * dt;
   const tm = Math.hypot(tilt.x, tilt.y);
@@ -1362,7 +1364,7 @@ function frame(now) {
   last = now;
   if (dt > 0.25) dt = 1 / 60;               // tab was hidden
   const realDt = dt;
-  dt = Math.min(dt, 1 / 20);
+  dt = Math.min(dt, 1 / 15);
   const n = Math.max(1, Math.ceil(dt / (1 / 120)));
   for (let i = 0; i < n; i++) step(dt / n);
   render();
