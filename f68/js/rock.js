@@ -44,22 +44,29 @@
       var r2 = U.rng(sd);
       var NF = 360, ft = new Float32Array(NF + 1);
       var h = [];
-      for (var q = 2; q <= 7; q++) h.push([q, (0.11 / (q - 0.6)) * (0.5 + r2()), r2() * 6.28]);
+      for (var q = 2; q <= 7; q++) h.push([q, (0.1 / (q - 0.6)) * (0.5 + r2()), r2() * 6.28]);
+      var poly = [], npl = 6 + ((r2() * 2) | 0);
+      for (var e1 = 0; e1 < npl; e1++) poly.push([e1 / npl * Math.PI * 2 + (r2() - 0.5) * 0.5, 0.86 + r2() * 0.12]);
       for (i = 0; i <= NF; i++) {
         var th = -Math.PI + i / NF * Math.PI * 2, v = 1;
         for (var j = 0; j < h.length; j++) v += h[j][1] * Math.cos(h[j][0] * th + h[j][2]);
         v += (U.vnoise(i * 0.09, 3.3, sd) - 0.5) * 0.06;
-        ft[i] = R * v;
+        var vp = 9;
+        var acc = 0;
+        for (var e2 = 0; e2 < poly.length; e2++) { var cs = Math.cos(th - poly[e2][0]); if (cs > 0.05) acc += Math.exp(-(poly[e2][1] / cs) * 14); }
+        if (acc > 0) vp = -Math.log(acc) / 14;
+        vp *= 1 + (U.vnoise(i * 0.06, 9.1, sd) - 0.5) * 0.07;
+        ft[i] = R * Math.min(v * 1.08, vp);
       }
       ft[NF] = ft[0];
       var planes = [];
       var np = 7;
       for (j = 0; j < np; j++) {
         var a = (j / np) * Math.PI * 2 + (r2() - 0.5) * 0.7;
-        planes.push({ cx: Math.cos(a), cy: Math.sin(a), m: 0.45 + r2() * 0.75, d: R * (0.22 + r2() * 0.4), h0: 0.78 + r2() * 0.22 });
+        planes.push({ cx: Math.cos(a), cy: Math.sin(a), m: 0.38 + r2() * 0.45, d: R * (0.3 + r2() * 0.35), h0: 0.85 + r2() * 0.15 });
       }
       var ta = r2() * 6.28;
-      planes.push({ cx: Math.cos(ta), cy: Math.sin(ta), m: 0.1 + r2() * 0.16, d: 0, h0: 0.96 + r2() * 0.06 });
+      planes.push({ cx: Math.cos(ta), cy: Math.sin(ta), m: 0.2 + r2() * 0.16, d: 0, h0: 0.95 + r2() * 0.05 });
       G.rocks.push({
         x: x, y: y, R: R, asp: asp, rot: rot, Hh: hh, seed: sd, ft: ft, NF: NF, planes: planes,
         cos: Math.cos(rot), sin: Math.sin(rot), base: base, sa: r2() * 6.28,
@@ -71,9 +78,9 @@
       });
     }
     var mainR = Ri * 0.56;
-    addRock(G.cx - Ri * 0.13, G.cy - Ri * 0.05, mainR, 1.22, (rnd() - 0.5) * 0.5, mainR * 0.85, seed * 3 + 1, [104, 103, 99]);
-    addRock(G.cx + Ri * 0.66, G.cy + Ri * 0.2, Ri * 0.21, 1.25, rnd() * 3, Ri * 0.21 * 0.55, seed * 3 + 2, [116, 112, 104]);
-    addRock(G.cx + Ri * 0.5, G.cy - Ri * 0.43, Ri * 0.13, 1.15, rnd() * 3, Ri * 0.13 * 0.5, seed * 3 + 3, [98, 99, 100]);
+    addRock(G.cx - Ri * 0.13, G.cy - Ri * 0.05, mainR, 1.22, (rnd() - 0.5) * 0.5, mainR * 1.2, seed * 3 + 1, [100, 99, 95]);
+    addRock(G.cx + Ri * 0.66, G.cy + Ri * 0.2, Ri * 0.21, 1.25, rnd() * 3, Ri * 0.21 * 0.75, seed * 3 + 2, [112, 108, 100]);
+    addRock(G.cx + Ri * 0.5, G.cy - Ri * 0.43, Ri * 0.13, 1.15, rnd() * 3, Ri * 0.13 * 0.7, seed * 3 + 3, [96, 97, 98]);
 
     // 岩の局所評価：{t, lx, ly}
     G.rockLocal = function (r, wx, wy) {
@@ -92,24 +99,29 @@
 
   function rockHeight(G, r, wx, wy, t) {
     var Hh = r.Hh;
-    var dome = Hh * Math.pow(Math.max(0, 1 - Math.pow(t, 2.3)), 0.5);
+    var dome = Hh * Math.pow(Math.max(0, 1 - t * t), 0.62);
     var dx = wx - r.x, dy = wy - r.y;
-    var poly = 1e9;
+    // 面の境目を少し丸める（ソフトな最小値）
+    var kk = Hh * 0.016, acc = 0;
     for (var j = 0; j < r.planes.length; j++) {
       var p = r.planes[j];
       var v = Hh * p.h0 - p.m * ((dx * p.cx + dy * p.cy) - p.d);
-      if (v < poly) poly = v;
+      acc += Math.exp(-(v - Hh) / kk);
     }
-    var h = Math.min(dome * 1.12, poly);
+    var poly = Hh - kk * Math.log(acc);
+    var h = Math.min(dome * 1.18, poly);
     if (h < 0) h = 0;
-    var sa = r.sa;
-    h += Hh * 0.018 * Math.sin((dx * Math.cos(sa) + dy * Math.sin(sa)) / 2.6 + 5 * U.vnoise(wx / 30, wy / 30, r.seed + 40));
-    h += (U.fbm(wx / 7, wy / 7, r.seed + 20, 3) - 0.5) * Hh * 0.07;
-    var cn = U.fbm(wx / 24, wy / 24, r.seed + 30, 3);
-    var crack = U.smooth(0.02, 0, Math.abs(cn - 0.5));
-    h -= crack * Hh * 0.035;
-    h *= U.smooth(1.0, 0.97, t);
+    h += (U.fbm(wx / 11, wy / 11, r.seed + 20, 3) - 0.5) * Hh * 0.035;
+    h += (U.vnoise(wx / 3, wy / 3, r.seed + 21) - 0.5) * Hh * 0.008;
+    h *= U.smooth(1.0, 0.965, t);
     return h < 0 ? 0 : h;
+  }
+
+  function crackAt(r, wx, wy) {
+    var m = U.smooth(0.6, 0.72, U.vnoise(wx / 40, wy / 40, r.seed + 31));
+    if (m <= 0) return 0;
+    var cn = U.fbm(wx / 26, wy / 26, r.seed + 30, 3);
+    return U.smooth(0.009, 0, Math.abs(cn - 0.5)) * m;
   }
 
   // ---------- 汎用：法線・アルベドを持つ再ライティング可能なスプライト ----------
@@ -155,30 +167,30 @@
         var dx = wx - G.cx, dy = wy - G.cy;
         var rho = Math.sqrt(dx * dx + dy * dy), th = Math.atan2(dy, dx);
         var B = G.B(th);
-        var fuzz = 0.8 + 2.4 * U.vnoise(th * 40 + 7, 0.5, 11) + 1.6 * U.vnoise(wx * 0.5, wy * 0.5, 12);
+        var fuzz = 0.5 + 3.2 * U.vnoise(th * 55 + 7, 0.5, 11) + 2.2 * U.vnoise(wx * 0.6, wy * 0.6, 12);
         var d = rho - B - fuzz;
         if (d > 1.5) continue;
         var i = py * w + px;
         var a = U.clamp(0.5 - d * k, 0, 1);
         // 縁の繊維状のほつれ
-        if (d > -1.5) a *= U.smooth(0.2, 0.55, U.vnoise(wx * 1.3, wy * 1.3, 15));
+        if (d > -2.5) a *= U.smooth(0.25, 0.6, U.vnoise(wx * 1.6, wy * 1.6, 15) + U.smooth(0, -2.5, d) * 0.5);
         al[i] = Math.round(a * 255);
         var inner = B - rho;
         var mh = mossH * U.smooth(0, 16, inner);
-        var cl = U.fbm(wx / 4.5, wy / 4.5, 13, 3);
-        var fine = U.vnoise(wx / 1.4, wy / 1.4, 14);
-        hg[i] = mh + (cl - 0.5) * 3.2 + (fine - 0.5) * 1.1;
-        // 苔の色
-        var big = U.fbm(wx / 48, wy / 48, 16, 3);
-        var r = U.lerp(44, 92, big), g = U.lerp(76, 112, big), b = U.lerp(28, 40, big);
-        var lum = 0.78 + 0.42 * cl;
+        var cl = U.fbm(wx / 3.6, wy / 3.6, 13, 3);
+        var fine = U.vnoise(wx / 1.2, wy / 1.2, 14);
+        hg[i] = mh + (cl - 0.5) * 4.2 + (fine - 0.5) * 1.4;
+        // 苔の色（深い緑〜黄緑のむら）
+        var big = U.fbm(wx / 38, wy / 38, 16, 3);
+        var yel = U.smooth(0.55, 0.8, U.fbm(wx / 16, wy / 16, 19, 2));
+        var r = U.lerp(38, 74, big), g = U.lerp(60, 92, big), b = U.lerp(26, 34, big);
+        r = U.lerp(r, 104, yel * 0.5); g = U.lerp(g, 118, yel * 0.5); b = U.lerp(b, 40, yel * 0.5);
+        var lum = 0.62 + 0.62 * cl;
         var hs = U.hash(px, py, 17);
-        if (hs > 0.9) { r = U.lerp(r, 150, 0.55); g = U.lerp(g, 168, 0.55); b = U.lerp(b, 76, 0.55); }
-        else if (hs < 0.07) lum *= 0.6;
-        var edge = U.smooth(7, 0, inner);
-        r = U.lerp(r, 96, edge * 0.45); g = U.lerp(g, 92, edge * 0.45); b = U.lerp(b, 56, edge * 0.45);
-        // 縁に散った砂利の粒
-        if (inner < 3 && U.hash(px >> 1, py >> 1, 18) > 0.93) { r = 205; g = 202; b = 192; lum = 1; }
+        if (hs > 0.88) { r = U.lerp(r, 140, 0.5); g = U.lerp(g, 160, 0.5); b = U.lerp(b, 70, 0.5); }
+        else if (hs < 0.1) lum *= 0.55;
+        var edge = U.smooth(6, -1, inner);
+        r = U.lerp(r, 84, edge * 0.5); g = U.lerp(g, 84, edge * 0.5); b = U.lerp(b, 50, edge * 0.5);
         alb[i * 3] = U.clamp(r * lum, 0, 255); alb[i * 3 + 1] = U.clamp(g * lum, 0, 255); alb[i * 3 + 2] = U.clamp(b * lum, 0, 255);
         // 岩の根元は暗い
         var tm = G.rockTmin(wx, wy);
@@ -187,7 +199,7 @@
         ao[i] = Math.round(U.clamp(o, 0, 1) * 255);
       }
     }
-    S.computeNormals(k * 0.5 * 0.9);
+    S.computeNormals(k * 0.5 * 1.1);
   }
   Island.prototype.relight = function (Lt, rows) {
     var S = this.sp, w = S.w, h = S.h;
@@ -214,7 +226,7 @@
   };
 
   function tone(v) {
-    var t = v < 0.74 ? v : 1 - 0.26 * Math.exp(-(v - 0.74) / 0.26);
+    var t = v < 0.8 ? v : 1 - 0.2 * Math.exp(-(v - 0.8) / 0.2);
     t = t * 255;
     return t < 0 ? 0 : (t > 255 ? 255 : t | 0);
   }
@@ -277,21 +289,19 @@
       var cr = U.lerp(92, 132, patch) * 0.5 + base[0] * 0.5;
       var cg = U.lerp(97, 118, patch) * 0.5 + base[1] * 0.5;
       var cb = U.lerp(103, 100, patch) * 0.5 + base[2] * 0.5;
-      var mott = 0.86 + 0.26 * U.vnoise(wx2 / 2.6, wy2 / 2.6, rk.seed + 8);
+      var mott = 0.92 + 0.14 * U.vnoise(wx2 / 2.6, wy2 / 2.6, rk.seed + 8);
       var hs = U.hash(x, y, rk.seed + 9);
-      if (hs < 0.05) mott *= 0.55; else if (hs > 0.965) mott *= 1.35;
+      if (hs < 0.04) mott *= 0.7; else if (hs > 0.97) mott *= 1.2;
       cr *= mott; cg *= mott; cb *= mott;
       var lic = U.fbm(wx2 / 10, wy2 / 10, rk.seed + 10, 3);
-      var lw = U.smooth(0.57, 0.68, lic) * U.smooth(0.45, 0.75, nz) * 0.85;
+      var lw = U.smooth(0.62, 0.72, lic) * U.smooth(0.45, 0.75, nz) * 0.55;
       cr = U.lerp(cr, 182, lw); cg = U.lerp(cg, 186, lw); cb = U.lerp(cb, 168, lw);
       var lic2 = U.fbm(wx2 / 5, wy2 / 5, rk.seed + 11, 2);
-      var ow = U.smooth(0.7, 0.76, lic2) * U.smooth(0.6, 0.9, nz) * 0.6;
+      var ow = U.smooth(0.76, 0.8, lic2) * U.smooth(0.6, 0.9, nz) * 0.22;
       cr = U.lerp(cr, 190, ow); cg = U.lerp(cg, 150, ow); cb = U.lerp(cb, 80, ow);
-      var mo = U.smooth(0.84, 0.97, tb) * U.smooth(0.35, 0.6, U.fbm(wx2 / 6, wy2 / 6, rk.seed + 12, 3));
+      var mo = U.smooth(0.9, 0.99, tb) * U.smooth(0.5, 0.68, U.fbm(wx2 / 6, wy2 / 6, rk.seed + 12, 3)) * 0.8;
       cr = U.lerp(cr, 62, mo); cg = U.lerp(cg, 90, mo); cb = U.lerp(cb, 36, mo);
-      var cn = U.fbm(wx2 / 24, wy2 / 24, rk.seed + 30, 3);
-      var crack = U.smooth(0.016, 0, Math.abs(cn - 0.5));
-      var dk = 1 - crack * 0.5;
+      var dk = 1;
       // 急な面は雨だれで少し暗い
       dk *= 0.82 + 0.18 * U.smooth(0.25, 0.7, nz);
       alb[ii * 3] = U.clamp(cr * dk, 0, 255); alb[ii * 3 + 1] = U.clamp(cg * dk, 0, 255); alb[ii * 3 + 2] = U.clamp(cb * dk, 0, 255);
@@ -347,14 +357,15 @@
         var ex = hg[sy * w + sx] - h0 - srise[q];
         if (ex > sh) { sh = ex; if (sh > 2.5) break; }
       }
-      var sf = 1 - U.clamp(sh / 2.5, 0, 1) * 0.9;
+      var sf = 1 - U.clamp(sh / 2.5, 0, 1) * 0.8;
       var o = ao[i] / 255;
       var spec = nx * Hx + ny * Hy + nz * Hz; spec = spec > 0 ? Math.pow(spec, 22) * 0.16 * sf : 0;
       var dif = ndl * sf;
-      var amb = (0.42 + 0.58 * nz) * o;
-      var r = alb[i * 3] / 255 * (sun[0] * dif * 1.1 + sky[0] * amb) + spec * sun[0];
-      var g = alb[i * 3 + 1] / 255 * (sun[1] * dif * 1.1 + sky[1] * amb) + spec * sun[1];
-      var b = alb[i * 3 + 2] / 255 * (sun[2] * dif * 1.1 + sky[2] * amb) + spec * sun[2];
+      var amb = (0.5 + 0.5 * nz) * o;
+      var bnc = (1 - nz) * 0.42 * o;
+      var r = alb[i * 3] / 255 * (sun[0] * dif * 1.18 + sky[0] * amb * 1.1 + bnc * 0.98) + spec * sun[0];
+      var g = alb[i * 3 + 1] / 255 * (sun[1] * dif * 1.18 + sky[1] * amb * 1.1 + bnc * 0.96) + spec * sun[1];
+      var b = alb[i * 3 + 2] / 255 * (sun[2] * dif * 1.18 + sky[2] * amb * 1.1 + bnc * 0.9) + spec * sun[2];
       d32[i] = (a << 24) | (tone(b) << 16) | (tone(g) << 8) | tone(r);
     }
     S.ctx.putImageData(S.img, 0, 0, 0, y0, w, y1 - y0);

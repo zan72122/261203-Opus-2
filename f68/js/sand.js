@@ -48,7 +48,7 @@
     this.lut = new Uint8Array(2048);
     for (var i = 0; i < 2048; i++) {
       var v = i / 512;
-      var t = v < 0.74 ? v : 1 - 0.26 * Math.exp(-(v - 0.74) / 0.26);
+      var t = v < 0.8 ? v : 1 - 0.2 * Math.exp(-(v - 0.8) / 0.2);
       this.lut[i] = Math.round(U.clamp(t, 0, 1) * 255);
     }
 
@@ -68,18 +68,17 @@
     var rnd = U.rng(seed * 7919 + 13);
     var N = n * n;
     var ox = new Float32Array(N), oy = new Float32Array(N);
-    var cr = new Float32Array(N), cg = new Float32Array(N), cb = new Float32Array(N);
+    var cr = new Float32Array(N), cg = new Float32Array(N), cb = new Float32Array(N), low = new Float32Array(N);
     for (var i = 0; i < N; i++) {
       ox[i] = (0.12 + 0.76 * rnd()) * g;
       oy[i] = (0.12 + 0.76 * rnd()) * g;
-      var p = rnd(), br = 0.93 + 0.07 * rnd(), r, gg, b;
-      if (p < 0.60) { r = 1.0; gg = 0.985; b = 0.95; }
-      else if (p < 0.80) { br *= 0.9; r = 0.93; gg = 0.93; b = 0.925; }
-      else if (p < 0.88) { r = 1.0; gg = 0.93; b = 0.85; }
-      else if (p < 0.95) { br *= 0.88; r = 0.86; gg = 0.88; b = 0.9; }
-      else if (p < 0.985) { br *= 0.7; r = 0.85; gg = 0.84; b = 0.83; }
-      else { br = 0.42 + 0.1 * rnd(); r = 0.95; gg = 0.95; b = 1.0; }
-      cr[i] = r * br; cg[i] = gg * br; cb[i] = b * br;
+      var p = rnd(), br = 0.95 + 0.05 * rnd(), r, gg, b;
+      if (p < 0.64) { r = 1.0; gg = 0.99; b = 0.965; }
+      else if (p < 0.79) { r = 1.0; gg = 0.965; b = 0.91; }
+      else if (p < 0.91) { br *= 0.94; r = 0.97; gg = 0.97; b = 0.965; }
+      else if (p < 0.975) { br *= 0.85; r = 0.95; gg = 0.95; b = 0.95; }
+      else { br = 0.6 + 0.12 * rnd(); r = 0.95; gg = 0.94; b = 0.93; }
+      cr[i] = r * br; cg[i] = gg * br; cb[i] = b * br; low[i] = rnd() < 0.18 ? 0.93 : 1;
     }
     var cv = U.makeCanvas(T, T);
     var ctx = cv.getContext('2d');
@@ -105,10 +104,13 @@
           }
         }
         var e = Math.sqrt(b2) - Math.sqrt(b1);
-        var rx = bx * invg * 1.6, ry = by * invg * 1.6;
-        var sh = 0.95 - 0.16 * (rx * lx + ry * ly) - 0.06 * (rx * rx + ry * ry);
-        var gap = e < 1.3 ? 0.6 + 0.4 * (e / 1.3) : 1;
-        var m = sh * gap;
+        var rx = bx * invg * 1.7, ry = by * invg * 1.7;
+        var rl = Math.sqrt(rx * rx + ry * ry) + 1e-4;
+        var dl = (rx * lx + ry * ly) / rl;          // +: 光の側
+        var sh = 0.97 + 0.08 * (rx * lx + ry * ly) - 0.05 * rl * rl;
+        var ef = e < 1.7 ? e / 1.7 : 1;
+        var gap = 1 - (1 - ef) * (dl < 0 ? 0.3 * (0.4 - 0.6 * dl) + 0.08 : 0.08);
+        var m = sh * gap * low[bi];
         var o = (y * T + x) * 4;
         d[o] = U.clamp(cr[bi] * m * 255, 0, 255);
         d[o + 1] = U.clamp(cg[bi] * m * 255, 0, 255);
@@ -195,7 +197,7 @@
     var n4 = U.noiseField(gw, gh, S * 0.06, seed + 4);
     var i, x, y;
     for (i = 0; i < this.n; i++) {
-      H[i] = n1[i] * 2.1 + n2[i] * 1.0 + n3[i] * 0.45 + rough[i] * 1.6;
+      H[i] = n1[i] * 4.2 + n2[i] * 1.9 + n3[i] * 0.6 + rough[i] * 1.6;
     }
     // 昔の砂紋のなごり（崩れかけ）
     var np = 7;
@@ -220,7 +222,7 @@
     // 引きずった跡と、その先の小山
     for (var sI = 0; sI < 6; sI++) {
       var sx = rnd() * gw, sy = rnd() * gh, sa2 = rnd() * Math.PI * 2;
-      var len = S * (0.08 + rnd() * 0.14), wid = S * (0.012 + rnd() * 0.02), bend = (rnd() - 0.5) * 0.02;
+      var len = S * (0.08 + rnd() * 0.14), wid = S * (0.022 + rnd() * 0.025), bend = (rnd() - 0.5) * 0.02;
       var steps = Math.ceil(len);
       for (var st = 0; st <= steps; st++) {
         var t = st / steps;
@@ -228,15 +230,16 @@
         sx += Math.cos(sa2); sy += Math.sin(sa2);
         var depth = 1.3 * Math.sin(Math.PI * Math.min(1, t * 1.3)) * (t < 0.92 ? 1 : 0);
         var pile = t > 0.9 ? 1.8 * U.smooth(0.9, 1, t) : 0;
-        this._dab(sx, sy, wid, -depth * 0.35, pile * 0.35);
+        this._dab(sx, sy, wid, -depth * 0.12, pile * 0.14);
       }
     }
     // 小さなくぼみと盛り上がり
     for (var kI = 0; kI < 60; kI++) {
-      this._bump(rnd() * gw, rnd() * gh, 2 + rnd() * 6, (rnd() - 0.55) * 2.4);
+      this._bump(rnd() * gw, rnd() * gh, 3.5 + rnd() * 7, (rnd() - 0.55) * 1.5);
     }
-    // ねこの足あと（庭を横切る）
+    // ねこの足あと（庭を横切る）と人の足あと
     this._pawTrail(rnd);
+    this._footTrail(rnd);
     // 島（苔）の高さ
     for (i = 0; i < this.n; i++) if (!mask[i]) H[i] = this.mossHeight(phi[i]);
     for (i = 0; i < this.n; i++) this.raked[i] = 0;
@@ -272,7 +275,7 @@
   Sand.prototype._pawTrail = function (rnd) {
     var c = this.c, gw = this.gw, gh = this.gh;
     var stride = 30 / c * (this.L.S / 900) + 8;
-    var pad = Math.max(1.6, 4.2 / c * (this.L.S / 900));
+    var pad = Math.max(2.2, 6.5 / c * (this.L.S / 900));
     var x = -5, y = gh * (0.15 + rnd() * 0.2);
     var ang = 0.25 + rnd() * 0.3;
     var side = 1;
@@ -289,6 +292,36 @@
       for (var t = 0; t < 4; t++) {
         var a2 = ang + (t - 1.5) * 0.42;
         this._bump(px + Math.cos(a2) * pad * 1.55, py + Math.sin(a2) * pad * 1.55, pad * 0.48, -0.9);
+      }
+    }
+  };
+
+  // 人が庭を横切った足あと（くつ底のくぼみ＋ふちの盛り上がり）
+  Sand.prototype._footTrail = function (rnd) {
+    var c = this.c, gw = this.gw, gh = this.gh, H = this.H, S = this.L.S / c;
+    var len = S * 0.075, wid = S * 0.028, stride = S * 0.2;
+    var x = gw * (0.15 + rnd() * 0.25), y = gh + 2, ang = -Math.PI / 2 + (rnd() - 0.5) * 0.5;
+    var side = 1;
+    for (var n = 0; n < 12; n++) {
+      ang += (rnd() - 0.5) * 0.18;
+      x += Math.cos(ang) * stride * 0.5; y += Math.sin(ang) * stride * 0.5;
+      if (y < -10 || x < -10 || x > gw + 10) break;
+      var ca = Math.cos(ang), sa = Math.sin(ang);
+      var px = x - sa * side * wid * 0.9, py = y + ca * side * wid * 0.9;
+      side = -side;
+      if (this.G.phiAt(px * c, py * c) < 10) continue;
+      var R = len * 0.75;
+      var x0 = Math.max(0, Math.floor(px - R)), x1 = Math.min(gw - 1, Math.ceil(px + R));
+      var y0 = Math.max(0, Math.floor(py - R)), y1 = Math.min(gh - 1, Math.ceil(py + R));
+      for (var yy = y0; yy <= y1; yy++) for (var xx = x0; xx <= x1; xx++) {
+        var dx = xx - px, dy = yy - py;
+        var u = dx * ca + dy * sa, v = -dx * sa + dy * ca;   // u: 進む向き
+        var hw = wid * 0.5 * (u > 0 ? 1 - 0.3 * Math.pow(u / (len * 0.5), 2) : 0.78);
+        var q = Math.sqrt(Math.pow(u / (len * 0.5), 2) + Math.pow(v / Math.max(0.5, hw), 2));
+        var i = yy * gw + xx;
+        var heel = u < -len * 0.08 && u > -len * 0.2 ? 0.55 : 1;
+        if (q < 1.05) H[i] += -1.5 * U.smooth(1.05, 0.45, q) * heel;
+        if (q > 0.85 && q < 1.6) H[i] += 0.55 * Math.exp(-Math.pow((q - 1.15) / 0.18, 2));
       }
     }
   };

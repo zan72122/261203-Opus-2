@@ -10,8 +10,8 @@
   var seed = QS.get('seed') ? parseInt(QS.get('seed'), 10) : ((Date.now() / 7) % 100000) | 0;
 
   // 光：昼下がり → 夕方
-  var LIGHT0 = { az: Math.atan2(-0.6, -0.8), elev: 0.6, sun: [1.12, 1.08, 1.0], sky: [0.40, 0.44, 0.52], shade: [130, 142, 178] };
-  var LIGHT1 = { az: Math.atan2(-0.2, -0.98), elev: 0.34, sun: [1.22, 0.98, 0.72], sky: [0.36, 0.38, 0.48], shade: [120, 118, 158] };
+  var LIGHT0 = { az: Math.atan2(-0.6, -0.8), elev: 0.54, sun: [0.84, 0.82, 0.77], sky: [0.56, 0.575, 0.62], shade: [150, 158, 186] };
+  var LIGHT1 = { az: Math.atan2(-0.2, -0.98), elev: 0.34, sun: [1.0, 0.8, 0.58], sky: [0.5, 0.5, 0.58], shade: [140, 136, 170] };
   var NOTES = [587.3, 659.3, 784.0, 880.0, 987.8, 1174.7];
 
   var L, G, sand, island, rocks, band, RK, leafSp, canopy, dcv, dctx, glints, vignette, REST;
@@ -86,16 +86,21 @@
   // ---------------- 木漏れ日（左上の木の影）とガラスのきらめき ----------------
   function setupCanopy() {
     var rnd = U.rng(seed + 99), Sm = L.S;
-    canopy = { blobs: [], cx: -0.36 * Sm, cy: -0.3 * Sm, h: 0.24 * Sm, R: 0.56 * Sm };
-    for (var i = 0; i < 110; i++) {
-      var a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 0.5 * Sm;
-      var rx = Sm * (0.018 + rnd() * 0.04);
-      canopy.blobs.push({
-        x: Math.cos(a) * r, y: Math.sin(a) * r * 0.85, rx: rx, ry: rx * (0.55 + rnd() * 0.45), rot: rnd() * 3,
-        ph: rnd() * 6.28, w: 0.5 + rnd() * 0.9, amp: Sm * (0.002 + rnd() * 0.006)
-      });
+    canopy = { blobs: [], cx: -0.42 * Sm, cy: -0.36 * Sm, h: 0.25 * Sm, R: 0.6 * Sm };
+    for (var c = 0; c < 34; c++) {
+      var a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 0.48 * Sm;
+      var ccx = Math.cos(a) * r, ccy = Math.sin(a) * r * 0.85, cr = Sm * (0.03 + rnd() * 0.035);
+      var nl = 6 + ((rnd() * 7) | 0);
+      for (var i = 0; i < nl; i++) {
+        var a2 = rnd() * Math.PI * 2, r2 = Math.sqrt(rnd()) * cr;
+        var rx = Sm * (0.011 + rnd() * 0.017);
+        canopy.blobs.push({
+          x: ccx + Math.cos(a2) * r2, y: ccy + Math.sin(a2) * r2, rx: rx, ry: rx * (0.45 + rnd() * 0.4), rot: rnd() * 3,
+          ph: c * 1.7 + rnd() * 0.8, w: 0.55 + (c % 5) * 0.12, amp: Sm * (0.002 + rnd() * 0.004)
+        });
+      }
     }
-    dcv = U.makeCanvas(Math.ceil(L.W / 5), Math.ceil(L.H / 5));
+    dcv = U.makeCanvas(Math.ceil(L.W / 4), Math.ceil(L.H / 4));
     dctx = dcv.getContext('2d');
   }
 
@@ -609,7 +614,7 @@
   }
 
   function drawCanopy() {
-    var k = L.k, q = 5;
+    var k = L.k, q = 4;
     var sv = shadowVec(canopy.h);
     var cx = canopy.cx + sv[0], cy = canopy.cy + sv[1], R = canopy.R;
     var x0 = Math.max(0, cx - R), y0 = Math.max(0, cy - R), x1 = Math.min(L.W, cx + R), y1 = Math.min(L.H, cy + R);
@@ -619,7 +624,7 @@
     dctx.fillStyle = '#fff'; dctx.fillRect(X0, Y0, X1 - X0, Y1 - Y0);
     dctx.setTransform(1 / q, 0, 0, 1 / q, 0, 0);
     var sh = S.light.shade;
-    var m = 0.72 - 0.12 * S.lightU;
+    var m = 0.5 - 0.06 * S.lightU;
     dctx.fillStyle = 'rgb(' + ((255 - (255 - sh[0]) * m) | 0) + ',' + ((255 - (255 - sh[1]) * m) | 0) + ',' + ((255 - (255 - sh[2]) * m) | 0) + ')';
     dctx.beginPath();
     for (var i = 0; i < canopy.blobs.length; i++) {
@@ -756,7 +761,9 @@
     stats: stats, S: S, rake: rake,
     layout: function () { return L; }, garden: function () { return { cx: G.cx, cy: G.cy, Ri: G.Ri, Wz: G.Wz, s: G.s, Bmax: G.Bmax }; },
     forceTrans: function () { if (S.phase !== 'trans') startTrans(); },
-    restart: function () { S.restarting = 0; }
+    restart: function () { S.restarting = 0; },
+    _rocks: function () { return rocks; },
+    shadowInfo: function () { var sh = rocks.shadow; return sh ? { x: sh.x, y: sh.y, w: sh.w, h: sh.h, cw: sh.cv.width, ch: sh.cv.height, url: sh.cv.toDataURL(), maxH: rocks.maxH } : null; }
   };
 
   buildAll(false);

@@ -193,12 +193,12 @@
     var out = [];
     var lobes = [[0, 1.0], [0.82, 0.96], [-0.82, 0.96], [1.58, 0.8], [-1.58, 0.8], [2.28, 0.48], [-2.28, 0.48]];
     function rOf(th) {
-      var r = 0.3;
+      var r = 0.36;
       for (var j = 0; j < lobes.length; j++) {
         var d = Math.abs(th - lobes[j][0]);
         if (d > Math.PI) d = Math.PI * 2 - d;
-        var w = 0.4;
-        if (d < w) { var v = 0.3 + (lobes[j][1] - 0.3) * Math.pow(1 - d / w, 1.45); if (v > r) r = v; }
+        var w = 0.5;
+        if (d < w) { var v = 0.36 + (lobes[j][1] - 0.36) * Math.pow(1 - d / w, 1.1); if (v > r) r = v; }
       }
       return r + 0.022 * Math.abs(Math.sin(th * 46));
     }
