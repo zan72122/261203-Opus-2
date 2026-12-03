@@ -43,6 +43,8 @@
   const NS = 24, NT = 4; // 花びら（長さ方向×幅方向）
   const GNS = 8, GNT = 4; // 溝
   const CW = TW / NT, CH = TH / NS, GCH = TH / GNS;
+  // 彫る深さ（芯までの厚み (Rf-rc) に対する割合）: 0 あさい / 1 ふつう / 2 ふかい（芯の白がのぞく）/ 3 ふかすぎ（穴）
+  const DEPTHS = (F.DEPTHS = [0.36, 0.64, 1.07, 1.62]);
   const LSTEP = TW + PAD;
   const GRID = (NS + 1) * (NT + 1);
 
@@ -64,8 +66,11 @@
 
   // =========================================================
   class Candle {
-    constructor(layers, seed) {
+    constructor(layers, seed, mix) {
       this.layers = layers ? layers.slice() : [];
+      // マーブル（前の色とまざった層）: 層ごとに -1 または まざった色
+      this.mix = [];
+      for (let i = 0; i < this.layers.length; i++) this.mix.push(mix && mix[i] !== undefined ? mix[i] : -1);
       this.seed = seed || ((Math.random() * 1e9) | 0);
       this.rc = 0.05; // 白い芯の半径
       this.Rf = 0.14; // 仕上がり半径
@@ -78,6 +83,16 @@
       this.petals = [];
       this.tex = null;
       this.burnt = false;
+      this.frost = 0; // 冷えて白っぽい
+      this.hot = 0; // 熱くてやわらかい
+    }
+    addLayer(c, mixWith) {
+      this.layers.push(c);
+      this.mix.push(mixWith === undefined ? -1 : mixWith);
+    }
+    popLayer() {
+      this.mix.pop();
+      return this.layers.pop();
     }
     radius() {
       return this.rc + this.layers.length * this.th;
@@ -120,8 +135,19 @@
       for (let k = 0; k < this.petals.length; k++) {
         const p = this.petals[k];
         p.id = k;
-        p.state = 0; // 0:未 1:切っている 2:めくれている 3:完了
+        p.state = 0; // 0:未 1:切っている 2:めくれている 3:完了 4:とれた（机の上のかけら）
         p.cut = 0;
+        p.dl = 2; // 彫る深さ
+        p.dr = 0; // 垂れ（くたっ）
+        p.drT = 0;
+        p.spv = 0; // 巻きすぎ（くるくる）
+        p.spT = 0;
+        p.pf = 1; // 硬さ（冷えていると巻きが小さい）
+        p.crk = 0; // 細いヒビ
+        p.wob = 0; // ぷるん
+        p.q = 3; // できばえ 3:大成功 2:ふつう 1:いまいち 0:失敗のまま
+        p.fixed = 0; // 直した回数
+        p.off = '';
         p.P = 0;
         p.lift = 0;
         p.t = 0;
@@ -148,54 +174,71 @@
     finishAll() {
       if (!this.petals.length) this.makePetals();
       for (const p of this.petals) {
-        p.state = 3;
+        if (p.state !== 4) p.state = 3;
         p.P = 1;
         p.lift = 0;
         p.cut = 1;
+        p.dr = p.drT;
+        p.spv = p.spT;
+        p.wob = 0;
       }
-      this.flat = 1;
+      if (this.flat < 0.5) this.flat = 0;
+      else this.flat = 1;
       this.gloss = 1;
       this.Rvis = this.radius();
     }
 
+    // 花びらの結果を保存用の小さな配列に
+    petalData() {
+      return this.petals.map((p) => [p.state === 4 ? 1 : 0, p.dl, +p.drT.toFixed(2), p.spT, +p.pf.toFixed(2), +p.crk.toFixed(2), p.q, p.fixed]);
+    }
+    applyPetalData(a) {
+      if (!this.petals.length) this.makePetals();
+      if (!Array.isArray(a)) return;
+      for (let k = 0; k < this.petals.length && k < a.length; k++) {
+        const p = this.petals[k], d = a[k];
+        if (!Array.isArray(d)) continue;
+        p.state = d[0] ? 4 : 3;
+        p.off = d[0] ? 'crack' : '';
+        p.dl = F.clamp(d[1] | 0, 0, 3);
+        p.drT = p.dr = +d[2] || 0;
+        p.spT = p.spv = +d[3] || 0;
+        p.pf = d[4] === undefined ? 1 : +d[4];
+        p.crk = +d[5] || 0;
+        p.q = d[6] === undefined ? 3 : d[6] | 0;
+        p.fixed = d[7] | 0;
+      }
+    }
+    // 層の色（i: 内側から数えた番号）。マーブル層は前の色とうずを巻く
+    layerColor(i, t, s) {
+      const c = this.layers[i];
+      const m = this.mix[i];
+      if (m === undefined || m < 0) return WAX[c];
+      const v = Math.sin(t * 7.5 + s * 15 + 2.6 * Math.sin(s * 8 - t * 4 + i) + i * 1.7);
+      return v > 0.1 ? WAX[m] : WAX[c];
+    }
+
+    // 形（深さに関係しない部分）と外側の面だけ先に作る。切り口・溝は深さごとに必要になったとき作る
     buildTextures() {
-      const n = this.layers.length;
-      const th = this.th;
-      const D = (this.Rf - this.rc) * 1.07; // 芯の白がほんの少し見える深さ
-      const lay = this.layers;
-      const outerC = this.outer();
-      const SS = 3;
       const N = TW * TH;
-      const cutC = new Float32Array(N * 3);
+      const SS = 3;
       const alpha = new Float32Array(N);
       const cutM = new Float32Array(N);
       const outM = new Float32Array(N);
       const grvM = new Float32Array(N);
       for (let py = 0; py < TH; py++) {
         for (let px = 0; px < TW; px++) {
-          let r = 0, g = 0, b = 0, a = 0;
+          let a = 0;
           for (let sy = 0; sy < SS; sy++) {
             const s = (py + (sy + 0.5) / SS) / TH;
             const f = Math.pow(1 - s, 0.8);
             for (let sx = 0; sx < SS; sx++) {
               const t = ((px + (sx + 0.5) / SS) / TW) * 2 - 1;
-              const e = f - t * t;
-              if (e <= 0) continue;
-              const k = Math.floor((D * e) / th);
-              const c = k < n ? WAX[lay[n - 1 - k]] : CORE;
-              r += c[0];
-              g += c[1];
-              b += c[2];
-              a++;
+              if (f - t * t > 0) a++;
             }
           }
           const idx = py * TW + px;
           alpha[idx] = a / (SS * SS);
-          if (a) {
-            cutC[idx * 3] = r / a;
-            cutC[idx * 3 + 1] = g / a;
-            cutC[idx * 3 + 2] = b / a;
-          }
           const t = ((px + 0.5) / TW) * 2 - 1;
           const s = (py + 0.5) / TH;
           const ed = Math.sqrt(Math.pow(1 - s, 0.8)) - Math.abs(t);
@@ -204,46 +247,13 @@
           grvM[idx] = (0.78 + 0.22 * F.smooth(ed / 0.22)) * (0.92 + 0.08 * s);
         }
       }
-      const tmp = [0, 0, 0];
-      const cutCol = (i) => {
-        tmp[0] = cutC[i * 3] * 0.94 + 255 * 0.06;
-        tmp[1] = cutC[i * 3 + 1] * 0.94 + 255 * 0.06;
-        tmp[2] = cutC[i * 3 + 2] * 0.94 + 255 * 0.06;
-        return tmp;
-      };
-      const outCol = () => outerC;
-      const mk = (colFn, mulArr, levels) => {
-        const cv = F.mkCanvas(levels * LSTEP, TH);
-        const g = cv.getContext('2d');
-        const img = g.createImageData(cv.width, TH);
-        const d = img.data;
-        for (let L = 0; L < levels; L++) {
-          const bL = levels === 1 ? 1 : 0.4 + (L * 0.88) / (levels - 1);
-          for (let py = 0; py < TH; py++) {
-            for (let px = 0; px < TW; px++) {
-              const idx = py * TW + px;
-              const al = alpha[idx];
-              if (!al) continue;
-              const o = (py * cv.width + L * LSTEP + px) * 4;
-              const c = colFn(idx);
-              const m = mulArr[idx] * bL;
-              if (m <= 1) {
-                d[o] = c[0] * m;
-                d[o + 1] = c[1] * m;
-                d[o + 2] = c[2] * m;
-              } else {
-                const w = Math.min(1, (m - 1) * 1.4);
-                d[o] = c[0] + (255 - c[0]) * w;
-                d[o + 1] = c[1] + (255 - c[1]) * w;
-                d[o + 2] = c[2] + (255 - c[2]) * w;
-              }
-              d[o + 3] = al * 255;
-            }
-          }
-        }
-        g.putImageData(img, 0, 0);
-        return cv;
-      };
+      const outC = new Float32Array(N * 3);
+      const oc = this.outer();
+      for (let i = 0; i < N; i++) {
+        outC[i * 3] = oc[0];
+        outC[i * 3 + 1] = oc[1];
+        outC[i * 3 + 2] = oc[2];
+      }
       const emptyMask = (ns, nt) => {
         const m = new Uint8Array(ns * nt);
         const ch = TH / ns, cw = TW / nt;
@@ -258,28 +268,144 @@
         }
         return m;
       };
+      this._tb = { alpha, cutM, grvM };
       this.tex = {
-        cut: mk(cutCol, cutM, K),
-        outer: mk(outCol, outM, K),
-        groove: mk(cutCol, grvM, 1),
+        outer: atlas(outC, alpha, outM, K),
         empty: emptyMask(NS, NT),
         gempty: emptyMask(GNS, GNT),
+        cut: [],
+        groove: [],
+        lv: this,
       };
+      // 余韻のスプライト用：使う深さだけ
+      for (const p of this.petals) if (p.state !== 0) this.texLevel(p.dl);
+      if (!this.petals.length || !this.tex.cut[2]) this.texLevel(2);
     }
+
+    // 深さ dl の切り口（花びらの裏）と溝（本体のめくれた跡）のテクスチャ
+    texLevel(dl) {
+      const tex = this.tex;
+      if (!tex) return null;
+      if (tex.cut[dl]) return tex;
+      const N = TW * TH;
+      const SS = 3;
+      const n = this.layers.length;
+      const th = this.th;
+      const D = (this.Rf - this.rc) * DEPTHS[dl];
+      const holeThr = n * th + this.rc * 0.3;
+      const tb = this._tb;
+      const cutC = new Float32Array(N * 3);
+      const grvC = new Float32Array(N * 3);
+      for (let py = 0; py < TH; py++) {
+        for (let px = 0; px < TW; px++) {
+          let r = 0, g = 0, b = 0, a = 0, hr = 0, hg = 0, hb = 0, hn = 0;
+          for (let sy = 0; sy < SS; sy++) {
+            const s = (py + (sy + 0.5) / SS) / TH;
+            const f = Math.pow(1 - s, 0.8);
+            for (let sx = 0; sx < SS; sx++) {
+              const t = ((px + (sx + 0.5) / SS) / TW) * 2 - 1;
+              const e = f - t * t;
+              if (e <= 0) continue;
+              const dd = D * e;
+              const k = Math.floor(dd / th);
+              const c = k < n ? this.layerColor(n - 1 - k, t, s) : CORE;
+              r += c[0];
+              g += c[1];
+              b += c[2];
+              a++;
+              const hq = dl === 3 ? 1 - Math.pow((s - 0.4) / 0.21, 2) - Math.pow(t / 0.34, 2) : -1;
+              if (hq > 0 && dd > holeThr * 0.5) {
+                // 穴：芯の向こうまで彫りぬいた暗いすきま（溝のまん中にぽっかり）
+                const bey = F.smooth(hq * 2.4);
+                hr += F.lerp(96, 26, bey);
+                hg += F.lerp(64, 16, bey);
+                hb += F.lerp(46, 12, bey);
+                hn++;
+              } else {
+                hr += c[0] * 0.94 + 15.3;
+                hg += c[1] * 0.94 + 15.3;
+                hb += c[2] * 0.94 + 15.3;
+              }
+            }
+          }
+          const idx = py * TW + px;
+          if (a) {
+            cutC[idx * 3] = (r / a) * 0.94 + 255 * 0.06;
+            cutC[idx * 3 + 1] = (g / a) * 0.94 + 255 * 0.06;
+            cutC[idx * 3 + 2] = (b / a) * 0.94 + 255 * 0.06;
+            grvC[idx * 3] = hr / a;
+            grvC[idx * 3 + 1] = hg / a;
+            grvC[idx * 3 + 2] = hb / a;
+          }
+        }
+      }
+      tex.cut[dl] = atlas(cutC, tb.alpha, tb.cutM, K);
+      tex.groove[dl] = atlas(grvC, tb.alpha, tb.grvM, 1);
+      return tex;
+    }
+    // 花びらの切り口の厚み（見た目）
+    depthOf(p) {
+      return (this.Rf - this.rc) * Math.min(DEPTHS[p.dl], 1.12);
+    }
+  }
+  // 明るさ別に並べたテクスチャ（levels 段）
+  function atlas(col, alpha, mulArr, levels) {
+    const cv = F.mkCanvas(levels * LSTEP, TH);
+    const g = cv.getContext('2d');
+    const img = g.createImageData(cv.width, TH);
+    const d = img.data;
+    for (let L = 0; L < levels; L++) {
+      const bL = levels === 1 ? 1 : 0.4 + (L * 0.88) / (levels - 1);
+      for (let py = 0; py < TH; py++) {
+        for (let px = 0; px < TW; px++) {
+          const idx = py * TW + px;
+          const al = alpha[idx];
+          if (!al) continue;
+          const o = (py * cv.width + L * LSTEP + px) * 4;
+          const c0 = col[idx * 3], c1 = col[idx * 3 + 1], c2 = col[idx * 3 + 2];
+          const m = mulArr[idx] * bL;
+          if (m <= 1) {
+            d[o] = c0 * m;
+            d[o + 1] = c1 * m;
+            d[o + 2] = c2 * m;
+          } else {
+            const w = Math.min(1, (m - 1) * 1.4);
+            d[o] = c0 + (255 - c0) * w;
+            d[o + 1] = c1 + (255 - c1) * w;
+            d[o + 2] = c2 + (255 - c2) * w;
+          }
+          d[o + 3] = al * 255;
+        }
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return cv;
   }
   F.Candle = Candle;
 
   // ---- 花びらの曲がり方 ----
   // α(s)：帯の接線が「真上」から外側へ倒れる角度。根元から先へ順にめくれる。
+  //   spv: 巻きすぎ（くるくる）/ pf: 硬さ（冷えて巻きが小さい）/ dr: 熱くて垂れる / wob: ぷるん
   function petalAlpha(p, s, P, lift) {
     let f;
     if (P <= 1) f = F.clamp(P * 1.7 - 0.7 * s, 0, 1);
     else f = P;
+    const sp = p.spv || 0;
     const sh =
       p.kind === 0
-        ? p.a1 * (1 - Math.exp(-s / 0.07)) + p.a2 * Math.pow(s, 1.4)
-        : p.a1 * (1 - Math.exp(-s / 0.09)) - p.a2 * Math.pow(s, 1.3) + p.a3 * Math.pow(s, p.q);
-    return f * sh + lift * 0.45 * s * s;
+        ? p.a1 * (1 - Math.exp(-s / 0.07)) + p.a2 * (1 + 0.8 * sp) * Math.pow(s, 1.4 - 0.12 * sp)
+        : p.a1 * (1 - Math.exp(-s / 0.09)) - p.a2 * Math.pow(s, 1.3) + p.a3 * (1 + 0.9 * sp) * Math.pow(s, p.q - 0.3 * sp);
+    let al = f * sh * (p.pf === undefined ? 1 : p.pf) + lift * 0.45 * s * s;
+    const dr = p.dr || 0;
+    if (dr > 0.001) {
+      const hang =
+        p.kind === 0
+          ? 1.15 * (1 - Math.exp(-s / 0.05)) + 1.8 * F.smooth(s / 0.42)
+          : 1.3 * (1 - Math.exp(-s / 0.05)) + 1.0 * F.smooth(s / 0.4);
+      al += (hang * Math.min(1, f * 1.4) - al) * dr;
+    }
+    if (p.wob) al += p.wob * s * Math.sin(F.clock * 14 + p.id * 1.9);
+    return al;
   }
 
   // ---- 本体の輪郭（半径プロファイル） ----
@@ -371,7 +497,6 @@
     const R = cd.Rvis, sc = v.sc, cx = v.cx, topY = v.topY;
     const tex = cd.tex;
     const gl = cd.gloss;
-    const D = (cd.Rf - cd.rc) * 1.07;
     const specPow = 8 + 34 * gl;
     const specAmt = 0.08 + 0.45 * gl;
     const sweepOn = v.sweep !== undefined && v.sweep > -0.1 && v.sweep < 1.3;
@@ -379,7 +504,10 @@
     const sweepW = sc * 0.09;
     for (let pi = 0; pi < cd.petals.length; pi++) {
       const p = cd.petals[pi];
-      if (p.state === 0) continue;
+      if (p.state === 0 || p.state === 4) continue;
+      cd.texLevel(p.dl);
+      const D = cd.depthOf(p);
+      const cutImg = tex.cut[p.dl];
       const a = p.phi - v.rot;
       const sa = Math.sin(a), ca = Math.cos(a);
       const P = p.P, lift = p.lift;
@@ -468,7 +596,7 @@
             img = tex.outer;
           } else {
             if (facing >= 0) continue;
-            img = tex.cut;
+            img = cutImg;
             nx = -nx;
             ny = -ny;
             nz = -nz;
@@ -520,6 +648,7 @@
       if (p.state === 0) continue;
       const a0 = p.phi - v.rot;
       if (Math.cos(a0) < -Math.sin(p.psi) - 0.1) continue;
+      const gimg = cd.texLevel(p.dl).groove[p.dl];
       for (let j = 0; j < GNS; j++) {
         const y0 = p.yb + (j / GNS) * p.L;
         const y1 = p.yb + ((j + 1) / GNS) * p.L;
@@ -530,7 +659,7 @@
           if (Math.cos((b0 + b1) * 0.5) < -0.2) continue;
           const s0 = Math.sin(b0), c0 = Math.cos(b0), s1 = Math.sin(b1), c1 = Math.cos(b1);
           drawCell(
-            g, tex.groove, i * CW, j * GCH, CW, GCH,
+            g, gimg, i * CW, j * GCH, CW, GCH,
             cx + sc * R * s0, topY + sc * ((1 - y0) * CE + R * c0 * SE),
             cx + sc * R * s1, topY + sc * ((1 - y0) * CE + R * c1 * SE),
             cx + sc * R * s0, topY + sc * ((1 - y1) * CE + R * c0 * SE),
@@ -541,6 +670,68 @@
       }
     }
     g.setTransform(bt.s, 0, 0, bt.s, bt.ox, bt.oy);
+  }
+
+  // ---- ヒビ（本体） ----
+  const _sp = {};
+  function surf(cd, v, phi, y) {
+    return F.surfacePoint(cd, v, phi, y, _sp);
+  }
+  function drawBodyCrack(g, cd, v, p) {
+    const sc = v.sc;
+    const lines = [
+      [[0, 0.02], [0.12, -0.03], [0.05, -0.08], [0.2, -0.13]],
+      [[0, 0.02], [-0.16, 0.0], [-0.22, -0.06]],
+      [[0.04, p.L * 0.5], [0.3, p.L * 0.55], [0.36, p.L * 0.68]],
+    ];
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      g.strokeStyle = pass ? 'rgba(255,255,255,0.9)' : 'rgba(60,35,25,0.45)';
+      g.lineWidth = Math.max(1.2, sc * (pass ? 0.005 : 0.011));
+      for (const ln of lines) {
+        g.beginPath();
+        for (let k = 0; k < ln.length; k++) {
+          const q = surf(cd, v, p.phi + ln[k][0] * (p.id & 1 ? -1 : 1), p.yb + ln[k][1]);
+          if (k === 0) g.moveTo(q.x, q.y);
+          else g.lineTo(q.x, q.y);
+        }
+        g.stroke();
+      }
+    }
+  }
+  // ---- 花びらのヒビ（冷えたまま彫ったとき） ----
+  function lerpGrid(p, j, ti, out) {
+    const j0 = Math.floor(j), fj = j - j0;
+    const i0 = Math.floor(ti), fi = ti - i0;
+    const a = j0 * (NT + 1) + i0, b = a + 1, c = a + NT + 1, d = c + 1;
+    out.x = (p.gx[a] * (1 - fi) + p.gx[b] * fi) * (1 - fj) + (p.gx[c] * (1 - fi) + p.gx[d] * fi) * fj;
+    out.y = (p.gy[a] * (1 - fi) + p.gy[b] * fi) * (1 - fj) + (p.gy[c] * (1 - fi) + p.gy[d] * fi) * fj;
+    out.z = (p.wz[a] * (1 - fi) + p.wz[b] * fi) * (1 - fj) + (p.wz[c] * (1 - fi) + p.wz[d] * fi) * fj;
+    return out;
+  }
+  const _lp = {};
+  function drawPetalCracks(g, cd, v) {
+    for (const p of cd.petals) {
+      if (p.state !== 3 || p.crk < 0.03) continue;
+      const pts = [[2.2, 0.6], [2.8, 1.4], [2.3, 2.1], [3.1, 2.9], [2.6, 3.5]];
+      const pts2 = [[5.2, 1.0], [5.9, 1.9], [5.4, 2.8]];
+      for (let pass = 0; pass < 2; pass++) {
+        g.strokeStyle = pass ? 'rgba(255,255,255,' + (0.9 * p.crk).toFixed(3) + ')' : 'rgba(50,30,20,' + (0.45 * p.crk).toFixed(3) + ')';
+        g.lineWidth = Math.max(1.2, v.sc * (pass ? 0.0045 : 0.009));
+        for (const set of [pts, pts2]) {
+          g.beginPath();
+          let ok = true;
+          for (let k = 0; k < set.length; k++) {
+            const q = lerpGrid(p, set[k][0], set[k][1], _lp);
+            if (q.z < -0.03) ok = false;
+            if (k === 0) g.moveTo(q.x, q.y);
+            else g.lineTo(q.x, q.y);
+          }
+          if (ok) g.stroke();
+        }
+      }
+    }
   }
 
   // ---- 本体 ----
@@ -560,7 +751,7 @@
       const b = getBlob();
       for (let pi = 0; pi < cd.petals.length; pi++) {
         const p = cd.petals[pi];
-        if (p.state === 0 || p.P < 0.08) continue;
+        if (p.state === 0 || p.state === 4 || p.P < 0.08) continue;
         const a = p.phi - v.rot;
         const c = Math.cos(a);
         if (c <= 0.02) continue;
@@ -573,6 +764,22 @@
         g.drawImage(b, X - wd / 2, Y - ht / 2, wd, ht);
       }
       g.globalAlpha = 1;
+      // 割れて取れた花びらのまわりの細いヒビ
+      for (let pi = 0; pi < cd.petals.length; pi++) {
+        const p = cd.petals[pi];
+        if (p.state !== 4 || p.off !== 'crack') continue;
+        if (Math.cos(p.phi - v.rot) < 0.05) continue;
+        drawBodyCrack(g, cd, v, p);
+      }
+    }
+    // 冷えると白っぽく粉をふいたように、熱いと内側からほんのり赤く
+    if (cd.frost > 0.01) {
+      g.fillStyle = 'rgba(226,238,255,' + (0.34 * cd.frost).toFixed(3) + ')';
+      g.fillRect(cx - R * sc * 1.1, topY - sc * 0.1, R * sc * 2.2, sc * (CE + 0.2));
+    }
+    if (cd.hot > 0.01) {
+      g.fillStyle = 'rgba(255,120,50,' + (0.12 * cd.hot).toFixed(3) + ')';
+      g.fillRect(cx - R * sc * 1.1, topY - sc * 0.1, R * sc * 2.2, sc * (CE + 0.2));
     }
     // 円柱の陰影
     const xr = R * 1.04 * sc;
@@ -728,6 +935,7 @@
       drawQuadList(g, frontList, bt);
       g.setTransform(bt.s, 0, 0, bt.s, bt.ox, bt.oy);
     }
+    if (has) drawPetalCracks(g, cd, v);
     return backList.length + frontList.length;
   };
 
@@ -779,7 +987,14 @@
     g.fill();
     const v = { cx, topY, sc, rot: rot || 0, wickTop: topY - sc * 0.06 };
     F.renderCandle(g, cd, v, { s: dpr, ox: 0, oy: 0 });
-    return { canvas: cv, w, h, cx, topY, baseY, wickX: cx + Math.max(1.3, 0.011 * sc) * 1.1, wickY: v.wickTop };
+    // 彫りぬいた穴の位置（灯すと光がもれる）
+    const holes = [];
+    for (const p of cd.petals) {
+      if (p.dl !== 3 || p.state === 0) continue;
+      const q = F.surfacePoint(cd, v, p.phi, p.yb + p.L * 0.4);
+      if (q.z > 0.05) holes.push({ x: q.x, y: q.y, z: q.z, r: p.L * 0.12 * sc });
+    }
+    return { canvas: cv, w, h, cx, topY, baseY, holes, wickX: cx + Math.max(1.3, 0.011 * sc) * 1.1, wickY: v.wickTop };
   };
 
   F.TEXINFO = { TW, TH, K, NS, NT };

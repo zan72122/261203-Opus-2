@@ -135,5 +135,96 @@
     pop() {
       this.tone(700, 1100, 0.08, 'sine', 0.07);
     },
+    // ---- 分岐・失敗・イタズラ用（どれもやさしい音） ----
+    // ぱきっ（冷えたロウが割れる：小枝のような軽い音）
+    crack() {
+      this.noise(0.07, 0.1, 'highpass', 2800, 0, 0.8, 0, 0.002);
+      this.tone(1500, 1100, 0.05, 'triangle', 0.05);
+      this.tone(820, 640, 0.14, 'sine', 0.05, 0.04);
+    },
+    // とろーん（熱くてくたっ）
+    droop() {
+      this.tone(520, 270, 0.75, 'sine', 0.08, 0, 0.03);
+      this.tone(780, 400, 0.6, 'sine', 0.035, 0.06, 0.03);
+    },
+    // ぺたっ（くっつける）
+    stick() {
+      this.noise(0.08, 0.07, 'lowpass', 900, 300, 1, 0, 0.004);
+      this.tone(330, 494, 0.14, 'sine', 0.08);
+      this.tone(659, 659, 0.3, 'triangle', 0.05, 0.1);
+    },
+    // くるるん（巻きすぎ）
+    spiral() {
+      for (let i = 0; i < 6; i++) {
+        const f = PENTA[(i + 1) % PENTA.length];
+        this.tone(f, f * 1.03, 0.16, 'triangle', 0.055, i * 0.045);
+      }
+    },
+    // ぽろっ（取れる）
+    popOff() {
+      this.tone(620, 310, 0.16, 'sine', 0.08);
+      this.tone(330, 220, 0.12, 'sine', 0.05, 0.13);
+    },
+    // ぽこっ（穴があく）
+    poke() {
+      this.tone(210, 520, 0.13, 'sine', 0.11);
+      this.noise(0.1, 0.04, 'bandpass', 1200, 600, 2, 0.03);
+    },
+    // ちっ（深くなるたび、音が高くなる）
+    tick(k) {
+      const f = PENTA[Math.min(PENTA.length - 1, k)];
+      this.tone(f, f, 0.1, 'sine', 0.045);
+    },
+    // 大成功
+    great() {
+      [0, 2, 4, 6, 9].forEach((k, i) => {
+        const f = PENTA[k];
+        this.tone(f, f, 0.8, 'sine', 0.07, i * 0.07, 0.01);
+      });
+    },
+    // いまいち
+    meh() {
+      this.tone(392, 370, 0.35, 'triangle', 0.06);
+      this.tone(330, 320, 0.3, 'sine', 0.03, 0.08);
+    },
+    // じゅっ（熱いロウを水に）
+    sizzle() {
+      this.noise(0.7, 0.06, 'highpass', 5200, 2600, 0.7, 0, 0.01);
+    },
+    // ちゃぷん（水）
+    splash() {
+      this.noise(0.35, 0.07, 'bandpass', 1500, 500, 0.9);
+      for (let i = 0; i < 4; i++) {
+        const f = 600 + Math.random() * 700;
+        this.tone(f, f * 1.6, 0.06, 'sine', 0.05, 0.08 + i * 0.07);
+      }
+    },
+    // そよそよ（扇風機）
+    fan() {
+      this.noise(0.9, 0.045, 'lowpass', 500, 900, 0.7, 0, 0.12);
+    },
+    // ぽわん（ランプ）
+    warm() {
+      this.tone(170, 230, 0.6, 'sine', 0.06, 0, 0.1);
+      this.tone(340, 350, 0.5, 'sine', 0.025, 0, 0.1);
+    },
+    // ふっ（ろうそくを吹き消す）
+    blow() {
+      this.noise(0.55, 0.08, 'bandpass', 900, 380, 0.6, 0, 0.04);
+    },
+    // とろっ（溶ける）
+    melt() {
+      this.tone(440, 230, 0.5, 'sine', 0.07, 0, 0.02);
+      this.tone(660, 350, 0.4, 'sine', 0.03, 0.05, 0.02);
+    },
+    // こつん（まだつかない）
+    knock() {
+      this.tone(300, 250, 0.08, 'sine', 0.08);
+    },
+    // ことん（まっすぐ立つ）
+    thunk() {
+      this.tone(180, 140, 0.18, 'sine', 0.12);
+      this.noise(0.1, 0.05, 'lowpass', 700, 300, 1);
+    },
   });
 })();
