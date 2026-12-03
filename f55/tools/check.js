@@ -15,7 +15,7 @@ const thr = flags.find(f => f.startsWith('--throttle='));
 const THROTTLE = thr ? +thr.split('=')[1] : 1;
 fs.mkdirSync(OUT, { recursive: true });
 
-const url = 'file://' + path.resolve(__dirname, '..', 'index.html');
+const url = 'file://' + path.resolve(__dirname, '..', 'index.html') + (flags.includes('--noauto') ? '?noauto' : '');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
@@ -49,6 +49,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   await shot('01_start');
   await log('start');
+  for (const i of [0, 1]) {
+    const d = await page.evaluate(i => window.__f55.sheetURL(i), i);
+    if (d) fs.writeFileSync(path.join(OUT, `sample${i}.png`), Buffer.from(d.split(',')[1], 'base64'));
+  }
 
   if (AUTO) {
     // 1回だけ触れて放置 → 60秒以内に紙が来て写し取りまで進むか
@@ -122,6 +126,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await sleep(1800); await shot('14_wall');
     await log('wall', { perf: await perf() });
     await sleep(5000); await shot('15_wall_dry');
+    { const n = (await st()).hung; const d = await page.evaluate(i => window.__f55.sheetURL(i), n - 1); if (d) fs.writeFileSync(path.join(OUT, 'made.png'), Buffer.from(d.split(',')[1], 'base64')); }
     // 6) たらいに戻る
     await page.mouse.click(W / 2, H / 2);
     await sleep(2000); await shot('16_back');

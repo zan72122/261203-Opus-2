@@ -14,6 +14,7 @@
   const cvs = document.getElementById('c');
   const ctx = cvs.getContext('2d', { alpha: false });
   const DEBUG = /[?&]debug\b/.test(location.search);
+  const NOAUTO = /[?&]noauto\b/.test(location.search); // 確認用: 紙の自動送りを止める
 
   // ---------------------------------------------------------------- helpers
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -48,7 +49,7 @@
     pw: 1.32, ph: 1.0, slots: [], ropes: [], sw: 100, sh: 75 };
   const EXT = 1.03;
   let bgTub = null, bgWall = null, waterBase = null, waterOver = null, specC = null;
-  let inkC = null, ictx = null, IS = 512, washi = null, fibers = null, SW = 600, SH = 455, shadowSprite = null;
+  let inkC = null, ictx = null, filmC = null, IS = 512, washi = null, fibers = null, SW = 600, SH = 455, shadowSprite = null;
 
   function layout() {
     const W = Math.max(300, window.innerWidth | 0), H = Math.max(300, window.innerHeight | 0);
@@ -83,15 +84,16 @@
       for (let c = 0; c < cols; c++) { const x = mx + cellW * (c + 0.5); L.slots.push({ x, y: ropeY(r, x), row: r }); }
     }
 
-    IS = Math.round(clamp(2 * EXT * R * Math.min(L.dpr, 1.5), 256, 1024));
+    IS = Math.round(clamp(2 * EXT * R * Math.min(L.dpr, 1.25), 256, 900));
     inkC = mk(IS, IS); ictx = inkC.getContext('2d');
+    seed = 505; filmC = makeFilm();
     SW = Math.round(clamp(L.pw * R * Math.min(L.dpr, 1.6), 300, 760)); SH = Math.round(SW * L.ph / L.pw);
     seed = 101; washi = makeWashi(SW, SH); fibers = makeFibers(SW, SH);
     seed = 202; buildWater();
     seed = 303; buildBgTub();
     seed = 404; buildBgWall();
     buildShadowSprite();
-    inkDirty = true;
+    markAll();
     for (let i = 0; i < hung.length; i++) { const s = L.slots[Math.min(i, L.slots.length - 1)]; hung[i].x = s.x; hung[i].y = s.y; }
   }
   function ropeY(r, x) { const rp = L.ropes[r]; const u = (x - L.W / 2) / (L.W * 0.47); return rp.y0 + rp.sag * (1 - u * u); }
@@ -124,6 +126,19 @@
     for (let i = 0; i < w * h / 9000; i++) {
       g.fillStyle = `rgba(${120 + rnd() * 40 | 0},${95 + rnd() * 30 | 0},${60 + rnd() * 20 | 0},${0.15 + rnd() * 0.25})`;
       g.beginPath(); g.ellipse(rnd() * w, rnd() * h, (0.5 + rnd() * 1.6) * s, (0.4 + rnd() * 0.8) * s, rnd() * TAU, 0, TAU); g.fill();
+    }
+    return c;
+  }
+  // 絵の具の膜の厚みむら (低解像度で描いて拡大 → なめらか)
+  function makeFilm() {
+    const n = 192, c = mk(n, n), g = c.getContext('2d');
+    for (let i = 0; i < 90; i++) {
+      const x = rnd() * n, y = rnd() * n, r = (4 + rnd() * 22), sx = 0.5 + rnd() * 1.6;
+      g.save(); g.translate(x, y); g.rotate(rnd() * TAU); g.scale(sx, 1 / sx);
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
+      const a = 0.25 + rnd() * 0.5;
+      gr.addColorStop(0, `rgba(0,0,0,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(-r, -r, 2 * r, 2 * r); g.restore();
     }
     return c;
   }
@@ -237,7 +252,7 @@
     const N = 36;
     for (let i = 0; i < N; i++) {
       const a0 = (i / N) * TAU + 0.05, a1 = ((i + 1) / N) * TAU + 0.05;
-      g.fillStyle = rgb([212 + rnd() * 24, 176 + rnd() * 22, 122 + rnd() * 18]);
+      const tv = rnd() * 14; g.fillStyle = rgb([214 + tv + rnd() * 6, 178 + tv + rnd() * 6, 124 + tv * 0.8 + rnd() * 5]);
       g.beginPath(); g.arc(cx, cy, r1, a0, a1); g.arc(cx, cy, r0, a1, a0, true); g.closePath(); g.fill();
       g.save(); g.clip();
       for (let k = 0; k < 5; k++) {
@@ -330,12 +345,9 @@
       g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 1.4, 1 + rnd() * 1.4);
     }
     // 窓からの光
-    g.save(); g.globalCompositeOperation = 'lighter';
-    gr = g.createLinearGradient(0, 0, W * 0.7, H);
-    gr.addColorStop(0, 'rgba(255,236,200,0.10)'); gr.addColorStop(1, 'rgba(255,236,200,0)');
-    g.fillStyle = gr;
-    g.beginPath(); g.moveTo(0, 0); g.lineTo(W * 0.42, 0); g.lineTo(W * 0.78, H); g.lineTo(W * 0.2, H); g.closePath(); g.fill();
-    g.restore();
+    gr = g.createRadialGradient(W * 0.05, -H * 0.1, 0, W * 0.05, -H * 0.1, Math.hypot(W, H) * 0.9);
+    gr.addColorStop(0, 'rgba(255,240,210,0.22)'); gr.addColorStop(0.5, 'rgba(255,240,210,0.06)'); gr.addColorStop(1, 'rgba(60,40,20,0.10)');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
     // 幅木
     const by = H * 0.955;
     gr = g.createLinearGradient(0, by, 0, H);
@@ -372,6 +384,13 @@
   let baseInk = null;   // 水面全体を覆った色
   let inkDirty = true, geomDirty = false, cullReq = false, totalV = 0;
   let clearX = null;    // 紙を剥がした範囲 (x <= clearX) のインクを消す
+  // 描き直しが必要な範囲 (正規化座標)。null = 全体
+  let dirtyAll = true, dx0 = 1e9, dy0 = 1e9, dx1 = -1e9, dy1 = -1e9;
+  function markAll() { dirtyAll = true; inkDirty = true; }
+  function markRect(x0, y0, x1, y1) {
+    if (x0 < dx0) dx0 = x0; if (y0 < dy0) dy0 = y0; if (x1 > dx1) dx1 = x1; if (y1 > dy1) dy1 = y1;
+    inkDirty = true;
+  }
   let scratch = new Float64Array(1 << 15);
 
   function inflate(px, py, dA) {
@@ -384,7 +403,7 @@
         v[i] = px + dx * s; v[i + 1] = py + dy * s;
       }
     }
-    geomDirty = true;
+    geomDirty = true; dirtyAll = true;
   }
   const SIG = 0.075, SIG_INV = 1 / (SIG * SIG), SIG_LIM = 9 * SIG * SIG;
   function drag(px, py, vx, vy) {
@@ -398,6 +417,8 @@
       }
     }
     geomDirty = true;
+    const r = 3 * SIG + Math.abs(vx) + Math.abs(vy) + 0.01;
+    markRect(px - r, py - r, px + r, py + r);
   }
   function dragPath(x0, y0, x1, y1, k) {
     const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
@@ -407,10 +428,15 @@
   }
 
   function refineAll() {
+    const t0 = performance.now();
+    refineInner();
+    prof.refine += performance.now() - t0;
+  }
+  function refineInner() {
     let tot = 0;
     for (const p of polys) tot += p.n;
-    const kq = Math.max(1, tot / 42000);
-    const mxI = 0.0105 * kq, mnI = 0.0032 * kq, mxO = 0.12, mnO = 0.035;
+    const kq = Math.max(1, tot / 26000);
+    const mxI = 0.0115 * kq, mnI = 0.0035 * kq, mxO = 0.12, mnO = 0.035;
     totalV = 0;
     for (const p of polys) { refinePoly(p, mxI, mnI, mxO, mnO); totalV += p.n; }
     geomDirty = false; inkDirty = true;
@@ -476,7 +502,7 @@
       if (classify(polys[i]) === 1) { baseInk = polys[i].paint; polys.splice(0, i + 1); break; }
     }
     for (let i = polys.length - 1; i >= 0; i--) if (classify(polys[i]) === 2) polys.splice(i, 1);
-    inkDirty = true;
+    markAll();
   }
   function tracePoly(g, p) {
     const v = p.v, n = p.n;
@@ -489,26 +515,55 @@
     for (let i = 0; i < n; i++) { const a = i / n * TAU; v[i * 2] = x + Math.cos(a) * r; v[i * 2 + 1] = y + Math.sin(a) * r; }
     return { v, n, paint };
   }
+  // 1滴ごとの濃さのばらつき (薄いほど明るく)
+  function tint(paint, k) {
+    if (paint.i === 4) k *= 1.6;
+    if (paint.i === 3) k *= 0.3;
+    const c = paint.rgb.map(v => v + (250 - v) * k);
+    return { i: paint.i, rgb: c, css: rgb(c), edge: paint.edge };
+  }
   function hasInk() { return polys.length > 0 || baseInk !== null; }
 
   function renderInk() {
+    const t0 = performance.now();
+    renderInkInner();
+    prof.ink += performance.now() - t0; prof.inkN++;
+  }
+  function renderInkInner() {
     inkDirty = false;
     const g = ictx, S = IS, k = S / (2 * EXT);
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S);
+    const part = !dirtyAll && dx1 > dx0 && (dx1 - dx0) * (dy1 - dy0) < 2.5;
+    g.save();
+    if (part) {
+      // 指でなぞった周りだけ描き直す
+      const px0 = Math.max(0, Math.floor((dx0 + EXT) * k) - 2), py0 = Math.max(0, Math.floor((dy0 + EXT) * k) - 2);
+      const px1 = Math.min(S, Math.ceil((dx1 + EXT) * k) + 2), py1 = Math.min(S, Math.ceil((dy1 + EXT) * k) + 2);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.beginPath(); g.rect(px0, py0, px1 - px0, py1 - py0); g.clip();
+      g.clearRect(px0, py0, px1 - px0, py1 - py0);
+    } else { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S); }
+    dirtyAll = false; dx0 = dy0 = 1e9; dx1 = dy1 = -1e9;
     g.setTransform(k, 0, 0, k, S / 2, S / 2);
     if (baseInk) { g.fillStyle = baseInk.css; g.fillRect(-EXT, -EXT, 2 * EXT, 2 * EXT); }
     g.lineJoin = 'round'; g.lineWidth = 1.1 / k;
-    const edges = totalV < 40000;
+    const edges = totalV < 14000;
     for (const p of polys) {
       tracePoly(g, p); g.fillStyle = p.paint.css; g.fill();
       if (edges) { g.strokeStyle = p.paint.edge; g.stroke(); }
     }
+    // 膜のむら: ところどころ薄くして水が透ける
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'destination-out'; g.globalAlpha = 0.16;
+    g.drawImage(filmC, 0, 0, S, S);
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    g.setTransform(k, 0, 0, k, S / 2, S / 2);
     if (clearX !== null) {
-      g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,0.9)';
+      g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,0.86)';
       const x0 = -L.pw / 2 - 0.012;
       g.fillRect(x0, -L.ph / 2 - 0.012, clearX - x0, L.ph + 0.024);
       g.globalCompositeOperation = 'source-over';
     }
+    g.restore();
   }
 
   // 紙に写し取る (水面を上から見た模様の鏡像になる)
@@ -520,12 +575,14 @@
     g.drawImage(washi, 0, 0, w, h);
     const k = w / L.pw;
     g.setTransform(-k, 0, 0, k, w / 2, h / 2);
-    g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.94;
+    g.globalAlpha = 0.9;
     if (base) { g.fillStyle = base.css; g.fillRect(-2, -2, 4, 4); }
     for (const p of src) { tracePoly(g, p); g.fillStyle = p.paint.css; g.fill(); }
     g.globalAlpha = 0.3; g.lineWidth = 1 / k; g.lineJoin = 'round';
     for (const p of src) { tracePoly(g, p); g.strokeStyle = p.paint.edge; g.stroke(); }
     g.setTransform(1, 0, 0, 1, 0, 0);
+    // 和紙の地合いが絵の具越しに見える
+    g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.4; g.drawImage(washi, 0, 0, w, h);
     g.globalCompositeOperation = 'source-over';
     // 染み込みのむら
     for (let i = 0; i < 22; i++) {
@@ -576,7 +633,7 @@
     if (r > 0.9) { nx *= 0.9 / r; ny *= 0.9 / r; }
     const r0 = 0.018;
     inflate(nx, ny, r0 * r0);
-    polys.push(circlePoly(nx, ny, r0, 40, paint));
+    polys.push(circlePoly(nx, ny, r0, 40, tint(paint, Math.random() * 0.12)));
     const sz = 0.115 + Math.random() * 0.035;
     const d = { x: nx, y: ny, area: r0 * r0, target: sz * sz, held, t0: now, lastRip: now };
     drops.push(d);
@@ -601,7 +658,7 @@
 
   function resetRound() {
     polys = []; baseInk = null; drops.length = 0; glides.length = 0; clearX = null;
-    inkDirty = true; geomDirty = false; totalV = 0;
+    markAll(); geomDirty = false; totalV = 0;
     roundStart = null; roundDrops = 0; demoCount = 0; hintT0 = null;
   }
 
@@ -648,6 +705,11 @@
   function onMove(e) {
     const p = ptrs.get(e.pointerId);
     if (!p) return;
+    const tm = performance.now();
+    onMoveInner(p, e);
+    prof.move += performance.now() - tm;
+  }
+  function onMoveInner(p, e) {
     e.preventDefault();
     lastInput = now;
     const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
@@ -663,7 +725,7 @@
     if (r > 0.995) { nx *= 0.995 / r; ny *= 0.995 / r; }
     const t = (ts > 0 ? ts : performance.now()) / 1000;
     if (p.mode === 'stroke') {
-      dragPath(p.lx, p.ly, nx, ny, 0.88);
+      dragPath(p.lx, p.ly, nx, ny, 0.8);
       const dt = Math.max(0.006, t - p.lt), seg = Math.hypot(nx - p.lx, ny - p.ly);
       p.vx = lerp(p.vx, (nx - p.lx) / dt, 0.35); p.vy = lerp(p.vy, (ny - p.ly) / dt, 0.35);
       p.acc += seg;
@@ -720,7 +782,7 @@
       P.sheet = makeSheet(polys, baseInk);
       sSwish(1.2);
     } else if (ph === 'peel') {
-      clearX = -L.pw / 2; inkDirty = true;
+      clearX = -L.pw / 2; markAll();
       sPeel();
     } else if (ph === 'carry') {
       if (hung.length >= L.slots.length) { const old = hung.shift(); leaving.push({ h: old, t0: now }); }
@@ -733,7 +795,7 @@
     const P = paper;
     if (!P) return;
     const e = now - P.t0;
-    if (P.ph === 'peel') { clearX = -L.pw / 2 + L.pw * sm(e / PT.peel); inkDirty = true; }
+    if (P.ph === 'peel') { clearX = -L.pw / 2 + L.pw * sm(e / PT.peel); markAll(); }
     if ((P.ph === 'rise' || P.ph === 'flip' || P.ph === 'show') && now > P.nextDrip) {
       // 持ち上げた紙からしずくが落ちて水面に輪ができる
       P.nextDrip = now + 0.18 + Math.random() * 0.4;
@@ -834,7 +896,7 @@
     for (let i = glides.length - 1; i >= 0; i--) {
       const g = glides[i];
       const nx = g.x + g.vx * dt, ny = g.y + g.vy * dt;
-      dragPath(g.x, g.y, nx, ny, 0.88);
+      dragPath(g.x, g.y, nx, ny, 0.8);
       g.x = nx; g.y = ny;
       const f = Math.exp(-dt * 6); g.vx *= f; g.vy *= f;
       if (Math.hypot(g.vx, g.vy) < 0.03 || g.x * g.x + g.y * g.y > 0.97) glides.splice(i, 1);
@@ -870,7 +932,7 @@
       if (roundStart !== null) {
         const t = now - roundStart;
         if (hintT0 === null && (t > 16 || roundDrops >= 9)) hintT0 = now;
-        if (t > AUTO_PAPER && hasInk()) startPaper(true);
+        if (t > AUTO_PAPER && hasInk() && !NOAUTO) startPaper(true);
       }
     }
     if (scene === 'wall' && now > wallAutoAt) goTub();
@@ -983,7 +1045,7 @@
     ctx.save();
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
     ctx.drawImage(waterBase, cx - R, cy - R, 2 * R, 2 * R);
-    if (hasInk()) { ctx.globalAlpha = 0.97; ctx.drawImage(inkC, cx - EXT * R, cy - EXT * R, 2 * EXT * R, 2 * EXT * R); ctx.globalAlpha = 1; }
+    if (hasInk()) { ctx.globalAlpha = 0.93; ctx.drawImage(inkC, cx - EXT * R, cy - EXT * R, 2 * EXT * R, 2 * EXT * R); ctx.globalAlpha = 1; }
     drawRipples();
     let energy = 0;
     for (const r of ripples) energy += r.a * Math.max(0, 1 - (now - r.t0) / r.life);
@@ -1019,7 +1081,7 @@
     ctx.restore();
   }
 
-  function drawPaperPose(pose, wetA, sheet) {
+  function drawPaperPose(pose, soak, sheet) {
     const R = L.R, ph = L.ph, hh = ph / 2, pw = L.pw;
     const prof = paperProfile(pose), pts = prof.pts;
     const ox = L.cx + pose.ox * R, oy = L.cy + pose.oy * R, cr = Math.cos(pose.rot), sr = Math.sin(pose.rot);
@@ -1041,9 +1103,24 @@
       const [a, b] = prof.flat;
       ctx.save(); ctx.translate(ox, oy); ctx.rotate(pose.rot);
       ctx.beginPath(); ctx.rect(a * R, -hh * R, (b - a) * R, ph * R); ctx.clip();
-      ctx.globalAlpha = wetA; ctx.drawImage(washi, -pw / 2 * R, -hh * R, pw * R, ph * R);
-      ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(70,80,80,0.07)'; ctx.fillRect(a * R, -hh * R, (b - a) * R, ph * R);
-      ctx.strokeStyle = 'rgba(60,60,50,0.25)'; ctx.lineWidth = 1.2; ctx.strokeRect(-pw / 2 * R, -hh * R, pw * R, ph * R);
+      ctx.globalAlpha = 0.9; ctx.drawImage(washi, -pw / 2 * R, -hh * R, pw * R, ph * R);
+      ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(70,80,80,0.08)'; ctx.fillRect(a * R, -hh * R, (b - a) * R, ph * R);
+      if (hasInk() && soak > 0) {
+        // 水面の模様が紙に染み込んで見えてくる
+        ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = soak;
+        ctx.drawImage(inkC, L.cx - ox - EXT * R, L.cy - oy - EXT * R, 2 * EXT * R, 2 * EXT * R);
+        ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+      }
+      // 濡れた和紙の繊維と、しっとりした艶
+      ctx.globalAlpha = 0.55; ctx.drawImage(fibers, -pw / 2 * R, -hh * R, pw * R, ph * R); ctx.globalAlpha = 1;
+      const sg = ctx.createLinearGradient(-pw / 2 * R, -hh * R, pw / 2 * R, hh * R);
+      sg.addColorStop(0, 'rgba(255,255,255,0.16)'); sg.addColorStop(0.45, 'rgba(255,255,255,0.02)'); sg.addColorStop(1, 'rgba(0,0,0,0.06)');
+      ctx.fillStyle = sg; ctx.fillRect(a * R, -hh * R, (b - a) * R, ph * R);
+      ctx.restore();
+      ctx.save(); ctx.translate(ox, oy); ctx.rotate(pose.rot);
+      ctx.strokeStyle = 'rgba(255,255,250,0.55)'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(a * R + 0.75, -hh * R + 0.75, (b - a) * R - 1.5, ph * R - 1.5);
+      ctx.strokeStyle = 'rgba(20,20,15,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(a * R - 0.5, -hh * R - 0.5, (b - a) * R + 1, ph * R + 1);
       ctx.restore();
     }
     if (!prof.elevated) return;
@@ -1068,13 +1145,19 @@
         ctx.restore();
       }
     }
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = (pts[i].a + pts[i + 1].a) / 2;
-      const nl = prof.dir * 0.45 * Math.sin(a) + 0.89 * Math.cos(a);
-      const d = nl - 0.89;
-      ctx.fillStyle = d >= 0 ? `rgba(255,255,255,${Math.min(0.5, d * 0.9)})` : `rgba(30,24,14,${Math.min(0.55, -d * 0.75)})`;
-      ctx.beginPath(); ctx.moveTo(top[i][0], top[i][1]); ctx.lineTo(top[i + 1][0], top[i + 1][1]);
-      ctx.lineTo(bot[i + 1][0], bot[i + 1][1]); ctx.lineTo(bot[i][0], bot[i][1]); ctx.closePath(); ctx.fill();
+    // 曲がりの陰影 (光は左上から)
+    const cxs = pts.map(p => P(p.x, 0, p.z)[0]), X0 = cxs[0], XN = cxs[cxs.length - 1];
+    if (Math.abs(XN - X0) > 1) {
+      const gW = ctx.createLinearGradient(X0, 0, XN, 0), gB = ctx.createLinearGradient(X0, 0, XN, 0);
+      let last = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const t = clamp(Math.max((cxs[i] - X0) / (XN - X0), last), 0, 1); last = t;
+        const a = pts[i].a, d = prof.dir * 0.45 * Math.sin(a) + 0.89 * Math.cos(a) - 0.89;
+        gW.addColorStop(t, `rgba(255,255,255,${d > 0 ? Math.min(0.45, d * 0.9) : 0})`);
+        gB.addColorStop(t, `rgba(30,24,14,${d < 0 ? Math.min(0.3, -d * 0.45) : 0})`);
+      }
+      ctx.fillStyle = gW; ctx.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
+      ctx.fillStyle = gB; ctx.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
     }
     ctx.restore();
     ctx.strokeStyle = 'rgba(120,100,70,0.4)'; ctx.lineWidth = 1; ctx.stroke();
@@ -1084,10 +1167,10 @@
     const P = paper;
     if (!P || !(P.ph in { fly: 1, lay: 1, soak: 1, wait: 1, peel: 1, rise: 1 })) return;
     const pose = tubPose(), e = now - P.t0;
-    let wetA = 0.8;
-    if (P.ph === 'soak') wetA = lerp(0.8, 0.56, sm(e / PT.soak));
-    else if (P.ph === 'wait' || P.ph === 'peel') wetA = 0.56;
-    drawPaperPose(pose, wetA, P.sheet);
+    let soak = 0.4;
+    if (P.ph === 'soak') soak = lerp(0.4, 0.75, sm(e / PT.soak));
+    else if (P.ph === 'wait' || P.ph === 'peel') soak = 0.75;
+    drawPaperPose(pose, soak, P.sheet);
   }
   function drawFront(sh, w, h, wet, x, y) {
     ctx.drawImage(sh.c, x, y, w, h);
@@ -1255,37 +1338,52 @@
     polys.push(circlePoly(x, y, r, Math.max(40, Math.ceil(TAU * r / 0.008)), paint));
     refineAll();
   }
-  function strokeInstant(x0, y0, x1, y1) {
-    const segs = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.05);
-    for (let i = 0; i < segs; i++) {
-      dragPath(lerp(x0, x1, i / segs), lerp(y0, y1, i / segs), lerp(x0, x1, (i + 1) / segs), lerp(y0, y1, (i + 1) / segs), 0.9);
-      refineAll();
+  function strokeInstant(pts, k) {
+    for (let j = 1; j < pts.length; j++) {
+      const [x0, y0] = pts[j - 1], [x1, y1] = pts[j];
+      const segs = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.05);
+      for (let i = 0; i < segs; i++) {
+        dragPath(lerp(x0, x1, i / segs), lerp(y0, y1, i / segs), lerp(x0, x1, (i + 1) / segs), lerp(y0, y1, (i + 1) / segs), k);
+        refineAll();
+      }
     }
   }
   function makeSamples() {
-    const P = i => PAINTS[i];
+    const keep = [polys, baseInk, totalV];
+    const P = i => tint(PAINTS[i], Math.random() * 0.08);
+    // 見本1: 同心円の輪をゆるく渦にした墨流し
     polys = []; baseInk = null;
-    [0, 3, 2, 3, 0, 1, 4, 3, 0, 3, 2].forEach((c, i) => dropInstant(0.04, 0.02, 0.075 + (i % 3) * 0.012, P(c)));
-    [5, 3, 6, 3].forEach(c => dropInstant(-0.5, 0.36, 0.06, P(c)));
-    [1, 4, 1, 3].forEach(c => dropInstant(0.52, -0.32, 0.06, P(c)));
-    for (let k = -3; k <= 3; k++) { const x = k * 0.19; strokeInstant(x, k % 2 ? -0.75 : 0.75, x, k % 2 ? 0.75 : -0.75); }
+    for (let i = 0; i < 16; i++) dropInstant(0.02, 0.0, 0.074, P([0, 3, 4, 3][i % 4]));
+    for (let i = 0; i < 8; i++) dropInstant(-0.46, -0.24, 0.05, P([2, 3, 0, 3][i % 4]));
+    for (let i = 0; i < 8; i++) dropInstant(0.47, 0.25, 0.05, P([6, 3, 1, 3][i % 4]));
+    const arc = [];
+    for (let a = 0; a <= 5.2; a += 0.25) arc.push([0.02 + Math.cos(a) * 0.17, Math.sin(a) * 0.17]);
+    strokeInstant(arc, 0.8);
+    strokeInstant([[-0.8, 0.12], [-0.35, -0.12], [0.05, 0.1], [0.4, -0.1], [0.8, 0.08]], 0.75);
     const a = makeSheet(polys, baseInk);
+    // 見本2: 石目の上を往復に櫛を通した模様
     polys = []; baseInk = null;
-    const spots = [[-0.35, -0.2, [6, 3, 5, 3, 6]], [0.3, 0.15, [2, 1, 3, 2, 1]], [0.1, -0.35, [0, 3, 0]], [-0.25, 0.3, [4, 3, 1]]];
-    for (const [x, y, s] of spots) s.forEach((c, i) => dropInstant(x, y, 0.07 + (i % 2) * 0.01, P(c)));
-    strokeInstant(-0.75, -0.1, -0.2, 0.25); strokeInstant(-0.2, 0.25, 0.3, -0.2); strokeInstant(0.3, -0.2, 0.75, 0.1);
-    strokeInstant(0.7, 0.35, -0.7, 0.4);
-    const b = makeSheet(polys, baseInk);
-    polys = []; baseInk = null; totalV = 0; inkDirty = true;
-    for (const [i, s] of [a, b].entries()) {
-      s.back = null;
-      const sl = L.slots[i];
-      hung.push({ sheet: s, x: sl.x, y: sl.y, t: -1000, wet0: 0, ph: Math.random() * TAU, pinT: -10, nextDrip: Infinity, a: 1 });
+    const cols = [0, 1, 2, 6, 5, 4, 1, 0, 2, 6, 5, 0, 1, 4, 2, 6, 0, 5, 1, 2];
+    let n = 0;
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) {
+      const x = -0.62 + c * 0.31 + (r % 2) * 0.1, y = -0.42 + r * 0.28;
+      dropInstant(x, y, 0.1, P(cols[n % cols.length])); n++;
+      dropInstant(x, y, 0.05, P(3));
     }
+    for (let i = 0; i < 6; i++) { const x = -0.6 + i * 0.24; strokeInstant(i % 2 ? [[x, 0.6], [x, -0.6]] : [[x, -0.6], [x, 0.6]], 0.7); }
+    for (let i = 0; i < 9; i++) { const y = -0.44 + i * 0.11; strokeInstant(i % 2 ? [[0.8, y], [-0.8, y]] : [[-0.8, y], [0.8, y]], 0.3); }
+    const b = makeSheet(polys, baseInk);
+    [polys, baseInk, totalV] = keep; markAll();
+    [a, b].forEach((sh, i) => {
+      sh.back = null;
+      const sl = L.slots[i];
+      hung.splice(i, 0, { sheet: sh, x: sl.x, y: sl.y, t: -1000, wet0: 0, ph: Math.random() * TAU, pinT: -10, nextDrip: Infinity, a: 1 });
+    });
   }
 
   // ---------------------------------------------------------------- main loop
   const stats = { frames: 0, fps: 60, avg: 0, max: 0, hist: [], drawn: 0 };
+  const prof = { ink: 0, inkN: 0, refine: 0, move: 0, upd: 0, draw: 0 };
   let fpsT = 0, fpsN = 0;
   function loop(ts) {
     requestAnimationFrame(loop);
@@ -1295,13 +1393,16 @@
     lastT = t; now = t;
     const t0 = performance.now();
     update(dt);
+    prof.upd += performance.now() - t0;
     const busy = ptrs.size || drops.length || glides.length || paper || scene === 'toWall' || scene === 'toTub' ||
       brushes.length || ripples.length || dishFx.length || hintT0 !== null || now - nudgeT < 0.7;
     if (busy || now - lastInput < 1) lastActive = now;
     const idle = now - lastActive > 1.5;
     if (idle && now - lastDraw < (scene === 'wall' ? 1 / 30 : 1 / 15)) return;
     lastDraw = now;
+    const td = performance.now();
     draw();
+    prof.draw += performance.now() - td;
     const ms = performance.now() - t0;
     stats.frames++; stats.drawn++;
     stats.avg = stats.avg * 0.95 + ms * 0.05;
@@ -1312,14 +1413,16 @@
   }
 
   layout();
-  makeSamples();
   requestAnimationFrame(loop);
+  setTimeout(makeSamples, 60);
 
   // テスト・確認用 (遊びには影響しない)
   window.__f55 = {
     stats,
     state: () => ({ scene, cam, paper: paper ? paper.ph : null, polys: polys.length, verts: totalV, hung: hung.length,
       roundStart, t: now, nextDish, drops: drops.length, hint: hintT0 !== null, baseInk: baseInk ? baseInk.i : null }),
-    resetStats: () => { stats.hist.length = 0; stats.avg = 0; stats.max = 0; stats.drawn = 0; },
+    sheetURL: i => hung[i] && hung[i].sheet.c.toDataURL('image/png'),
+    prof,
+    resetStats: () => { for (const k in prof) prof[k] = 0; stats.hist.length = 0; stats.avg = 0; stats.max = 0; stats.drawn = 0; },
   };
 })();
