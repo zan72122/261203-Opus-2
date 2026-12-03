@@ -512,9 +512,9 @@
       var a = R() * TAU, r1 = s * (0.35 + R() * 0.5), r2 = s * (0.2 + R() * 0.35), ox = (R() - 0.5) * s * 0.5, oy = (R() - 0.5) * s * 0.5;
       ctx.save(); ctx.translate(ox, oy); ctx.rotate(a);
       ctx.beginPath(); ctx.ellipse(0, 0, r1, r2, 0, 0, TAU);
-      ctx.lineWidth = s * 0.16; ctx.strokeStyle = 'rgba(40,30,15,0.12)'; ctx.stroke();
-      ctx.lineWidth = s * 0.12; ctx.strokeStyle = 'rgba(255,248,215,0.30)'; ctx.stroke();
-      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,240,0.7)'; ctx.stroke();
+      ctx.lineWidth = s * 0.17; ctx.strokeStyle = 'rgba(110,80,35,0.30)'; ctx.stroke();
+      ctx.lineWidth = s * 0.12; ctx.strokeStyle = 'rgba(255,240,190,0.45)'; ctx.stroke();
+      ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(255,255,240,0.85)'; ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
@@ -547,17 +547,6 @@
     g.restore();
     g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = Math.max(1, r * 0.1);
     g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke();
-  }
-  function renderBook() {
-    if (!bookCanvas) bookCanvas = document.createElement('canvas');
-    bookCanvas.width = fx.width; bookCanvas.height = fx.height;
-    var g = bookCanvas.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    BK.RESULTS.forEach(function (id, i) {
-      var p = badgePos(i);
-      drawBadge(g, id, p[0], p[1], L.book.r, !!landed[id]);
-    });
-    bookDirty = false;
   }
   function discover(id, x, y) {
     var first = BK.mark(id);
@@ -1370,7 +1359,7 @@
         spd = st.dragging && ptr ? (nowMs - ptr.lastT > 100 ? 0 : ptr.vs) : st.vel;
         if (Math.abs(spd) > SPIN_V && st.burstDone) {
           st.fastT += dt; st.spinT += dt;
-          if (st.fastT > 1.0 && !st.spinFound) { st.spinFound = true; discover('spin', L.cx, L.cy - L.R * 0.6); }
+          if ((st.fastT > 1.0 || st.spinT > 1.6) && !st.spinFound) { st.spinFound = true; discover('spin', L.cx, L.cy - L.R * 0.6); }
           // 角から色のきらめきが散る
           st.sparkT += dt;
           if (st.sparkT > 0.07) {
@@ -1382,10 +1371,11 @@
           st.arpAcc += Math.abs(spd) * dt;
           if (st.arpAcc > PI / 3) { st.arpAcc = 0; SFX.arp(); }
           // 速く回し続けると、めまい（ずれて、めくれる）
-          if (!exA.length && st.spinT > 7) startDizzy();
+          if (!exA.length && st.spinT > 6) startDizzy();
         } else {
-          st.fastT = 0; st.spinFound = false;
-          st.spinT = Math.max(0, st.spinT - dt * 0.6);
+          st.fastT = 0;
+          st.spinT = Math.max(0, st.spinT - dt * 0.4);
+          if (st.spinT === 0) st.spinFound = false;
         }
       }
       // 回さないときのお手伝い（転機を 60 秒以内に）
@@ -1427,7 +1417,6 @@
     if (st.mode === 'placed' && !st.dizzy) {
       if (!st.burstDone && Math.abs(c2) > 0.93) {
         st.burstDone = true;
-        if (!st.revealedOnce) st.toysT = 0;
         st.revealedOnce = true;
         st.boost = 0.5;
         SFX.burst();
@@ -2096,7 +2085,7 @@
   }
   var bookBox = { x: 0, y: 0 };
   // ずかんは帯の部分だけの小さなキャンバスに描いておく（毎フレームの負荷を小さく）
-  renderBook = function () {
+  function renderBook() {
     var r = L.book.r, n = BK.RESULTS.length;
     var x0 = L.book.x0 - r * 1.6, y0 = L.book.y0 - r * 1.6;
     var w = (n - 1) * L.book.dx + r * 3.2, h = (n - 1) * L.book.dy + r * 3.2;
@@ -2110,7 +2099,7 @@
       drawBadge(g, id, p[0], p[1], r, !!landed[id]);
     });
     bookDirty = false;
-  };
+  }
   function drawGrade() {
     var gp = st.gradePop;
     if (!gp) return;
