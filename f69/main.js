@@ -86,18 +86,28 @@ const penta = (k) => 261.63 * Math.pow(2, Math.floor(k / 5)) * PENTA[((k % 5) + 
 // globals
 // ============================================================
 const cv = document.getElementById('c');
-const ctx = cv.getContext('2d', { alpha: false });
+const ctx = cv.getContext('2d');
+// static layers (wall/floor/loom frame) live in their own canvases; the browser composites them
+const bg0 = document.getElementById('bg0');
+const bg1 = document.getElementById('bg1');
+// soft shadows: a tiny canvas stretched by CSS (the compositor's smooth upscaling makes the blur)
+const shc = document.getElementById('sh');
+const shg = shc.getContext('2d');
+const SHK = 1 / 6;
 const qs = new URLSearchParams(location.search);
 const SPEED = clamp(parseFloat(qs.get('speed')) || 1, 0.1, 10);
 const LOCKQ = qs.has('q');
 let qScale = qs.has('q') ? clamp(parseFloat(qs.get('q')) || 1, 0.4, 1) : 1;
 let W = 0, H = 0, DPR = 1;
+let CDPR = 1;            // resolution of the dynamic canvas (lower while only the hanging cloth moves)
+const AFTER_DPR = 1.3;
 const L = {};     // layout
 const A = {};     // pre-rendered assets
 const S = {};     // game state
 const M = { on: false }; // hanging cloth (afterglow)
 let vibA = new Float32Array(0), vibP = new Float32Array(0), vibF = new Float32Array(0);
 const perf = { acc: 0, n: 0, avg: 1 / 60, slow: 0, frames: 0, worst: 0 };
+const SKIP = {}; // debug: skip parts of the frame when measuring
 
 // ============================================================
 // layout
@@ -106,8 +116,11 @@ function computeLayout() {
   W = Math.max(300, window.innerWidth | 0);
   H = Math.max(300, window.innerHeight | 0);
   DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 2) * qScale);
-  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  CDPR = M.on ? Math.min(DPR, AFTER_DPR) : DPR;
+  cv.width = Math.round(W * CDPR); cv.height = Math.round(H * CDPR);
   cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  shc.width = Math.ceil(W * SHK); shc.height = Math.ceil(H * SHK);
+  shc.style.width = W + 'px'; shc.style.height = H + 'px';
 
   const m = Math.min(W, H);
   let br = clamp(m * 0.045, 18, 50);
@@ -157,6 +170,11 @@ function computeLayout() {
     vibA = new Float32Array(L.N); vibP = new Float32Array(L.N); vibF = new Float32Array(L.N);
     for (let i = 0; i < L.N; i++) { vibP[i] = R() * TAU; vibF[i] = 5.5 + R() * 2.5; }
   }
+}
+function setCanvasScale(sc) {
+  if (sc === CDPR) return;
+  CDPR = sc;
+  cv.width = Math.round(W * CDPR); cv.height = Math.round(H * CDPR);
 }
 function N_changed() { return vibA.length !== L.N; }
 function setRowH() { L.rowH = Math.min(L.gap * 1.0, L.availCloth / S.maxRows); }
@@ -611,9 +629,17 @@ function drawLoomFrame(g) {
     lg.fillRect(L.innerL + dx, L.topBarY - L.barR + dy, L.innerW, L.barR * 2);
     lg.fillRect(L.innerL + dx, L.botBarY - L.barR + dy, L.innerW, L.barR * 2);
     lg.fillRect(L.innerL + dx, L.stretchY - p * 0.25 + dy, L.innerW, p * 0.5);
+    lg.fillRect(L.innerL + dx, L.heddleY + dy, L.innerW, L.gap * 0.8);
   });
   g.save(); g.beginPath(); g.rect(0, 0, W, L.wallY); g.clip();
   g.globalAlpha = 0.32; g.drawImage(sh, 0, 0, W, H); g.globalAlpha = 1;
+  // faint shadows of the white warp on the wall
+  g.beginPath();
+  for (let i = 0; i < L.N; i++) {
+    const x = warpX(i) + L.shadowDX;
+    g.moveTo(x, L.topBarY + L.shadowDY); g.lineTo(x, L.botBarY + L.shadowDY);
+  }
+  g.lineWidth = L.thread * 1.6; g.strokeStyle = 'rgba(40,20,6,0.09)'; g.stroke();
   g.restore();
   // contact shadows of the feet
   const cs = softLayer(10, (lg) => {
@@ -680,12 +706,14 @@ function drawBasketBack(g) {
   g.strokeStyle = col(WILLOW, 0.8);
   g.beginPath(); g.ellipse(L.cx, top, L.basketW * 0.5 - 1, L.br * 0.62, 0, Math.PI, TAU); g.stroke();
 }
-function renderBG(withLoom) {
-  const [c, g] = mkS(W, H, DPR);
+function renderBG(withLoom, cvs) {
+  cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
+  cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
+  const g = cvs.getContext('2d');
+  g.setTransform(cvs.width / W, 0, 0, cvs.height / H, 0, 0);
   drawWallFloor(g);
   if (withLoom) { drawLoomFrame(g); drawBasketBack(g); }
   drawVignette(g);
-  return c;
 }
 
 // ============================================================
@@ -693,8 +721,8 @@ function renderBG(withLoom) {
 // ============================================================
 function buildAssets() {
   A.shWood = woodTex(L.shL, L.shH, WOOD_L, 201, DPR);
-  A.bg = renderBG(true);
-  if (A.bgWall) A.bgWall = renderBG(false);
+  renderBG(true, bg0);
+  if (A.bgWallReady) renderBG(false, bg1);
   A.shuttle = COLORS.map((c) => makeShuttle(c));
   A.topBar = makeBar(L.innerW + 6, L.barR, 141);
   A.botBar = makeBar(L.innerW + 6, L.barR, 142);
@@ -702,32 +730,40 @@ function buildAssets() {
   A.heddle = makeHeddle();
   A.balls = YARN.map((c, i) => makeBall(c, L.br, 600 + i * 13));
   A.basket = makeBasketFront();
-  // dynamic soft-shadow buffer (low resolution = soft edges)
-  A.shK = 1 / 6;
-  const sc = mkS(W, H, A.shK); A.shC = sc[0]; A.shG = sc[1];
   buildCloth();
 }
-function clothScale() {
-  // the hanging cloth is enlarged in the afterglow; render the weave a bit larger so it stays crisp
+function clothUp() {
+  // the hanging cloth is enlarged in the afterglow; keep a sharper copy of the weave for it
   const ch = S.maxRows * L.rowH;
-  const s1 = Math.min(W * 0.86 / L.clothW, H * 0.8 / (ch + L.gap * 4.5));
-  return DPR * clamp(s1, 1, 1.6);
+  const s1 = Math.min(W * 0.84 / L.clothW, H * 0.78 / (ch + L.gap * 6.5));
+  return clamp(s1, 1, 1.6);
+}
+function makeBeads(sc) {
+  return COLORS.map((c, ci) => {
+    const arr = [];
+    for (let v = 0; v < 4; v++) arr.push(makeBead(c, L.gap * 2, L.rowH, 1000 + ci * 17 + v * 3, sc));
+    return arr;
+  });
 }
 function buildCloth() {
   setRowH();
-  A.cs = clothScale();
   A.clothH = S.maxRows * L.rowH + L.rowH * 1.2;
-  const cc = mkS(L.clothW, A.clothH, A.cs);
+  A.cs = DPR; // drawn 1:1 while weaving
+  let cc = mkS(L.clothW, A.clothH, A.cs);
   A.cloth = cc[0]; A.clothG = cc[1];
-  A.beads = COLORS.map((c, ci) => {
-    const arr = [];
-    for (let v = 0; v < 4; v++) arr.push(makeBead(c, L.gap * 2, L.rowH, 1000 + ci * 17 + v * 3, A.cs));
-    return arr;
-  });
+  A.beads = makeBeads(A.cs);
+  A.csHi = DPR * clothUp();
+  cc = mkS(L.clothW, A.clothH, A.csHi);
+  A.clothHi = cc[0]; A.clothHiG = cc[1];
+  A.beadsHi = makeBeads(A.csHi);
   for (let r = 0; r < S.rows.length; r++) drawRowToCloth(r);
 }
 function drawRowToCloth(r) {
-  const g = A.clothG, row = S.rows[r], cc = COLORS[row.c];
+  drawRow(A.clothG, A.beads, r);
+  drawRow(A.clothHiG, A.beadsHi, r);
+}
+function drawRow(g, beads, r) {
+  const row = S.rows[r], cc = COLORS[row.c];
   const rr = rng(row.seed);
   const yc = A.clothH - (r + 0.5) * L.rowH;
   const wl = L.warpL - L.clothX0;
@@ -738,7 +774,7 @@ function drawRowToCloth(r) {
   // shadow between the pips
   g.fillStyle = col(cc, 0.5);
   g.fillRect(wl + L.gap * 0.95, yc - L.rowH * 0.5, L.warpW - L.gap * 1.9, L.rowH);
-  const tiles = A.beads[row.c];
+  const tiles = beads[row.c];
   // hand-beaten rows are never perfectly straight
   const wph = rr() * TAU, wamp = L.rowH * (0.05 + rr() * 0.07), wfreq = (1 + rr() * 2) * TAU / L.warpW;
   for (let i = (r + 1) & 1; i < L.N; i += 2) {
@@ -747,6 +783,14 @@ function drawRowToCloth(r) {
     const yo = Math.sin(x * wfreq + wph) * wamp + (rr() - 0.5) * L.rowH * 0.08;
     g.drawImage(t.c, x - t.w / 2, yc - t.h / 2 + yo, t.w, t.h);
   }
+  // window light from the left, baked into the cloth
+  const lg = g.createLinearGradient(wl, 0, wl + L.warpW, 0);
+  lg.addColorStop(0, 'rgba(255,236,200,0.1)'); lg.addColorStop(0.5, 'rgba(0,0,0,0)'); lg.addColorStop(1, 'rgba(20,8,0,0.16)');
+  g.save();
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = lg;
+  g.fillRect(wl - L.gap, yc - L.rowH * 0.72, L.warpW + L.gap * 2, L.rowH * 1.22);
+  g.restore();
 }
 
 // ============================================================
@@ -905,7 +949,7 @@ function windOn(on) {
 // ============================================================
 // game state
 // ============================================================
-function computeMaxRows() { return Math.max(18, Math.floor(L.availCloth / (L.gap * 0.85))); }
+function computeMaxRows() { return Math.max(18, Math.floor(L.availCloth / (L.gap * 0.95))); }
 function resetGame() {
   S.phase = 'intro'; S.pt = 0;
   if (S.T === undefined) S.T = 0;
@@ -976,7 +1020,7 @@ function startBeat() {
   b.on = true; b.t = 0; b.hit = false;
   if (S.phase === 'turn') {
     const d = S.sh.dur;
-    b.down = clamp(d * 0.42, 0.08, 0.16); b.hold = 0.02; b.up = clamp(d * 0.75, 0.14, 0.28);
+    b.down = clamp(d * 0.4, 0.07, 0.16); b.hold = 0.02; b.up = clamp(d * 0.75, 0.14, 0.28);
   } else { b.down = 0.17; b.hold = 0.05; b.up = 0.3; }
   b.from = S.reedB;
   b.to = fell() - L.rowH;
@@ -1034,7 +1078,7 @@ function startTurn() {
     S.hop[i] = -i * 0.09 + 0.001;
   }
   [0, 2, 4, 7, 9].forEach((k, i) => sNote(penta(k + 5), 0.08, 1.6, (i - 2) * 0.3, i * 0.09));
-  if (!A.bgWall) A.bgWall = renderBG(false);
+  if (!A.bgWallReady) { renderBG(false, bg1); A.bgWallReady = true; }
 }
 function planStripes(n) {
   const plan = [];
@@ -1055,7 +1099,7 @@ function planStripes(n) {
 function startFinish() {
   S.phase = 'finish'; S.pt = 0;
   sChord([penta(5), penta(7), penta(9), penta(10), penta(12)], 0.06, 0.4, 3.2);
-  if (!A.bgWall) A.bgWall = renderBG(false);
+  if (!A.bgWallReady) { renderBG(false, bg1); A.bgWallReady = true; }
 }
 function startAfter() { S.phase = 'after'; S.pt = 0; S.afterT = 0; S.nextChime = 2.5; windOn(true); }
 function startReset() { S.phase = 'reset'; S.pt = 0; windOn(false); sFwah(0.1); }
@@ -1114,7 +1158,7 @@ function updateTurn(dt) {
     return;
   }
   const b = S.beat;
-  const ready = !S.sh.moving && !S.sh.drag && (!b.on || (b.hit && S.reedB < shY() - L.shH * 0.6));
+  const ready = !S.sh.moving && !S.sh.drag && (!b.on || (b.hit && b.t > b.down + b.hold * 0.5));
   if (!ready || S.weft.on) return;
   let c;
   if (S.override && S.override.n > 0) { c = S.override.c; S.override.n--; }
@@ -1124,8 +1168,8 @@ function updateTurn(dt) {
     if (c < NBALL) { S.hop[c] = 0.001; sNote(penta(c + 7), 0.06, 0.9, 0); }
   }
   const remain = S.maxRows - S.rows.length;
-  let dur = lerp(0.6, 0.22, sstep(S.turnK / 10));
-  if (remain <= 3) dur = lerp(0.24, 0.55, (4 - remain) / 3);
+  let dur = lerp(0.55, 0.19, sstep(S.turnK / 9));
+  if (remain <= 3) dur = lerp(0.22, 0.5, (4 - remain) / 3);
   if (S.boost > 0) dur *= 0.8;
   startPass(dur);
 }
@@ -1136,7 +1180,7 @@ function updateFinish(dt) {
   S.sh.alpha = 1 - sstep((t - 0.1) / 0.6);
   S.sh.x += (S.sh.side < 0 ? -1 : 1) * dt * 260 * sstep((t - 0.1) / 0.4);
   S.reedB -= dt * 120 * sstep((t - 0.2) / 0.5);
-  if (t >= 0.9 && !M.on) { buildMesh(); sFwah(0.13); }
+  if (t >= 0.9 && !M.on) { setCanvasScale(Math.min(DPR, AFTER_DPR)); buildMesh(); sFwah(0.13); }
   if (M.on) {
     S.bgMix = sstep((t - 0.9) / 1.3);
     const v = easeIO((t - 0.95) / 1.9);
@@ -1170,6 +1214,7 @@ function updateReset(dt) {
   if (t > 1.3) {
     const T = S.T;
     resetGame(); S.T = T;
+    setCanvasScale(DPR);
     buildCloth();
   }
 }
@@ -1224,6 +1269,7 @@ function buildMesh() {
   const n = S.rows.length;
   M.cw = L.clothW; M.ch = n * L.rowH + L.rowH * 0.2;
   M.srcY = A.clothH - M.ch;
+  M.tex = A.clothHi; M.cs = A.csHi;
   M.nx = 12;
   M.ny = clamp(Math.round(M.nx * M.ch / M.cw * 1.1), 6, 22);
   const nx = M.nx, ny = M.ny, np = (nx + 1) * (ny + 1);
@@ -1259,8 +1305,30 @@ function buildMesh() {
   const rr = Math.max(4, L.gap * 0.75);
   M.rodR = rr; M.rodExt = L.gap * 3;
   M.rod = makeRod(M.cw + M.rodExt * 2, rr, DPR * M.view1.s);
-  const sc = mkS(W, H, 1 / 7); M.shC = sc[0]; M.shG = sc[1];
+  buildTiles();
   M.on = true;
+}
+// cut the woven texture into one small canvas per mesh cell (whole-image draws are much faster than sub-rects)
+function buildTiles() {
+  const nx = M.nx, ny = M.ny;
+  const cs = Math.min(M.cs, Math.min(DPR, AFTER_DPR) * M.view1.s * 1.1); // tile px per cloth unit
+  const k = M.cs / cs; // texture px per tile px
+  const cwD = M.cw / nx * cs, chD = M.ch / ny * cs;
+  const pad = 2;
+  M.tiles = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const x0 = Math.floor(i * cwD) - pad, y0 = Math.floor(M.srcY * cs + j * chD) - pad;
+    const x1 = Math.ceil((i + 1) * cwD) + pad, y1 = Math.ceil(M.srcY * cs + (j + 1) * chD) + pad;
+    const c = mk(x1 - x0, y1 - y0);
+    const tw = x1 - x0, th = y1 - y0;
+    const sx = x0 * k, sy = y0 * k, sw = tw * k, sh = th * k;
+    // clamp the source rect to the texture
+    const cx0 = Math.max(0, sx), cy0 = Math.max(0, sy), cx1 = Math.min(M.tex.width, sx + sw), cy1 = Math.min(M.tex.height, sy + sh);
+    if (cx1 > cx0 && cy1 > cy0) c.getContext('2d').drawImage(M.tex, cx0, cy0, cx1 - cx0, cy1 - cy0, (cx0 - sx) / k, (cy0 - sy) / k, (cx1 - cx0) / k, (cy1 - cy0) / k);
+    // where the cell sits inside the tile, in unit-square coordinates
+    const u0 = (i * cwD - x0) / cwD, v0 = (M.srcY * cs + j * chD - y0) / chD;
+    M.tiles.push({ c, ox: -u0, oy: -v0, w: (x1 - x0) / cwD, h: (y1 - y0) / chD });
+  }
 }
 function computeView1() {
   const fr = L.gap * 4.5;
@@ -1282,12 +1350,12 @@ function stepMesh(dt) {
   if (!M.on) return;
   const sub = 2, h = Math.min(dt, 1 / 30) / sub;
   const nx = M.nx, ny = M.ny, P = M.p, O = M.o, row = nx + 1;
-  const G = 1500;
+  const G = 1100;
   M.gust *= Math.exp(-dt * 0.55);
   for (let s = 0; s < sub; s++) {
     M.t += h;
     const t = M.t;
-    const wBase = 520 + 2200 * M.gust;
+    const wBase = 300 + 1700 * M.gust;
     for (let j = 1; j <= ny; j++) {
       const v = j / ny;
       for (let i = 0; i <= nx; i++) {
@@ -1296,7 +1364,7 @@ function stepMesh(dt) {
         const vx = (x - O[k]) * 0.986, vy = (y - O[k + 1]) * 0.986, vz = (z - O[k + 2]) * 0.986;
         O[k] = x; O[k + 1] = y; O[k + 2] = z;
         const wz = windAt(x, y, t) * wBase * (0.2 + 0.8 * v);
-        const wx = Math.sin(t * 0.55 + y * 0.003) * 45 * v;
+        const wx = Math.sin(t * 0.43 + y * 0.003) * 30 * v;
         P[k] = x + vx + wx * h * h;
         P[k + 1] = y + vy + G * h * h;
         P[k + 2] = z + vz + wz * h * h;
@@ -1308,7 +1376,7 @@ function stepMesh(dt) {
       P[k] = O[k] = i / nx * M.cw + sway; P[k + 1] = O[k + 1] = 0; P[k + 2] = O[k + 2] = 0;
     }
     const pinned = row * 3;
-    for (let it = 0; it < 6; it++) {
+    for (let it = 0; it < 10; it++) {
       for (let c = 0; c < M.nc; c++) {
         const a = M.ca[c * 2] * 3, b = M.ca[c * 2 + 1] * 3;
         const dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2];
@@ -1369,27 +1437,29 @@ function pushCloth(x, y, dx, dy, strength) {
 const SHADE_D = [], SHADE_L = [];
 for (let i = 0; i <= 40; i++) { SHADE_D.push('rgba(26,12,2,' + (i / 40 * 0.6).toFixed(3) + ')'); SHADE_L.push('rgba(255,246,226,' + (i / 40 * 0.3).toFixed(3) + ')'); }
 
+let bgShown = -1;
 function render() {
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.setTransform(CDPR, 0, 0, CDPR, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  // background
-  if (S.bgMix < 1) ctx.drawImage(A.bg, 0, 0, W, H);
-  if (S.bgMix > 0 && A.bgWall) { ctx.globalAlpha = S.bgMix; ctx.drawImage(A.bgWall, 0, 0, W, H); ctx.globalAlpha = 1; }
-  if (S.loomA > 0.001) drawLoomScene();
-  if (M.on) drawHanging();
-  drawDust();
-  if (S.loomA > 0.001) drawBasket(S.loomA);
+  ctx.clearRect(0, 0, W, H);
+  shg.setTransform(shc.width / W, 0, 0, shc.height / H, 0, 0);
+  shg.clearRect(0, 0, W, H);
+  shg.fillStyle = '#28140a';
+  // background crossfade is done by the compositor
+  const mix = Math.round(S.bgMix * 50) / 50;
+  if (mix !== bgShown) {
+    bgShown = mix;
+    bg1.style.opacity = String(mix);
+    bg0.style.visibility = mix >= 1 ? 'hidden' : 'visible';
+  }
+  if (S.loomA > 0.001 && !SKIP.loom) drawLoomScene();
+  if (M.on && !SKIP.mesh) drawHanging();
+  if (!SKIP.dust) drawDust();
+  if (S.loomA > 0.001 && !SKIP.basket) drawBasket(S.loomA);
   drawFly();
   drawGlints();
   if (S.hintA > 0.01) drawHint();
   if (S.replayA > 0.01) drawReplay();
-  if (S.phase === 'turn' && S.light > 0) {
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = S.light * 0.07;
-    ctx.fillStyle = 'rgb(255,200,140)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  }
   if (S.phase === 'intro' && S.pt < 1) {
     ctx.fillStyle = 'rgba(18,10,4,' + (1 - easeOut(S.pt / 1)).toFixed(3) + ')';
     ctx.fillRect(0, 0, W, H);
@@ -1401,76 +1471,89 @@ function drawLoomScene() {
   const fy = fell();
   const clothVisible = !M.on;
   ctx.globalAlpha = la;
-  // ---- soft shadows on the wall ----
-  const g = A.shG;
-  g.setTransform(A.shK, 0, 0, A.shK, 0, 0);
-  g.clearRect(0, 0, W, H);
-  g.fillStyle = 'rgba(40,20,6,1)';
+  // ---- soft shadows on the wall (low-res layer) ----
   const dx = L.shadowDX, dy = L.shadowDY;
-  if (S.rows.length && clothVisible) g.fillRect(L.warpL + dx, fy + dy, L.warpW, L.clothBot - fy);
-  g.globalAlpha = S.reedA;
-  g.fillRect(L.innerL + dx, S.reedB - L.reedH + dy, L.innerW, L.reedH);
-  g.globalAlpha = 1;
-  g.fillRect(L.innerL + dx, L.heddleY + dy, L.innerW, A.heddle.rr * 2);
-  if (S.sh.alpha > 0.05) { g.beginPath(); g.ellipse(S.sh.x + dx, S.sh.y + dy, L.shL * 0.48, L.shH * 0.5, 0, 0, TAU); g.fill(); }
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, W, L.wallY); ctx.clip();
-  ctx.globalAlpha = la * 0.3;
-  ctx.drawImage(A.shC, 0, 0, W, H);
-  // thread shadows
-  ctx.globalAlpha = la;
-  ctx.beginPath();
-  const yb = clothVisible ? L.botBarY : L.botBarY;
-  for (let i = 0; i < L.N; i++) {
-    const x = warpX(i) + dx;
-    ctx.moveTo(x, L.topBarY + dy); ctx.lineTo(x, (S.rows.length && clothVisible ? fy : yb) + dy);
+  shg.globalAlpha = la;
+  if (S.rows.length && clothVisible) shg.fillRect(L.warpL + dx, fy + dy, L.warpW, L.clothBot - fy);
+  if (S.reedA > 0.01) {
+    shg.globalAlpha = la * 0.9 * S.reedA * (S.phase === 'finish' ? 1 - sstep((S.pt - 0.1) / 0.6) : 1);
+    shg.fillRect(L.innerL + dx, S.reedB - L.reedH + dy, L.innerW - dx, L.reedH * 0.85);
   }
-  ctx.lineWidth = L.thread * 1.4; ctx.strokeStyle = 'rgba(40,20,6,0.08)'; ctx.stroke();
-  ctx.restore();
+  if (S.sh.alpha > 0.05) {
+    shg.globalAlpha = la * S.sh.alpha;
+    shg.beginPath(); shg.ellipse(S.sh.x + dx * 0.6, S.sh.y + dy * 0.6, L.shL * 0.47, L.shH * 0.5, 0, 0, TAU); shg.fill();
+  }
+  shg.globalAlpha = 1;
+  ctx.globalAlpha = la;
 
   const warpA = la * (S.phase === 'finish' ? 1 - sstep(S.pt / 0.7) : 1);
   const topY = L.topBarY, botY = fy + 1;
   const frontPar = S.shed & 1, backPar = 1 - frontPar;
   ctx.globalAlpha = warpA;
-  drawThreads(backPar, topY, botY, true);
+  if (!SKIP.threads) drawThreads(backPar, topY, botY, true);
   ctx.globalAlpha = la;
-  drawWeft();
-  drawShuttle();
+  if (!SKIP.weft) drawWeft();
+  if (!SKIP.shuttle) drawShuttle();
   ctx.globalAlpha = warpA;
-  drawThreads(frontPar, topY, botY, false);
+  if (!SKIP.threads) drawThreads(frontPar, topY, botY, false);
   // threads below the cloth (between cloth and lower beam)
   ctx.globalAlpha = la;
   if (clothVisible) {
-    const p = new Path2D();
-    for (let i = 0; i < L.N; i++) { const x = warpX(i); p.moveTo(x, L.clothBot - 2); p.lineTo(x, L.botBarY); }
-    ctx.lineWidth = L.thread; ctx.strokeStyle = '#e4ddcc'; ctx.stroke(p);
-    drawClothInLoom();
+    if (!SKIP.threads) {
+      for (let i = 0; i < L.N; i++) XS[i] = warpX(i);
+      threadRects(XS, L.N, L.clothBot - 2, L.botBarY - L.clothBot + 2, true);
+    }
+    if (!SKIP.cloth) drawClothInLoom();
   }
   // reed and heddle
   ctx.globalAlpha = la * S.reedA * (S.phase === 'finish' ? 1 - sstep((S.pt - 0.1) / 0.6) : 1);
   const rd = A.reed;
-  ctx.drawImage(rd.c, L.innerL - rd.ext, S.reedB - L.reedH - rd.pad, rd.w, rd.h);
+  if (!SKIP.reed) blit(rd.c, L.innerL - rd.ext, S.reedB - L.reedH - rd.pad);
   ctx.globalAlpha = warpA;
   const hd = A.heddle;
   S.heddle += ((S.shed ? 1 : 0) - S.heddle) * 0.25;
-  ctx.drawImage(hd.c, L.innerL - hd.ext, L.heddleY - hd.pad - hd.rr + S.heddle * L.gap * 0.18, hd.w, hd.h);
+  if (!SKIP.reed) blit(hd.c, L.innerL - hd.ext, L.heddleY - hd.pad - hd.rr + S.heddle * L.gap * 0.18);
   ctx.globalAlpha = la;
   // beams over the warp
-  ctx.drawImage(A.topBar.c, L.innerL - 3, L.topBarY - L.barR - A.topBar.pad, A.topBar.w, A.topBar.h);
-  ctx.drawImage(A.botBar.c, L.innerL - 3, L.botBarY - L.barR - A.botBar.pad, A.botBar.w, A.botBar.h);
+  if (!SKIP.bars) {
+    blit(A.topBar.c, L.innerL - 3, L.topBarY - L.barR - A.topBar.pad);
+    blit(A.botBar.c, L.innerL - 3, L.botBarY - L.barR - A.botBar.pad);
+  }
   ctx.globalAlpha = 1;
 }
 
+// 1:1 device-pixel blit of a sprite rendered at DPR (the fast path for canvas 2D)
+function blit(c, x, y) {
+  if (CDPR === DPR) ctx.drawImage(c, Math.round(x * CDPR) / CDPR, Math.round(y * CDPR) / CDPR, c.width / CDPR, c.height / CDPR);
+  else ctx.drawImage(c, x, y, c.width / DPR, c.height / DPR);
+}
+const XS = new Float32Array(512);
+function threadRects(xs, n, y0, len, back) {
+  const t = L.thread;
+  ctx.fillStyle = back ? 'rgba(60,40,22,0.6)' : 'rgba(80,60,40,0.5)';
+  for (let k = 0; k < n; k++) ctx.fillRect(xs[k] - t * 0.3, y0, t * 1.3, len);
+  ctx.fillStyle = back ? '#d6cebd' : '#f8f4ea';
+  for (let k = 0; k < n; k++) ctx.fillRect(xs[k] - t * 0.5, y0, t, len);
+  if (!back) {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let k = 0; k < n; k++) ctx.fillRect(xs[k] - t * 0.42, y0, t * 0.35, len);
+  }
+}
 function drawThreads(par, y0, y1, back) {
   if (y1 <= y0) return;
-  const p = new Path2D();
+  let p = null, n = 0;
   const ym = (y0 + y1) * 0.5;
   for (let i = par; i < L.N; i += 2) {
     const x = warpX(i);
     const d = vibA[i] * Math.sin(vibP[i]);
-    p.moveTo(x, y0);
-    if (d > 0.05 || d < -0.05) p.quadraticCurveTo(x + d * 2, ym, x, y1); else p.lineTo(x, y1);
+    if (d > 0.6 || d < -0.6) {
+      if (!p) p = new Path2D();
+      p.moveTo(x, y0); p.quadraticCurveTo(x + d * 2, ym, x, y1);
+    } else XS[n++] = x + d * 0.7; // a tiny tremble is just a shift
   }
+  // straight ends are plain rectangles (cheap); only clearly vibrating ends are curves
+  threadRects(XS, n, y0, y1 - y0, back);
+  if (!p) return;
   const t = L.thread;
   ctx.lineCap = 'butt';
   ctx.lineWidth = t * 1.3;
@@ -1548,7 +1631,7 @@ function drawShuttle() {
     const v = sh.x - sh.prevX;
     for (let k = 3; k >= 1; k--) {
       ctx.globalAlpha = a0 * sh.alpha * 0.12 * (4 - k) / 3;
-      ctx.drawImage(sp.c, sh.x - v * k * 0.9 - sp.w / 2, sh.y - sp.pad - L.shH / 2, sp.w, sp.h);
+      blit(sp.c, sh.x - v * k * 0.9 - sp.w / 2, sh.y - sp.pad - L.shH / 2);
     }
     ctx.globalAlpha = a0 * sh.alpha;
   }
@@ -1563,7 +1646,7 @@ function drawShuttle() {
     ctx.beginPath(); ctx.ellipse(sh.x, sh.y, L.shL * 0.62, L.shH * 2.2, 0, 0, TAU); ctx.fill();
     ctx.restore();
   }
-  ctx.drawImage(sp.c, sh.x - sp.w / 2, sh.y - sp.pad - L.shH / 2, sp.w, sp.h);
+  blit(sp.c, sh.x - sp.w / 2, sh.y - sp.pad - L.shH / 2);
   ctx.globalAlpha = a0;
 }
 function drawClothInLoom() {
@@ -1573,11 +1656,12 @@ function drawClothInLoom() {
   const h = n * L.rowH + L.rowH * 0.25;
   const sy = A.clothH - h;
   const k = A.cs;
-  ctx.drawImage(A.cloth, 0, sy * k, L.clothW * k, h * k, L.clothX0, L.clothBot - h, L.clothW, h);
-  // gentle light: lit from the upper left, darker towards the lower beam
-  const gr = ctx.createLinearGradient(L.warpL, 0, L.warpR, 0);
-  gr.addColorStop(0, 'rgba(255,236,200,0.08)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(20,8,0,0.14)');
-  ctx.fillStyle = gr; ctx.fillRect(L.warpL - L.gap, fy - 1, L.warpW + L.gap * 2, L.clothBot - fy + 1);
+  if (CDPR === A.cs) {
+    // straight 1:1 copy of the woven rows (device-pixel aligned)
+    const ch = A.cloth.height, syD = Math.max(0, Math.floor(sy * k));
+    const X = Math.round(L.clothX0 * CDPR) / CDPR, Yt = (Math.round(L.clothBot * CDPR) - ch) / CDPR;
+    ctx.drawImage(A.cloth, 0, syD, A.cloth.width, ch - syD, X, Yt + syD / CDPR, A.cloth.width / CDPR, (ch - syD) / CDPR);
+  } else ctx.drawImage(A.cloth, 0, sy * k, L.clothW * k, h * k, L.clothX0, L.clothBot - h, L.clothW, h);
   // shadow cast by the reed on the newest rows
   const rs = clamp((fy - S.reedB) / (L.gap * 6), 0, 1);
   const sg = ctx.createLinearGradient(0, fy, 0, fy + L.gap * 3);
@@ -1592,10 +1676,10 @@ function drawBasket(a) {
     let lift = 0;
     if (S.hop[i] > 0) lift = Math.sin(clamp(S.hop[i] / 0.45, 0, 1) * Math.PI) * L.br * 0.5;
     if (i === S.cur && (S.phase === 'hand' || S.phase === 'intro')) lift += L.br * 0.16;
-    ctx.drawImage(sp.c, b.x - sp.w / 2, b.y - sp.w / 2 - lift, sp.w, sp.w);
+    blit(sp.c, b.x - sp.w / 2, b.y - sp.w / 2 - lift);
   }
   const bk = A.basket;
-  ctx.drawImage(bk.c, bk.x, bk.y, bk.w, bk.h);
+  blit(bk.c, bk.x, bk.y);
   ctx.globalAlpha = 1;
 }
 
@@ -1711,20 +1795,17 @@ function drawHanging() {
   const nx = M.nx, ny = M.ny, row = nx + 1;
   const alpha = S.phase === 'reset' ? 1 - sstep(S.pt / 0.8) : 1;
   const v = M.view;
-  // soft shadow on the wall
-  const g = M.shG;
-  g.setTransform(1 / 7, 0, 0, 1 / 7, 0, 0);
-  g.clearRect(0, 0, W, H);
+  // soft shadow on the wall (low-res layer)
+  const g = shg;
   const sdx = M.cw * v.s * 0.03 + 6, sdy = M.ch * v.s * 0.025 + 8;
-  g.fillStyle = 'rgba(30,14,2,1)';
+  g.globalAlpha = alpha * S.bgMix;
   g.beginPath();
   for (let i = 0; i <= nx; i++) { const k = i; i === 0 ? g.moveTo(M.sx[k] + sdx, M.sy[k] + sdy) : g.lineTo(M.sx[k] + sdx, M.sy[k] + sdy); }
   for (let j = 1; j <= ny; j++) { const k = j * row + nx; g.lineTo(M.sx[k] + sdx, M.sy[k] + sdy); }
   for (let i = nx - 1; i >= 0; i--) { const k = ny * row + i; g.lineTo(M.sx[k] + sdx, M.sy[k] + sdy); }
   for (let j = ny - 1; j >= 1; j--) { const k = j * row; g.lineTo(M.sx[k] + sdx, M.sy[k] + sdy); }
   g.closePath(); g.fill();
-  ctx.globalAlpha = 0.34 * alpha * S.bgMix;
-  ctx.drawImage(M.shC, 0, 0, W, H);
+  g.globalAlpha = 1;
   ctx.globalAlpha = alpha;
   // rope and nail
   const rodY = M.sy[0];
@@ -1744,10 +1825,11 @@ function drawHanging() {
     ctx.globalAlpha = alpha;
   }
   // textured quads
-  const tex = A.cloth, cs = A.cs;
+  if (SKIP.quads) { drawFringe(alpha); return; }
+  const tex = M.tex, cs = M.cs;
   const sw = M.cw / nx, shh = M.ch / ny;
   const SX = M.sx, SY = M.sy;
-  const ov = 1.04;
+  const ov = 1.015;
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
       const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
@@ -1757,14 +1839,15 @@ function drawHanging() {
       let eyy = ((SY[c] - SY[a]) + (SY[d] - SY[b])) * 0.5 * ov;
       const mx = (SX[a] + SX[b] + SX[c] + SX[d]) * 0.25, my = (SY[a] + SY[b] + SY[c] + SY[d]) * 0.25;
       const ox = mx - (exx + eyx) * 0.5, oy = my - (exy + eyy) * 0.5;
-      ctx.setTransform(DPR * exx, DPR * exy, DPR * eyx, DPR * eyy, DPR * ox, DPR * oy);
-      ctx.drawImage(tex, i * sw * cs, (M.srcY + j * shh) * cs, sw * cs, shh * cs, 0, 0, 1, 1);
-      const sh = M.shade[j * nx + i];
-      if (sh < -0.01) { ctx.fillStyle = SHADE_D[Math.min(40, (-sh * 1.4 * 40) | 0)]; ctx.fillRect(0, 0, 1, 1); }
-      else if (sh > 0.01) { ctx.fillStyle = SHADE_L[Math.min(40, (sh * 1.6 * 40) | 0)]; ctx.fillRect(0, 0, 1, 1); }
+      ctx.setTransform(CDPR * exx, CDPR * exy, CDPR * eyx, CDPR * eyy, CDPR * ox, CDPR * oy);
+      const tl = M.tiles[j * nx + i];
+      ctx.drawImage(tl.c, tl.ox, tl.oy, tl.w, tl.h);
+      const sh = SKIP.shade ? 0 : M.shade[j * nx + i];
+      if (sh < -0.02) { ctx.fillStyle = SHADE_D[Math.min(40, (-sh * 1.4 * 40) | 0)]; ctx.fillRect(0, 0, 1, 1); }
+      else if (sh > 0.02) { ctx.fillStyle = SHADE_L[Math.min(40, (sh * 1.6 * 40) | 0)]; ctx.fillRect(0, 0, 1, 1); }
     }
   }
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.setTransform(CDPR, 0, 0, CDPR, 0, 0);
   // fringe with tassels at the bottom
   drawFringe(alpha);
   // rod
@@ -1948,7 +2031,8 @@ function relayout() {
   if (M.on) {
     computeView1();
     M.rod = makeRod(M.cw + M.rodExt * 2, M.rodR, DPR * M.view1.s);
-    const sc = mkS(W, H, 1 / 7); M.shC = sc[0]; M.shG = sc[1];
+    M.tex = A.clothHi; M.cs = A.csHi;
+    buildTiles();
     if (S.phase === 'after') { M.view.s = M.view1.s; M.view.cx = M.view1.cx; M.view.cy = M.view1.cy; }
   }
 }
@@ -1990,8 +2074,12 @@ function frame(now) {
   last = now;
   perfTick(raw);
   const dt = Math.min(raw, 0.05) * SPEED;
+  const t0 = performance.now();
   update(dt);
   render();
+  const js = performance.now() - t0;
+  perf.js = perf.js === undefined ? js : perf.js * 0.95 + js * 0.05;
+  if (js > (perf.jsMax || 0) && perf.frames > 30) perf.jsMax = js;
   requestAnimationFrame(frame);
 }
 computeLayout();
@@ -2004,8 +2092,17 @@ requestAnimationFrame(frame);
 
 // test / debug hook
 window.__f69 = {
-  S, L, M, perf,
+  S, L, M, A, perf,
   get q() { return qScale; },
+  // synchronous raster benchmark of the dynamic layer (forces a flush every frame)
+  bench(n, noUpdate) {
+    n = n || 30;
+    for (let i = 0; i < 5; i++) { render(); ctx.getImageData(0, 0, 1, 1); }
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) { if (!noUpdate) update(1 / 60); render(); ctx.getImageData(0, 0, 1, 1); }
+    return (performance.now() - t0) / n;
+  },
+  skip: SKIP,
   get dpr() { return DPR; },
 };
 })();
