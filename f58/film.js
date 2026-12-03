@@ -113,7 +113,7 @@ var F58 = window.F58 || (window.F58 = {});
   var E = F58.env = {
     key: [-0.35, 0.55, 0.76], keyI: 5.0,
     fill: [0.8, -0.3, 0.5], fillI: 0.9,
-    sky: [0.34, 0.34, 0.37], ground: [0.045, 0.04, 0.045], horizon: 0.22,
+    sky: [0.38, 0.38, 0.41], ground: [0.2, 0.19, 0.19], horizon: 0.34,
     warm: 0.0 // コンロの炎の照り返し
   };
   F58.setKey = function (x, y, z) {

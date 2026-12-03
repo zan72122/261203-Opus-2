@@ -38,7 +38,7 @@
     var zmin = 1e9, zmax = -1e9, cmin = [1e9, 1e9, 1e9], cmax = [-1e9, -1e9, -1e9];
     X.cubes.forEach(function (c) {
       for (var i = 0; i < 8; i++) {
-        var p = [c.cF[0] + (i & 1 ? c.R : -c.R), c.cF[1] + (i & 2 ? c.R : -c.R), c.cF[2] + (i & 4 ? c.R : -c.R)];
+        var p = [c.cF[0] + (i & 1 ? c.Rv[0] : -c.Rv[0]), c.cF[1] + (i & 2 ? c.Rv[1] : -c.Rv[1]), c.cF[2] + (i & 4 ? c.Rv[2] : -c.Rv[2])];
         var w = Mx.apply(R0, p);
         for (var a = 0; a < 3; a++) { cmin[a] = Math.min(cmin[a], w[a] * KC); cmax[a] = Math.max(cmax[a], w[a] * KC); }
       }
@@ -391,7 +391,8 @@
       if (S.zoom > 0) zb = wireBottomZ();
       var glow = 0;
       if (S.phase === 'pull' && S.idle > 1.2 && S.p < 0.97) glow = 0.5 + 0.5 * Math.sin(S.t * 4);
-      var ring = F.drawWire(ctx, cam, 0, 0, zb, zt, RING_R, glow);
+      if (S.zoom > 0) zt += S.zoom * 8; // 余韻では針金は画面の上まで
+      var ring = F.drawWire(ctx, cam, 0, 0, zb, zt, RING_R, glow, 1 - ease(S.zoom * 1.6));
       S.ringScreen = ring;
       if (S.wireDrop < 1) {
         // まだ降りてくるところ
@@ -417,6 +418,9 @@
     // 鍋の手前
     if (potA > 0) {
       ctx.globalAlpha = potA;
+      ctx.setTransform(px.k, 0, 0, px.k, px.tx * dpr, px.ty * dpr);
+      ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
+      F.drawFlameGlow(ctx, potCam, S.heat);
       ctx.setTransform(px.k, 0, 0, px.k, px.tx * dpr, px.ty * dpr);
       ctx.drawImage(frontL, 0, 0);
       ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
@@ -464,7 +468,7 @@
     var F0 = seed.faces[a * 2 + sg];
     var fl = F0.eta[F0.K];
     var h = seed.s > fl ? fl : seed.s;
-    return anchorZ() + KC * seed.R * h / mu;
+    return anchorZ() + KC * seed.Rv[a] * h / mu;
   }
   function wireTopZ() {
     var base = anchorZ() + WIRE_LEN;
@@ -490,7 +494,7 @@
     g.restore();
     // 酸化膜（冷えるとあらわれる）
     if (S.cool > 0) {
-      g.globalAlpha = 0.82 * ease(S.cool);
+      g.globalAlpha = 0.5 * ease(S.cool);
       var tw = le.rx * 1.3, th = tw * potCam.upv[1];
       var ofx = (S.t * 3) % tw, ofy = (S.t * 1.2) % th;
       g.save();

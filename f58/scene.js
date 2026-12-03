@@ -62,7 +62,7 @@ var F58 = window.F58 || (window.F58 = {});
       // ドメインワープで渦っぽく
       var wx = n2(u * 4, v * 4, 4) * 1.6, wy = n2(u * 4 + 7.3, v * 4 + 2.1, 4) * 1.6;
       var a = n2(u * 8 + wx * 2, v * 8 + wy * 2, 8) * 0.6 + n2(u * 16 + wx, v * 16 + wy, 16) * 0.3 + n2(u * 32, v * 32, 32) * 0.1;
-      var th = 12 + a * 60;
+      var th = 8 + a * 46;
       F58.film(th, f);
       var e = 1.25;
       var i4 = (y * S + x) * 4;
@@ -78,7 +78,7 @@ var F58 = window.F58 || (window.F58 = {});
   F58.drawKitchenBack = function (g, c, W, H) {
     var hz = F58.proj(c, 0, 9, POT.stoveZ)[1];
     var gr = g.createLinearGradient(0, 0, 0, hz);
-    gr.addColorStop(0, '#191714'); gr.addColorStop(0.55, '#25221e'); gr.addColorStop(1, '#2d2924');
+    gr.addColorStop(0, '#121110'); gr.addColorStop(0.6, '#1c1a17'); gr.addColorStop(1, '#23201c');
     g.fillStyle = gr; g.fillRect(0, 0, W, Math.max(0, hz));
     // 壁にあたるやわらかい灯り
     var lx = c.ox - c.scale * 2.4, ly = hz - c.scale * 2.2;
@@ -86,10 +86,10 @@ var F58 = window.F58 || (window.F58 = {});
     rg.addColorStop(0, 'rgba(255,236,205,0.16)'); rg.addColorStop(1, 'rgba(255,236,205,0)');
     g.fillStyle = rg; g.fillRect(0, 0, W, hz);
     // 壁と天板のさかい（タイルの目地のような細い線）
-    g.fillStyle = 'rgba(255,240,220,0.05)'; g.fillRect(0, hz - 2, W, 1);
+    g.fillStyle = 'rgba(255,240,220,0.06)'; g.fillRect(0, hz - 1, W, 1);
     // 黒いガラスの天板
     var sg = g.createLinearGradient(0, hz, 0, H);
-    sg.addColorStop(0, '#16161a'); sg.addColorStop(0.35, '#0d0d10'); sg.addColorStop(1, '#060607');
+    sg.addColorStop(0, '#19191c'); sg.addColorStop(0.3, '#0e0e11'); sg.addColorStop(1, '#060607');
     g.fillStyle = sg; g.fillRect(0, hz, W, H - hz);
     // 天板に映る壁の灯り
     var rr = g.createRadialGradient(lx, hz + c.scale * 0.5, 0, lx, hz + c.scale * 0.5, c.scale * 4);
@@ -102,6 +102,26 @@ var F58 = window.F58 || (window.F58 = {});
     var shg = g.createRadialGradient(0, 0, se.rx * 0.5, 0, 0, se.rx);
     shg.addColorStop(0, 'rgba(0,0,0,0.75)'); shg.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = shg; g.beginPath(); g.arc(0, 0, se.rx, 0, 6.2832); g.fill();
+    g.restore();
+
+    // つやのある天板に映る鍋（うっすら）
+    var zr = 2 * POT.stoveZ;
+    var rb = ell(c, POT.Ro, zr), rt = ell(c, POT.Ro, zr - POT.H * 0.6);
+    g.save();
+    g.beginPath();
+    g.moveTo(rb.x - rb.rx, rb.y);
+    g.ellipse(rb.x, rb.y, rb.rx, rb.ry, 0, Math.PI, 0, true);
+    g.lineTo(rt.x + rt.rx, rt.y);
+    g.ellipse(rt.x, rt.y, rt.rx, rt.ry, 0, 0, Math.PI, false);
+    g.closePath();
+    var rfg = g.createLinearGradient(rb.x - rb.rx, 0, rb.x + rb.rx, 0);
+    rfg.addColorStop(0, 'rgba(255,255,255,0)'); rfg.addColorStop(0.22, 'rgba(230,234,240,0.13)');
+    rfg.addColorStop(0.45, 'rgba(255,255,255,0.03)'); rfg.addColorStop(0.75, 'rgba(230,234,240,0.08)'); rfg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = rfg; g.fill();
+    g.clip();
+    var fade = g.createLinearGradient(0, rb.y, 0, rt.y + rt.ry);
+    fade.addColorStop(0, 'rgba(8,8,10,0)'); fade.addColorStop(1, 'rgba(8,8,10,1)');
+    g.fillStyle = fade; g.fillRect(rb.x - rb.rx - 2, rb.y - rb.ry, rb.rx * 2 + 4, rt.y - rb.y + rt.ry * 2 + rb.ry);
     g.restore();
 
     // 五徳（鋳鉄）
@@ -161,8 +181,8 @@ var F58 = window.F58 || (window.F58 = {});
     // 映り込んだ部屋（壁と灯り）
     g.beginPath(); ellPath(g, refl);
     var rg = g.createLinearGradient(0, refl.y - refl.ry, 0, refl.y + refl.ry);
-    rg.addColorStop(0, '#8f949c'); rg.addColorStop(0.22, '#b4b8bf'); rg.addColorStop(0.45, '#6d7178');
-    rg.addColorStop(0.75, '#3a3c41'); rg.addColorStop(1, '#202125');
+    rg.addColorStop(0, '#6b6f76'); rg.addColorStop(0.16, '#9a9ea6'); rg.addColorStop(0.32, '#5a5d63');
+    rg.addColorStop(0.55, '#2c2e32'); rg.addColorStop(0.8, '#1b1c1f'); rg.addColorStop(1, '#141517');
     g.fillStyle = rg; g.fill();
     // 映った鍋のふち（細い光）
     g.strokeStyle = 'rgba(225,228,235,0.55)'; g.lineWidth = Math.max(1, c.scale * 0.03);
@@ -172,8 +192,8 @@ var F58 = window.F58 || (window.F58 = {});
     var hx = liq.x - liq.rx * 0.18, hy = refl.y - refl.ry * 0.35;
     g.translate(hx, hy); g.scale(1, 0.42);
     var hg = g.createRadialGradient(0, 0, 0, 0, 0, liq.rx * 0.55);
-    hg.addColorStop(0, 'rgba(255,252,246,0.95)'); hg.addColorStop(0.25, 'rgba(250,248,244,0.6)');
-    hg.addColorStop(0.6, 'rgba(230,232,240,0.15)'); hg.addColorStop(1, 'rgba(230,232,240,0)');
+    hg.addColorStop(0, 'rgba(255,252,246,1)'); hg.addColorStop(0.18, 'rgba(250,248,244,0.75)');
+    hg.addColorStop(0.5, 'rgba(230,232,240,0.12)'); hg.addColorStop(1, 'rgba(230,232,240,0)');
     g.fillStyle = hg; g.beginPath(); g.arc(0, 0, liq.rx * 0.55, 0, 6.2832); g.fill();
     g.restore();
     // ふちの暗いメニスカス
@@ -273,35 +293,50 @@ var F58 = window.F58 || (window.F58 = {});
   }
 
   // ---- 炎（青いガスの炎、鍋底のまわり） ----
+  // 天板への青い照り返し（鍋の手前の壁より先に描く）
+  F58.drawFlameGlow = function (g, c, heat) {
+    if (heat <= 0.01) return;
+    g.save();
+    // 鍋のシルエットの外だけ（天板の上だけ）を照らす
+    var b = ell(c, POT.Ro, 0), t = ell(c, POT.Ro, POT.H);
+    g.beginPath();
+    g.rect(-1e4, -1e4, 3e4, 3e4);
+    g.moveTo(t.x - t.rx, t.y);
+    g.ellipse(t.x, t.y, t.rx, t.ry, 0, Math.PI, 0, false);
+    g.lineTo(b.x + b.rx, b.y);
+    g.ellipse(b.x, b.y, b.rx, b.ry, 0, 0, Math.PI, false);
+    g.closePath();
+    g.clip('evenodd');
+    g.globalCompositeOperation = 'lighter';
+    var e = ell(c, POT.Ro * 1.1, POT.stoveZ + 0.02);
+    g.translate(e.x, e.y); g.scale(1, e.ry / e.rx);
+    var gg = g.createRadialGradient(0, 0, e.rx * 0.7, 0, 0, e.rx * 1.3);
+    gg.addColorStop(0, 'rgba(30,60,230,' + (0.3 * heat).toFixed(3) + ')'); gg.addColorStop(1, 'rgba(30,60,230,0)');
+    g.fillStyle = gg; g.beginPath(); g.arc(0, 0, e.rx * 1.3, 0, 6.2832); g.fill();
+    g.restore();
+  };
   F58.drawFlames = function (g, c, heat, t) {
     if (heat <= 0.01) return;
     g.save();
     g.globalCompositeOperation = 'lighter';
-    // 天板への照り返し
-    var e = ell(c, POT.Ro * 1.15, POT.stoveZ + 0.02);
-    g.save(); g.translate(e.x, e.y); g.scale(1, e.ry / e.rx);
-    var gg = g.createRadialGradient(0, 0, e.rx * 0.6, 0, 0, e.rx * 1.25);
-    gg.addColorStop(0, 'rgba(40,80,255,' + (0.35 * heat).toFixed(3) + ')'); gg.addColorStop(1, 'rgba(40,80,255,0)');
-    g.fillStyle = gg; g.beginPath(); g.arc(0, 0, e.rx * 1.25, 0, 6.2832); g.fill();
-    g.restore();
-    var N = 30;
+    var N = 34;
     for (var i = 0; i < N; i++) {
-      var a = Math.PI + 0.32 - (i / (N - 1)) * (Math.PI + 0.64); // 手前半分＋左右すこし
+      var a = -Math.PI - 0.12 + (i / (N - 1)) * (Math.PI + 0.24); // 手前半分＋左右すこし
       var ca = Math.cos(a), sa = Math.sin(a);
       var fl = 0.75 + 0.25 * Math.sin(t * 13 + i * 2.7) * Math.sin(t * 7.3 + i * 1.3);
-      var h = (0.34 + 0.12 * ((i * 37) % 7) / 7) * heat * fl;
-      var rb = POT.Ro + 0.04;
-      var p0 = F58.proj(c, ca * rb, sa * rb, -0.04);
-      var lean = 0.1 + 0.05 * Math.sin(t * 5 + i);
-      var p1 = F58.proj(c, ca * (rb + lean), sa * (rb + lean), -0.04 + h);
-      var w = c.scale * 0.11 * (0.6 + 0.4 * heat);
+      var h = (0.2 + 0.08 * ((i * 37) % 7) / 7) * heat * fl;
+      var rb = POT.Ro + 0.03;
+      var p0 = F58.proj(c, ca * rb, sa * rb, -0.05);
+      var lean = 0.05 + 0.03 * Math.sin(t * 5 + i);
+      var p1 = F58.proj(c, ca * (rb + lean), sa * (rb + lean), -0.05 + h);
+      var w = c.scale * 0.065 * (0.6 + 0.4 * heat);
       var dx = p1[0] - p0[0], dy = p1[1] - p0[1];
       var L = Math.sqrt(dx * dx + dy * dy) || 1;
       var nx = -dy / L * w, ny = dx / L * w;
       var gr = g.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
       gr.addColorStop(0, 'rgba(120,170,255,0.0)');
-      gr.addColorStop(0.12, 'rgba(110,160,255,' + (0.85 * heat).toFixed(3) + ')');
-      gr.addColorStop(0.5, 'rgba(60,90,255,' + (0.55 * heat).toFixed(3) + ')');
+      gr.addColorStop(0.15, 'rgba(120,175,255,' + (0.7 * heat).toFixed(3) + ')');
+      gr.addColorStop(0.55, 'rgba(50,80,240,' + (0.4 * heat).toFixed(3) + ')');
       gr.addColorStop(1, 'rgba(90,40,220,0)');
       g.fillStyle = gr;
       g.beginPath();
@@ -312,15 +347,16 @@ var F58 = window.F58 || (window.F58 = {});
     }
     // 鍋の底のふちの青い照り返し
     var b = ell(c, POT.Ro, 0);
-    g.strokeStyle = 'rgba(70,120,255,' + (0.4 * heat).toFixed(3) + ')';
-    g.lineWidth = c.scale * 0.06;
+    g.strokeStyle = 'rgba(70,120,255,' + (0.28 * heat).toFixed(3) + ')';
+    g.lineWidth = c.scale * 0.04;
     g.beginPath(); g.ellipse(b.x, b.y - c.scale * 0.03, b.rx, b.ry, 0, 0.05, Math.PI - 0.05); g.stroke();
     g.restore();
   };
 
   // ---- 針金と持ち手のわっか ----
   // pts: 針金の下端(ワールド) z0 から上端 z1、x,y
-  F58.drawWire = function (g, c, x, y, z0, z1, ringR, glow) {
+  F58.drawWire = function (g, c, x, y, z0, z1, ringR, glow, ringA) {
+    if (ringA === undefined) ringA = 1;
     var a = F58.proj(c, x, y, z0), b = F58.proj(c, x, y, z1);
     g.lineCap = 'round';
     g.strokeStyle = '#4a4c50'; g.lineWidth = Math.max(2, c.scale * 0.045);
@@ -330,6 +366,8 @@ var F58 = window.F58 || (window.F58 = {});
     // わっか（輪）
     var rr = ringR * c.scale, ry = rr * 0.92;
     var cx = b[0], cy = b[1] - ry;
+    if (ringA <= 0.01) return { x: cx, y: cy, r: rr };
+    g.save(); g.globalAlpha = ringA;
     if (glow > 0) {
       var gg = g.createRadialGradient(cx, cy, rr * 0.4, cx, cy, rr * 2.6);
       gg.addColorStop(0, 'rgba(255,240,200,' + (0.5 * glow).toFixed(3) + ')');
@@ -342,6 +380,7 @@ var F58 = window.F58 || (window.F58 = {});
     g.beginPath(); g.ellipse(cx - 0.6, cy - 0.6, rr, ry, 0, Math.PI * 0.95, Math.PI * 1.7); g.stroke();
     g.strokeStyle = 'rgba(240,242,248,0.4)';
     g.beginPath(); g.ellipse(cx, cy, rr, ry, 0, Math.PI * 0.05, Math.PI * 0.4); g.stroke();
+    g.restore();
     return { x: cx, y: cy, r: rr };
   };
 
