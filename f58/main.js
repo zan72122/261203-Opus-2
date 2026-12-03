@@ -1963,7 +1963,6 @@
     render: render,
     potCam: function () { return potCam; }, cam: function () { return cam; },
     proj: function (x, y, z) { return F.proj(potCam, x, y, z); },
-    spawnTest: function (st) { var o = spawnOpts(st, crystalXform(false)), why = { okFail: 0, calls: 0 }, ok0 = o.ok; o.ok = function (a, b) { why.calls++; var r = ok0(a, b); if (!r) why.okFail++; return r; }; var nc = F.addCube(S.X, o); if (nc) F.removeCube(S.X, nc); return { made: !!nc, why: why, seed: S.X.cubes[0] && { cF: S.X.cubes[0].cF, R: S.X.cubes[0].R, s: S.X.cubes[0].s, lo: S.X.cubes[0].lo } }; },
     info: function () {
       return { phase: S.phase, t: +S.t.toFixed(2), h: +S.h.toFixed(3), T: +S.T.toFixed(3), fz: +S.fz.toFixed(3), fire: S.fire, n: S.X.cubes.length, mass: +mass().toFixed(3), rel: +growth().rel.toFixed(2), n5: growth().n, size: sizeClass(), cloud: +cloudAvg().toFixed(3), film: +filmCenter().toFixed(3), grade: S.grade, kinds: Object.keys(S.kinds), stuck: S.stuck, bare: S.bare, plate: !!S.plate, style: curStyle(), seg: S.seg, puddles: S.puddles.length, dish: S.dish.skims, extent: +S.extent.toFixed(2) };
     }
