@@ -81,7 +81,7 @@ var F58 = window.F58 || (window.F58 = {});
     for (var k2 = 0; k2 < LUT_N; k2++) {
       var r = lut[k2 * 3], gg = lut[k2 * 3 + 1], b = lut[k2 * 3 + 2];
       var Lm = 0.2126 * r + 0.7152 * gg + 0.0722 * b;
-      var sat = 1.35;
+      var sat = 1.5;
       r = Lm + (r - Lm) * sat; gg = Lm + (gg - Lm) * sat; b = Lm + (b - Lm) * sat;
       lut[k2 * 3] = Math.max(0.012, r * 1.02);
       lut[k2 * 3 + 1] = Math.max(0.012, gg * 0.985);

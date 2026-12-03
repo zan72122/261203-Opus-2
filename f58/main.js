@@ -51,7 +51,7 @@
       p: 0, pend: 0, heat: 1, cool: 0, wireDrop: 0,
       zmin: zmin, zmax: zmax, ccen: [(cmin[0] + cmax[0]) / 2, (cmin[1] + cmax[1]) / 2, (cmin[2] + cmax[2]) / 2],
       extent: Math.max(cmax[0] - cmin[0], cmax[2] - cmin[2], cmax[1] - cmin[1]),
-      lift: 0.6 - zmin,
+      lift: 0.95 - zmin,
       spin: 0, spinV: 0, swing: 0, swingV: 0,
       zoom: 0, pitchA: 36 * DEG,
       ripples: [], drips: [], glints: [],
@@ -73,7 +73,10 @@
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
     var pitch = 36 * DEG;
     var s0 = Math.min(W / 7.3, H * 0.122);
-    var oy = H * 0.95 - POT.Ro * Math.sin(pitch) * s0;
+    // 鍋の底からわっかの最上点までが画面に収まるよう、縦方向の余白を配分
+    var total = (POT.Ro * Math.sin(pitch) + 6.7 * Math.cos(pitch)) * s0;
+    var mb = Math.max(H * 0.045, (H - total) * 0.42);
+    var oy = H - mb - POT.Ro * Math.sin(pitch) * s0;
     potCam = F.makeCam(pitch, 0, s0, W / 2, oy);
     // 静止レイヤー
     backL = mkCanvas(W * dpr, H * dpr);
@@ -107,7 +110,7 @@
     }
     return { M: M, T: T };
   }
-  function anchorZ() { return POT.L - 0.28 + S.lift * S.p; }
+  function anchorZ() { return POT.L - 0.62 + S.lift * S.p; }
   function growthOf(p) { return clamp(0.03 + p * 1.32, 0, 1); }
 
   // 結晶の中心のワールド座標
@@ -124,7 +127,7 @@
     if (z <= 0) { cam = potCam; return; }
     var pitch = potCam.pitch + (S.pitchA - potCam.pitch) * z;
     var c = crystalCenterW();
-    var s1 = Math.min(W, H) * 0.6 / Math.max(2.2, S.extent);
+    var s1 = Math.min(W * 0.74, H * 0.6) / Math.max(2.2, S.extent);
     var scale = potCam.scale + (s1 - potCam.scale) * z;
     var tmp = F.makeCam(pitch, 0, scale, 0, 0);
     // pot カメラでの結晶中心の位置
@@ -297,7 +300,8 @@
     var az = S.lightAz + 0.55 * Math.sin(S.t * 0.21) * S.zoom + S.fingerAz * S.fingerOn;
     var el = 0.95 - 0.25 * S.zoom + (ptr.down ? (0.5 - ptr.y / H) * 0.6 * S.fingerOn : 0);
     F.setKey(Math.cos(el) * Math.sin(az), Math.cos(el) * Math.cos(az), Math.sin(el));
-    F.env.keyI = 4.2 + 1.3 * S.zoom;
+    F.env.keyI = 4.2 + 0.7 * S.zoom;
+    F.exposure = 1.0 - 0.14 * S.zoom;
     F.env.sky[0] = 0.30 + 0.06 * S.zoom; F.env.sky[1] = 0.31 + 0.06 * S.zoom; F.env.sky[2] = 0.34 + 0.08 * S.zoom;
 
     // しずく
@@ -598,12 +602,29 @@
 
   // ---------- ループ ----------
   var last = 0, MANUAL = !!Q.get('manual');
+  // 重い端末では解像度を少しずつ下げる（2秒ごとにフレーム間隔の中央値を見る）
+  var perf = { buf: [], t: 0, drops: 0 };
+  function adapt(ms) {
+    if (document.hidden) return;
+    perf.buf.push(ms);
+    if (perf.buf.length < 120) return;
+    var b = perf.buf.slice().sort(function (a, c) { return a - c; });
+    var med = b[b.length >> 1];
+    perf.buf.length = 0;
+    if (med > 24 && perf.drops < 3 && dpr > 1.05) {
+      perf.drops++;
+      F.maxPix = Math.max(1.3e6, (F.maxPix || 3.8e6) * 0.7);
+      layout();
+    }
+  }
   function frame(ts) {
     requestAnimationFrame(frame);
     if (MANUAL) return;
     if (!last) last = ts;
-    var dt = Math.min(0.05, (ts - last) / 1000) * SPEED;
+    var rawMs = ts - last;
+    var dt = Math.min(0.05, rawMs / 1000) * SPEED;
     last = ts;
+    if (rawMs > 0 && rawMs < 200) adapt(rawMs);
     update(dt);
     render();
   }
@@ -615,7 +636,7 @@
 
   // ヘッドレス確認用
   window.__f58 = {
-    S: function () { return S; }, stats: stats,
+    S: function () { return S; }, stats: stats, dpr: function () { return dpr; }, perf: perf,
     step: function (sec, n) { n = n || Math.round(sec * 60); for (var i = 0; i < n; i++) update(sec / n); render(); },
     render: render
   };

@@ -63,7 +63,8 @@ var F58 = window.F58 || (window.F58 = {});
     // 酸化膜の厚み（nm）。2次の干渉色（金→赤紫→青→緑）が中心、ときどき1次（銅→紫→青）。
     var thickCenter = 140 + rnd() * 22;
     function newCube(Rv, cF, axis, sg, cp, parent) {
-      var tb = rnd() < 0.18 ? 28 + rnd() * 14 : thickCenter + (rnd() * 2 - 1) * 34;
+      var tb = rnd() < 0.18 ? 33 + rnd() * 11 : thickCenter + (rnd() * 2 - 1) * 34;
+      if (!parent) tb = 122 + rnd() * 42; // いちばん大きな種結晶は、あざやかな2次の色に
       var c = {
         Rv: Rv, R: Math.min(Rv[0], Rv[1], Rv[2]), cF: cF, axis: axis, sg: sg, cp: cp, parent: parent,
         faces: [], b: 0, span: 0.3, s: 0, r: 0, c: [cF[0], cF[1], cF[2]],

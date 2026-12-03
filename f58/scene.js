@@ -85,6 +85,23 @@ var F58 = window.F58 || (window.F58 = {});
     var rg = g.createRadialGradient(lx, ly, 0, lx, ly, c.scale * 6);
     rg.addColorStop(0, 'rgba(255,236,205,0.16)'); rg.addColorStop(1, 'rgba(255,236,205,0)');
     g.fillStyle = rg; g.fillRect(0, 0, W, hz);
+    // 壁のタイル（うっすら）
+    var tw = c.scale * 1.1, th = tw * 0.62;
+    var x0 = c.ox - Math.ceil(c.ox / tw + 1) * tw;
+    g.save();
+    g.beginPath(); g.rect(0, 0, W, hz); g.clip();
+    for (var ty = hz - th, row = 0; ty > -th; ty -= th, row++) {
+      for (var tx = x0 + (row & 1) * tw * 0.5; tx < W; tx += tw) {
+        var tg = g.createLinearGradient(tx, ty, tx + tw, ty + th);
+        tg.addColorStop(0, 'rgba(255,245,230,0.035)'); tg.addColorStop(0.5, 'rgba(255,245,230,0.0)'); tg.addColorStop(1, 'rgba(0,0,0,0.05)');
+        g.fillStyle = tg; g.fillRect(tx + 1, ty + 1, tw - 2, th - 2);
+      }
+      g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(0, ty - 1, W, 2);
+    }
+    for (ty = hz - th, row = 0; ty > -th; ty -= th, row++) {
+      for (tx = x0 + (row & 1) * tw * 0.5; tx < W; tx += tw) { g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(tx - 1, ty, 2, th); }
+    }
+    g.restore();
     // 壁と天板のさかい（タイルの目地のような細い線）
     g.fillStyle = 'rgba(255,240,220,0.06)'; g.fillRect(0, hz - 1, W, 1);
     // 黒いガラスの天板
