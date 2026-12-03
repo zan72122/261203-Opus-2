@@ -648,7 +648,7 @@
       var f = (1 - dd) * str;
       var avg = (H[i - 2] + H[i + 2] + H[i - g2] + H[i + g2] + H[i - 1] + H[i + 1] + H[i - gw] + H[i + gw]) * 0.125;
       H[i] += (avg - H[i]) * 0.6 * f;
-      var wv = wet[i] + 0.16 * f;
+      var wv = wet[i] + 0.3 * f;
       wet[i] = wv > 1 ? 1 : wv;
       if (f > 0.55 && qa[i] > 0) qa[i] = 0;
       if (f > 0.6) this.foot[i] = 0;
@@ -689,30 +689,34 @@
   // 出来の集計（転機のときの評価）
   Sand.prototype.tally = function () {
     var n = this.n, qa = this.q, foot = this.foot, wet = this.wet, mask = this.mask;
-    var c1 = 0, c2 = 0, c3 = 0, fc = 0, wc = 0;
+    var c1 = 0, c2 = 0, c3 = 0, c5 = 0, fc = 0, wc = 0;
     for (var i = 0; i < n; i++) {
       if (!mask[i]) continue;
       var v = qa[i];
-      if (v === 1) c1++; else if (v === 2) c2++; else if (v === 3) c3++;
+      if (v === 1) c1++; else if (v === 2) c2++; else if (v === 3) c3++; else if (v === 5) c5++;
       if (foot[i]) fc++;
       if (wet[i] > 0.25) wc++;
     }
-    var tot = c1 + c2 + c3;
-    return { c1: c1, c2: c2, c3: c3, tot: tot, cov: tot / this.sandCount, messy: tot ? c1 / tot : 0, neat: tot ? c3 / tot : 0,
-      foot: fc / this.sandCount, wet: wc / this.sandCount, messyAbs: c1 / this.sandCount };
+    // 前に直しきれなかった乱れ（q=5）は軽めに数える
+    var old = c5 * 0.35, tot = c1 + c2 + c3, mt = tot + old;
+    return { c1: c1, c2: c2, c3: c3, c5: c5, tot: tot, cov: tot / this.sandCount, messy: mt ? (c1 + old) / mt : 0, neat: mt ? c3 / mt : 0,
+      foot: fc / this.sandCount, wet: wc / this.sandCount, messyAbs: (c1 + old) / this.sandCount };
   };
 
   // いまいちの時：汚れたところの乱れを半分だけ残す
   Sand.prototype.keepResidual = function (k) {
     var n = this.n, qa = this.q, H = this.H, ideal = this.ideal;
     var res = this.res = new Float32Array(n);
-    for (var i = 0; i < n; i++) if (qa[i] === 1) res[i] = (H[i] - ideal[i]) * k;
+    for (var i = 0; i < n; i++) {
+      if (qa[i] === 1) res[i] = (H[i] - ideal[i]) * k;
+      else if (qa[i] === 5) res[i] = (H[i] - ideal[i]) * 0.5;   // 前からの乱れは整うたびに薄れる
+    }
   };
 
   // 転機の後：汚れが残ったところだけ q=1 を残す
   Sand.prototype.afterSettle = function () {
     var n = this.n, qa = this.q, res = this.res;
-    for (var i = 0; i < n; i++) qa[i] = (res && res[i] !== 0) ? 1 : 0;
+    for (var i = 0; i < n; i++) qa[i] = (res && (res[i] > 0.12 || res[i] < -0.12)) ? 5 : 0;
     this.res = null;
   };
 

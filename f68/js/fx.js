@@ -211,18 +211,31 @@
     ctx.restore();
   };
 
-  // 雲（上から見た、やわらかい白いかたまり）
+  // 雲（上から見た、もこもこの白いかたまり。下側に青い影をつけて厚みを出す）
   X.cloud = function (ctx, puffs, cx, cy, sc, a, wob, T) {
-    for (var i = 0; i < puffs.length; i++) {
-      var p = puffs[i];
-      var px = cx + p.x * sc + Math.sin(T * 0.7 + p.ph) * sc * 0.02, py = cy + p.y * sc + Math.cos(T * 0.6 + p.ph) * sc * 0.02;
-      var r = p.r * sc * (1 + wob * 0.12 * Math.sin(T * 18 + p.ph));
-      var g = ctx.createRadialGradient(px - r * 0.25, py - r * 0.3, r * 0.1, px, py, r);
-      g.addColorStop(0, 'rgba(255,255,255,' + (0.62 * a).toFixed(3) + ')');
-      g.addColorStop(0.55, 'rgba(238,242,248,' + (0.45 * a).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(225,232,242,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    var i, p, px, py, r, g;
+    var pos = [];
+    for (i = 0; i < puffs.length; i++) {
+      p = puffs[i];
+      px = cx + p.x * sc + Math.sin(T * 0.7 + p.ph) * sc * 0.02;
+      py = cy + p.y * sc + Math.cos(T * 0.6 + p.ph) * sc * 0.02;
+      r = p.r * sc * (1 + wob * 0.12 * Math.sin(T * 18 + p.ph));
+      pos.push([px, py, r]);
+    }
+    for (i = 0; i < pos.length; i++) {
+      px = pos[i][0] + pos[i][2] * 0.1; py = pos[i][1] + pos[i][2] * 0.16; r = pos[i][2];
+      g = ctx.createRadialGradient(px, py, r * 0.5, px, py, r * 1.02);
+      g.addColorStop(0, 'rgba(176,188,214,' + (0.55 * a).toFixed(3) + ')'); g.addColorStop(1, 'rgba(176,188,214,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, r * 1.02, 0, Math.PI * 2); ctx.fill();
+    }
+    for (i = 0; i < pos.length; i++) {
+      px = pos[i][0]; py = pos[i][1]; r = pos[i][2];
+      g = ctx.createRadialGradient(px - r * 0.2, py - r * 0.25, r * 0.1, px, py, r * 0.92);
+      g.addColorStop(0, 'rgba(255,255,255,' + (0.92 * a).toFixed(3) + ')');
+      g.addColorStop(0.62, 'rgba(246,248,252,' + (0.82 * a).toFixed(3) + ')');
+      g.addColorStop(0.85, 'rgba(232,238,248,' + (0.4 * a).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(225,232,245,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, r * 0.92, 0, Math.PI * 2); ctx.fill();
     }
   };
 

@@ -248,7 +248,16 @@
       var l = leaves[i];
       if (l.st === 'ground' && Math.hypot(l.x - x, l.y - y) < R) list.push(l);
     }
-    if (list.length < 3) return false;
+    if (list.length < 3) {
+      // 1〜2枚なら、その葉がくるっと跳ねるだけ
+      var near = null, nd = L.S * 0.04;
+      for (var q = 0; q < list.length; q++) { var dq = Math.hypot(list[q].x - x, list[q].y - y); if (dq < nd) { nd = dq; near = list[q]; } }
+      if (!near) return false;
+      var a0 = Math.random() * 6.28;
+      near.st = 'fall'; near.z = L.S * 0.05; near.t = 0; near.vx = Math.cos(a0) * L.S * 0.08; near.vy = Math.sin(a0) * L.S * 0.08; near.vr = (Math.random() - 0.5) * 12;
+      AU.chime(1568, 0.02);
+      return true;
+    }
     for (var j = 0; j < list.length; j++) {
       var lf = list[j], a = Math.random() * 6.28, sp = L.S * (0.18 + Math.random() * 0.35);
       lf.st = 'fall'; lf.z = L.S * (0.1 + Math.random() * 0.14); lf.t = 0;
@@ -681,7 +690,11 @@
     rain.x = rain.x0; rain.y = rain.y0;
     rain.dur = 8 + rnd() * 3;
     rain.puffs = [];
-    for (var i = 0; i < 10; i++) rain.puffs.push({ x: (rnd() - 0.5) * 1.5, y: (rnd() - 0.5) * 0.9, r: 0.34 + rnd() * 0.3, ph: rnd() * 6.28, vx: 0, vy: 0 });
+    for (var i = 0; i < 11; i++) {
+      var pa = i / 11 * 6.28 + rnd() * 0.3, pr = i === 0 ? 0 : 0.35 + rnd() * 0.3;
+      rain.puffs.push({ x: Math.cos(pa) * pr * 1.25, y: Math.sin(pa) * pr * 0.7, r: (i === 0 ? 0.5 : 0.26 + rnd() * 0.18), ph: rnd() * 6.28, vx: 0, vy: 0 });
+    }
+    makeCloudSprite();
     S.rainN++;
   }
   function endRain() {
@@ -946,7 +959,8 @@
   function judge() {
     var tl = sand.tally();
     var grade = 'normal';
-    if (tl.cov >= 0.06 && tl.messy < 0.12 && tl.neat >= 0.45) grade = 'great';
+    if (S.firstTouch < 0) grade = 'normal';   // 見本の指だけのときは「ふつう」
+    else if (tl.cov >= 0.06 && tl.messy < 0.12 && tl.neat >= 0.45) grade = 'great';
     else if (tl.messyAbs >= 0.02 && tl.messy >= 0.3) grade = 'poor';
     S.tally = tl; S.grade = grade;
     return grade;
@@ -1484,10 +1498,17 @@
   function drawSplashes() {
     if (!splashes.length) return;
     ctx.lineWidth = 1.2;
-    for (var i = 0; i < splashes.length; i++) {
-      var s = splashes[i], u = s.t / 0.5;
-      ctx.strokeStyle = 'rgba(235,242,255,' + (0.55 * (1 - u)).toFixed(3) + ')';
-      ctx.beginPath(); ctx.arc(s.x, s.y, 1.5 + u * 6, 0, Math.PI * 2); ctx.stroke();
+    // 透明度を3段にまとめて一度に描く
+    for (var band = 0; band < 3; band++) {
+      ctx.strokeStyle = 'rgba(100,118,155,' + (0.5 * (1 - (band + 0.5) / 3)).toFixed(3) + ')';
+      ctx.beginPath();
+      for (var i = 0; i < splashes.length; i++) {
+        var sp = splashes[i], u = sp.t / 0.5;
+        if (Math.min(2, (u * 3) | 0) !== band) continue;
+        var r = 1.5 + u * 6;
+        ctx.moveTo(sp.x + r, sp.y); ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+      }
+      ctx.stroke();
     }
   }
 
@@ -1499,15 +1520,13 @@
     ctx.save();
     ctx.globalAlpha = rain.a;
     var gx = rain.x + sv[0], gy = rain.y + sv[1];
-    var g = ctx.createRadialGradient(gx, gy, rain.R * 0.2, gx, gy, rain.R * 1.5);
-    g.addColorStop(0, 'rgba(60,70,95,0.22)'); g.addColorStop(1, 'rgba(60,70,95,0)');
+    var g = ctx.createRadialGradient(gx, gy, rain.R * 0.2, gx, gy, rain.R * 1.6);
+    g.addColorStop(0, 'rgba(60,70,95,0.24)'); g.addColorStop(0.6, 'rgba(60,70,95,0.1)'); g.addColorStop(1, 'rgba(60,70,95,0)');
     ctx.fillStyle = g; ctx.fillRect(gx - rain.R * 1.6, gy - rain.R * 1.6, rain.R * 3.2, rain.R * 3.2);
-    ctx.fillStyle = 'rgba(90,100,125,' + (0.07 * rain.a).toFixed(3) + ')';
-    ctx.fillRect(0, 0, L.W, L.H);
     // 雨すじ
     if (I > 0.02) {
-      ctx.strokeStyle = 'rgba(230,238,255,' + (0.32 * Math.min(1, I)).toFixed(3) + ')';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(120,140,180,' + (0.42 * Math.min(1, I)).toFixed(3) + ')';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       var n = Math.round(55 * I), len = L.S * 0.035;
       for (var i = 0; i < n; i++) {
@@ -1518,7 +1537,25 @@
       ctx.stroke();
     }
     ctx.restore();
-    FX.cloud(ctx, rain.puffs, rain.x, rain.y - L.S * 0.02, rain.R, rain.a * 0.85, rain.wob, S.T);
+    if (rain.st === 'scatter' || !rain.spr) FX.cloud(ctx, rain.puffs, rain.x, rain.y - L.S * 0.02, rain.R, rain.a * 0.85, rain.wob, S.T);
+    else {
+      // ふだんは一度描いた雲を使う（つつくとぷるっと揺れる）
+      var sp = rain.spr, wb = 1 + rain.wob * 0.06 * Math.sin(S.T * 20), br = 1 + Math.sin(S.T * 0.5) * 0.015;
+      ctx.save();
+      ctx.globalAlpha = rain.a * 0.85;
+      ctx.translate(rain.x, rain.y - L.S * 0.02); ctx.scale(wb * br, (2 - wb) * br);
+      ctx.drawImage(sp.cv, -sp.w / 2, -sp.h / 2, sp.w, sp.h);
+      ctx.restore();
+    }
+  }
+  function makeCloudSprite() {
+    var w = rain.R * 3.4, h = rain.R * 2.6, q = 0.5;
+    var c = U.makeCanvas(Math.ceil(w * q), Math.ceil(h * q)), x = c.getContext('2d');
+    x.scale(q, q);
+    var saved = rain.puffs.map(function (p) { return p.ph; });
+    FX.cloud(x, rain.puffs, w / 2, h / 2, rain.R, 1, 0, 0);
+    void saved;
+    rain.spr = { cv: c, w: w, h: h };
   }
 
   function drawRainbow() {
@@ -1527,10 +1564,9 @@
     var cx = L.W * 0.5, cy = L.gH * 1.1, R = L.S * 0.8, w = L.S * 0.016;
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, L.gW, L.gH); ctx.clip();
-    ctx.globalCompositeOperation = 'screen';
     ctx.lineWidth = w * 1.1;
     for (var i = 0; i < cols.length; i++) {
-      ctx.strokeStyle = 'rgba(' + cols[i] + ',' + (0.3 * rainbow.a).toFixed(3) + ')';
+      ctx.strokeStyle = 'rgba(' + cols[i] + ',' + (0.24 * rainbow.a).toFixed(3) + ')';
       ctx.beginPath(); ctx.arc(cx, cy, R - i * w, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
     }
     ctx.restore();
@@ -1713,6 +1749,7 @@
     layout: function () { return L; }, garden: function () { return { cx: G.cx, cy: G.cy, Ri: G.Ri, Wz: G.Wz, s: G.s, Bmax: G.Bmax, rock: { x: G.rocks[0].x, y: G.rocks[0].y, R: G.rocks[0].R } }; },
     forceTrans: function () { if (S.phase !== 'trans') startTrans(); },
     forceRain: function () { if (rain.st === 'none') startRain(); },
+    cloud: function () { return { x: rain.x, y: rain.y, R: rain.R, st: rain.st }; },
     restart: function () { S.restarting = 0; },
     resetStats: function () { stats.inpMax = 0; stats.maxCpu = 0; stats.updMax = 0; stats.flMax = 0; },
     tally: function () { return sand.tally(); },
@@ -1724,6 +1761,7 @@
     },
     icons: function () { var IL = iconLayout(); return FX.KEYS.map(function (k, i) { return { k: k, x: IL.x0 + i * IL.sp, y: IL.y }; }); },
     tinePos: function () { return tine ? { x: tine.x, y: tine.y, st: tine.st } : null; },
+    pileLeaves: function (x, y) { var n = 0; for (var i = 0; i < leaves.length && n < 3; i++) if (leaves[i].st === 'ground') { leaves[i].x = x + (n - 1) * 14; leaves[i].y = y + (n % 2) * 10; n++; } },
     leafPos: function () { return leaves.filter(function (l) { return l.st === 'ground'; }).map(function (l) { return [l.x, l.y]; }); },
     _rocks: function () { return rocks; },
     shadowInfo: function () { var sh = rocks.shadow; return sh ? { x: sh.x, y: sh.y, w: sh.w, h: sh.h, cw: sh.cv.width, ch: sh.cv.height, url: sh.cv.toDataURL(), maxH: rocks.maxH } : null; }
