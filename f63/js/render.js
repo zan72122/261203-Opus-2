@@ -85,12 +85,21 @@ function makeTableTex() {
   for (let i = 0; i < d.length; i += 4) { const n = (rnd() - 0.5) * 14; d[i] += n; d[i + 1] += n * 0.8; d[i + 2] += n * 0.6; }
   g.putImageData(id, 0, 0);
   R.tex = c;
+  // Safari ではキャンバスを元にした drawImage が重くなりやすいので、ImageBitmap に変換して使う
+  if (window.createImageBitmap) createImageBitmap(c).then(b => { R.tex = b; R.tbKey = ''; }).catch(() => {});
 }
 
-function drawTable(ctx) {
+// 机（背面の低解像度キャンバス R.tb に描く。木目テクスチャ自体が画面より粗いので見た目は変わらない）
+function drawTable(fade) {
+  const tb = R.tb, ctx = R.tbx, sc = tb.height / R.H;
+  // カメラが動いていなければ描き直さない
+  const key = cam.pos.join() + ',' + cam.se + ',' + cam.cx + ',' + cam.cy + ',' + cam.F + ',' + tb.width + ',' + tb.height + ',' + fade;
+  if (key === R.tbKey) return;
+  R.tbKey = key;
+  ctx.setTransform(tb.width / R.W, 0, 0, sc, 0, 0);
   const tex = R.tex, F = cam.F, se = cam.se, ce = cam.ce;
   ctx.fillStyle = '#5a3820'; ctx.fillRect(0, 0, R.W, R.H);
-  const band = Math.max(2, Math.round(2.5 * R.dpr * R.k));
+  const band = 2 / sc;
   const tw = tex.width, th = tex.height, ppu = TEX.ppu;
   const Cx = cam.pos[0], Cy = cam.pos[1], Cz = cam.pos[2];
   const Yat = yc => { const dz = ce * yc - se; if (dz >= -1e-4) return null; const t = -Cz / dz; return [Cy + t * (se * yc + ce), t]; };
@@ -123,6 +132,11 @@ function drawTable(ctx) {
   ctx.fillStyle = gr;
   ctx.fillRect(-rx * 3, -rx * 3, rx * 6, rx * 6);
   ctx.restore();
+  // 画面のふち（レンズのけられ）も机にだけかける
+  const g = ctx.createRadialGradient(R.W / 2, R.H * 0.45, Math.min(R.W, R.H) * 0.35, R.W / 2, R.H * 0.5, Math.max(R.W, R.H) * 0.75);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.35)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, R.W, R.H);
+  if (fade > 0) { ctx.fillStyle = 'rgba(12,7,4,' + fade + ')'; ctx.fillRect(0, 0, R.W, R.H); }
 }
 
 /* ---------- アートの投影と描画 ---------- */
@@ -347,7 +361,7 @@ function drawSpine(ctx) {
     const t = i / n, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
     pts.push([A[0] * a + C[0] * b + B[0] * c, 0, A[2] * a + C[2] * b + B[2] * c]);
   }
-  const hy = BOOK.boards[0].h / 2;
+  const hy = BOOK.boards[0].h / 2, back = [], front = [];
   for (let i = 0; i < n; i++) {
     const p = pts[i], q = pts[i + 1];
     const quad = [[p[0], -hy, p[2]], [q[0], -hy, q[2]], [q[0], hy, q[2]], [p[0], hy, p[2]]];
@@ -355,10 +369,12 @@ function drawSpine(ctx) {
     let Nn = vnorm(vcross(e, YAX));
     const mid = vscl(vadd(p, q), 0.5);
     if (vdot(Nn, vsub(mid, M)) < 0) Nn = vscl(Nn, -1);
-    if (vdot(Nn, vsub(cam.pos, mid)) <= 0) continue;
-    const br = AMB + DIF * Math.max(0, vdot(Nn, LIGHT));
-    fillQuad(ctx, quad, shade(CLOTH_SPINE, br));
+    if (vdot(Nn, vsub(cam.pos, mid)) <= 0) { back.push(quad); continue; }
+    front.push([quad, AMB + DIF * Math.max(0, vdot(Nn, LIGHT))]);
   }
+  // 背の内側（開いたページの合わせ目のすき間から見える部分）は暗い紙の色で先に塗る
+  for (const q of back) fillQuad(ctx, q, shade(LEAF_EDGE, 0.32));
+  for (const [q, br] of front) fillQuad(ctx, q, shade(CLOTH_SPINE, br));
   // 背の手前の断面（奥の段＝ページ側も埋めてすき間を見せない）
   const hl = BOOK.boards[1] ? BOOK.boards[1].h / 2 : hy;
   fillQuad(ctx, pts.map(p => [p[0], -hl, p[2]]), shade(CLOTH_EDGE, 0.4));

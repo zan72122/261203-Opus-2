@@ -171,6 +171,18 @@ function buildBook() {
 }
 
 // 見開き印刷（spread座標）を片側ページへ。表紙の内側は布の縁を残す
+// ノドの陰の濃さ D(d) = 0.26·(1 − d/0.13)^3 を、幅の違う半透明の帯の重なりで近似する
+const GUTTER = (() => {
+  const n = 16, WMAX = 0.13, D = d => 0.26 * Math.pow(Math.max(0, 1 - d / WMAX), 3);
+  const w = []; for (let i = 0; i < n; i++) w.push(WMAX * Math.pow((i + 1) / n, 1.7));
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = D(i ? w[i - 1] : 0) - D(w[i]);
+    const h = Math.max(1, Math.round(a * 255)).toString(16).padStart(2, '0');
+    out.push([w[i], '#000000' + h]);
+  }
+  return out;
+})();
 function pageArt(print, side, board) {
   const a = new Art();
   const half = print.clipRect(-1, -0.65, 1, 0.65).clipX(side);
@@ -180,7 +192,7 @@ function pageArt(print, side, board) {
   }
   a.L.push(...half.L);
   // ノドの陰（紙が背に向かって沈み込む）
-  const g = [[0.005, '#0000001a'], [0.012, '#00000012'], [0.022, '#0000000e'], [0.036, '#0000000b'], [0.055, '#00000008'], [0.08, '#00000006'], [0.12, '#00000004']];
-  for (const [ww, c] of g) a.fill(c, side > 0 ? S.rect(0, -0.65, ww, 1.3) : S.rect(-ww, -0.65, ww, 1.3));
+  // 細い帯を重ねてなめらかな濃淡にする（1段あたりの濃さの差を小さくして段差を見せない）
+  for (const [ww, c] of GUTTER) a.fill(c, side > 0 ? S.rect(0, -0.65, ww, 1.3) : S.rect(-ww, -0.65, ww, 1.3));
   return a;
 }

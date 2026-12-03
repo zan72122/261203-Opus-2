@@ -6,7 +6,11 @@
 (function () {
   const Q = new URLSearchParams(location.search);
   const cv = document.getElementById('c');
-  const ctx = cv.getContext('2d', { alpha: false });
+  // 机は背面の低解像度キャンバスに描き、CSS で拡大する（拡大はブラウザの合成処理なので軽い）。本のキャンバスは透明にして重ねる
+  const tc = document.createElement('canvas');
+  document.body.insertBefore(tc, cv);
+  R.tb = tc; R.tbx = tc.getContext('2d', { alpha: false });
+  const ctx = cv.getContext('2d');
   R.cv = cv; R.ctx = ctx;
   R.sh = document.createElement('canvas'); R.shx = R.sh.getContext('2d');
 
@@ -19,7 +23,7 @@
   const APP = {
     last: 0, anim: null, drag: null, press: null, idle: 0, everOpened: false, fade: 1,
     frClosed: null, frOpen: null, frameNo: 0, dts: [], kLock: Q.has('k'), statsT: 0,
-    noDrift: Q.has('static'), noAuto: Q.has('noauto'), cool: 0,
+    noDrift: Q.has('static'), noAuto: Q.has('noauto'), cool: 0, forceBusy: Q.has('busy'),
     stats: { fps: 0, ms: 0, k: 1, w: 0, h: 0 },
   };
   R.k = Q.has('k') ? clamp(parseFloat(Q.get('k')) || 1, 0.4, 1) : 1;
@@ -28,13 +32,16 @@
   function resize() {
     R.dpr = Math.min(window.devicePixelRatio || 1, 2);
     R.cssW = Math.max(1, window.innerWidth); R.cssH = Math.max(1, window.innerHeight);
-    cv.style.width = R.cssW + 'px'; cv.style.height = R.cssH + 'px';
+    cv.style.width = tc.style.width = R.cssW + 'px'; cv.style.height = tc.style.height = R.cssH + 'px';
     applyScale();
   }
   function applyScale() {
     const s = R.dpr * R.k;
     R.W = Math.max(1, Math.round(R.cssW * s)); R.H = Math.max(1, Math.round(R.cssH * s));
     cv.width = R.W; cv.height = R.H;
+    // 机の解像度は CSS ピクセルの 0.6 倍程度で十分（木目テクスチャ自体が画面より粗い）
+    const ts = Math.min(1, 0.6 / s);
+    tc.width = Math.max(1, Math.round(R.W * ts)); tc.height = Math.max(1, Math.round(R.H * ts));
     R.shf = Math.max(4, Math.round(5 * s));
     R.sh.width = Math.ceil(R.W / R.shf) + 2; R.sh.height = Math.ceil(R.H / R.shf) + 2;
     computeFramings();
@@ -245,14 +252,11 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    drawTable(ctx);
+    drawTable(APP.fade);
+    ctx.clearRect(0, 0, R.W, R.H);
     drawBookShadow(ctx);
     drawBook(ctx, now);
     drawHint(now);
-    // 画面のふち（レンズのけられ）
-    const g = ctx.createRadialGradient(R.W / 2, R.H * 0.45, Math.min(R.W, R.H) * 0.35, R.W / 2, R.H * 0.5, Math.max(R.W, R.H) * 0.75);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.35)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, R.W, R.H);
     if (APP.fade > 0) { ctx.fillStyle = 'rgba(12,7,4,' + APP.fade + ')'; ctx.fillRect(0, 0, R.W, R.H); }
   }
 
@@ -275,7 +279,7 @@
     updateHints(dt);
     computeFrames();
     // 静止中は 30fps に落として省電力
-    const busy = APP.anim || APP.drag || APP.fade > 0 || BOOK.peek > 0 || wobbling(now) || APP.press;
+    const busy = APP.forceBusy || APP.anim || APP.drag || APP.fade > 0 || BOOK.peek > 0 || wobbling(now) || APP.press;
     APP.frameNo++;
     if (!busy && (APP.frameNo & 1)) return;
     const t0 = performance.now();
