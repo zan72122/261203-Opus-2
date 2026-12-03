@@ -37,19 +37,19 @@ const TILT = 0.80;                       // 机の面の見かけの縦縮み（
 const ELEV = Math.sqrt(1 - TILT*TILT);   // 垂直方向の見かけの縮み
 const DISH_R = 1.075, DISH_H = 0.075;    // シャーレ（ろ紙半径=1）
 const NT = 256, NR = 160, DR = 1/NR, NN = NT*NR;
-const TEX = 352;                         // 色素テクスチャ解像度
-const RING_R = 0.32, RING_W = 0.021;     // 黒い輪の半径・半幅
-const C0 = 5.6;                          // 輪のインク濃度
-const AMT = [1.10, 0.95, 0.90];          // 黒インク中の 水色・ピンク・黄 の割合
-const RES = [0.10, 0.06, 0.05];          // 原点に残る割合
-const RF  = [0.46, 0.70, 0.965];         // 移動率（Rf）
+const TEX = 448;                         // 色素テクスチャ解像度
+const RING_R = 0.32, RING_W = 0.018;     // 黒い輪の半径・半幅
+const C0 = 4.8;                          // 輪のインク濃度
+const AMT = [1.20, 0.95, 0.95];          // 黒インク中の 水色・ピンク・黄 の割合
+const RES = [0.035, 0.025, 0.02];          // 原点に残る割合
+const RF  = [0.40, 0.68, 0.92];         // 移動率（Rf）
 // 各色素の吸光（R,G,B）
-const KA = [[1.10,0.26,0.05],[0.05,1.00,0.32],[0.02,0.10,0.86]];
-const SMIN = 0.55, SMAX = 1.0, KAPPA = 0.40, TAU_ABS = 0.45, VDROP = 0.10;
+const KA = [[0.95,0.18,0.03],[0.04,1.00,0.28],[0.00,0.06,0.90]];
+const SMIN = 0.55, SMAX = 1.0, KAPPA = 0.40, TAU_ABS = 0.45, VDROP = 0.11;
 const F_TARGET = 0.835, W_TARGET = Math.PI*F_TARGET*F_TARGET*SMIN;
 const FMAX = 0.975;
-const KDIS = 2.2;
-const ALPHA_L = 0.0035, ALPHA_T = 0.0008;
+const KDIS = 1.3;
+const ALPHA_L = 0.0028, ALPHA_T = 0.0008, NL = 0.3;
 const KLO = Math.floor((RING_R - 0.075)/DR);
 const GAP = 0.30;                        // スポイト先端の高さ（画面上, R 単位）
 const FALL = 0.22;
@@ -84,7 +84,7 @@ function pnoise(rng, n, kmin, kmax, beta){
 let state = 'ready', stateT = 0, T = 0;
 let pool = 0, W = 0, S = 0, Q = 0, maxFd = 0, meanF = 0;
 let inflight = 0, pending = 0, bloomed = false, dryT = 0, doneT = 0, sheen = 0, poolVis = 0;
-let texDirty = true, dyeLive = false;
+let texDirty = true, dyeLive = false, frameNo = 0, dyeAcc = 0, qAcc = 0, Qd = 0;
 let holding = 0, lastInput = 0, lastAuto = -99, lastHold = -99;
 let paperSeed = (Math.random()*1e9)|0;
 let paperIn = 1;      // 新しい紙の出現アニメ 0..1
@@ -96,15 +96,15 @@ let fly = null;       // 仕上がった紙がギャラリーへ移動中
 function newPaper(sd){
   const rng = mulberry32(sd);
   const L = 7 + Math.floor(rng()*6), ph = rng()*TAU;
-  const nMid = pnoise(rng,NT,2,6,1.0), nHf = pnoise(rng,NT,14,48,0.6), nAmp = pnoise(rng,NT,1,4,1.0);
+  const nMid = pnoise(rng,NT,2,6,1.0), nHf = pnoise(rng,NT,10,30,0.6), nAmp = pnoise(rng,NT,1,4,1.0);
   for (let j=0;j<NT;j++){
     const th = j/NT*TAU;
     const pet = Math.pow(Math.abs(Math.cos(L*th*0.5+ph)),0.8);
-    MOB[j] = 1 + 0.10*(pet-0.6)*(1+0.35*nAmp[j]) + 0.045*nMid[j] + 0.022*nHf[j];
+    MOB[j] = 1 + 0.13*(pet-0.6)*(1+0.3*nAmp[j]) + 0.022*nMid[j] + 0.012*nHf[j];
     F[j]=0; Fd[j]=0; DRY[j]=9;
   }
-  const nC = pnoise(rng,NT,16,70,0.4);
-  for (let d=0;d<3;d++){ const nd=pnoise(rng,NT,16,70,0.4); for (let j=0;j<NT;j++) STREAK[d][j]=1+0.05*(0.6*nC[j]+0.4*nd[j]); }
+  const nC = pnoise(rng,NT,8,36,0.5);
+  for (let d=0;d<3;d++){ const nd=pnoise(rng,NT,8,36,0.5); for (let j=0;j<NT;j++) STREAK[d][j]=1+0.035*(0.6*nC[j]+0.4*nd[j]); }
   const nD = pnoise(rng,NT,2,9,1.0); DRYN.set(nD);
   // 手描きの黒い輪
   const nR = pnoise(rng,NT,1,5,1.2), nW = pnoise(rng,NT,3,90,0.5), nA = pnoise(rng,NT,2,40,0.7);
@@ -176,11 +176,11 @@ function dyeStep(dt){
   }
   if (any) dyeLive=true;
   if (!dyeLive) return any;
-  const qf = Q/(TAU*Math.max(S,0.3));
+  const qf = Qd/(TAU*Math.max(S,0.3));
   // CFL
   let vmax=0; const r0=rF[KLO];
   for (let j=0;j<NT;j++){ const Fj=F[j]; if (Fj<=r0) continue; const u=MOB[j]*qf/r0*(1-r0*r0/(Fj*Fj))+r0*Fd[j]/Fj; if (u>vmax) vmax=u; }
-  vmax *= RF[2]*1.12;
+  vmax *= RF[2]*1.12*(1+NL);
   if (vmax<1e-5) return any;
   const ns = Math.min(8, Math.max(1, Math.ceil(vmax*dt/(0.8*DR))));
   const h = dt/ns;
@@ -197,9 +197,10 @@ function dyeStep(dt){
       for (let d=0;d<3;d++){
         const c=mob[d], sf=RF[d]*STREAK[d][j];
         for (let k=KLO-1;k<=kHi;k++){
-          const v=sf*uf[k];
+          const i=b+k, ck=c[i];
+          const v=sf*uf[k]*(1+NL*ck/(ck+0.5));   // 濃いほど少し速い（帯の外縁が締まり、内側に尾を引く）
           if (v<=0){ fl[k]=0; continue; }
-          const i=b+k, ck=c[i], a=ck-c[i-1], bb=c[i+1]-ck;
+          const a=ck-c[i-1], bb=c[i+1]-ck;
           const lim = (a*bb>0) ? 2*a*bb/(a+bb) : 0;
           const nu = v*h/DR;
           let Dd = ALPHA_L*v; if (Dd>Dmax) Dd=Dmax;
@@ -244,7 +245,7 @@ const timg = tctx.createImageData(TEX,TEX);
 const tbuf = new Uint32Array(timg.data.buffer);
 const TP=TEX*TEX;
 const tI0=new Int32Array(TP), tI1=new Int32Array(TP), tJa=new Uint16Array(TP), tJb=new Uint16Array(TP);
-const tWj=new Float32Array(TP), tWk=new Float32Array(TP), tR=new Float32Array(TP), tA=new Uint8Array(TP);
+const tWj=new Float32Array(TP), tWk=new Float32Array(TP), tR=new Float32Array(TP), tA=new Uint8Array(TP), tS=new Float32Array(TP);
 let INS;
 (function(){
   const ins=[];
@@ -260,6 +261,18 @@ let INS;
     ins.push(p);
   }
   INS=new Int32Array(ins);
+  // 繊維に沿った細い放射状のすじ（色の濃さのムラ）
+  const rng=mulberry32(4242), NS=2048;
+  const n1=pnoise(rng,NS,40,320,0.5), n2=pnoise(rng,NS,8,60,0.8);
+  for (const p of INS){
+    const r=tR[p]; const x=p%TEX, y=(p/TEX)|0;
+    let th=Math.atan2(((y+0.5)/TEX)*2-1,((x+0.5)/TEX)*2-1); if (th<0) th+=TAU;
+    th+=0.0035*Math.sin(r*6+th*2);   // ほぼまっすぐな放射状（くねくねさせない）
+    let f=th/TAU*NS; f-=Math.floor(f/NS)*NS; const i0=f|0, w=f-i0, i1=(i0+1)%NS;
+    const a=n1[i0]+(n1[i1]-n1[i0])*w, b=n2[i0]+(n2[i1]-n2[i0])*w;
+    const amp=smooth((r-0.30)/0.25);
+    tS[p]=clamp(1+amp*(0.09*a+0.06*b),0.7,1.3);
+  }
 })();
 const LS=256, LUTN=16*LS;
 const LUT=new Float32Array(LUTN+1); for (let i=0;i<=LUTN;i++) LUT[i]=255*Math.exp(-i/LS);
@@ -284,16 +297,16 @@ function renderTex(){
     if (Fth>0){
       let x=(Fth-r)*90+0.5;
       if (x>0){ if (x>1) x=1; wet=x*x*(3-2*x); }
-      if (lineOn){ const d=(r-Fth+0.005)*170; if (d>-1&&d<1) line=(1-d*d)*0.07; }
+      if (lineOn){ const d=(r-Fth+0.005)*170; if (d>-1&&d<1) line=(1-d*d)*0.05; }
       if (dryOn){
         const D=DRY[ja]+(DRY[jb]-DRY[ja])*wj; let y=(D-r)*16+0.5;
         if (y<1){ if (y<0) y=0; const s=y*y*(3-2*y); wet*=s; line*=s; }
       }
     }
-    const boost=0.9+0.22*wet;
+    const boost=(0.9+0.22*wet)*tS[p];
     let ar=(C*K00+M*K10+Y*K20)*boost, ag=(C*K01+M*K11+Y*K21)*boost, ab=(C*K02+M*K12+Y*K22)*boost;
     const tr = ar<LUTN ? LUT[ar|0] : 0, tg = ag<LUTN ? LUT[ag|0] : 0, tb = ab<LUTN ? LUT[ab|0] : 0;
-    const wr=1-wet*0.15-line, wg=1-wet*0.14-line, wb=1-wet*0.115-line;
+    const wr=1-wet*0.12-line, wg=1-wet*0.11-line, wb=1-wet*0.09-line;
     tbuf[p] = (tA[p]<<24) | (((tb*wb)|0)<<16) | (((tg*wg)|0)<<8) | ((tr*wr)|0);
   }
   tctx.putImageData(timg,0,0);
@@ -336,9 +349,9 @@ function layout(){
 
 function computeSpots(){
   spots=[];
-  const rt=0.27*R;
   const sideW=cx-DISH_R*R;
-  if (sideW>rt*2.3){
+  const rt=Math.min(0.27*R, sideW/2.3);
+  if (rt>0.15*R){
     const xs=[sideW*0.5, CW-sideW*0.5];
     const n=Math.max(1,Math.min(3,Math.floor(CH/(rt*TILT*2.6))));
     for (const x of xs){
@@ -402,6 +415,7 @@ function buildBG(){
   const vg=g.createRadialGradient(CW/2,CH*0.55,Math.min(CW,CH)*0.35,CW/2,CH*0.55,Math.hypot(CW,CH)*0.62);
   vg.addColorStop(0,'rgba(40,20,5,0)'); vg.addColorStop(1,'rgba(40,20,5,0.38)');
   g.fillStyle=vg; g.fillRect(0,0,CW,CH);
+  paintGallery(g);
   drawDishBack(g);
 }
 
@@ -448,12 +462,12 @@ function buildFG(){
   g.beginPath(); pathPts(g,arcPts(DISH_R-0.012,DISH_H,0,Math.PI,90)); g.strokeStyle='rgba(255,255,255,0.32)'; g.lineWidth=1.1*dpr; g.stroke();
   // 壁の映り込み
   const band=(a0,a1,amax)=>{
-    const n=16;
+    const n=60;
     for (let i=0;i<n;i++){
-      const a=a0+(a1-a0)*i/(n-1), al=amax*Math.sin(i/(n-1)*Math.PI);
+      const a=a0+(a1-a0)*i/(n-1), al=amax*0.3*Math.sin(i/(n-1)*Math.PI);
       const p0=proj(Math.cos(a)*DISH_R,Math.sin(a)*DISH_R,0.01), p1=proj(Math.cos(a)*DISH_R,Math.sin(a)*DISH_R,DISH_H-0.008);
       g.beginPath(); g.moveTo(p0[0],p0[1]); g.lineTo(p1[0],p1[1]);
-      g.strokeStyle=`rgba(255,255,255,${al})`; g.lineWidth=2.6*dpr; g.stroke();
+      g.strokeStyle=`rgba(255,255,255,${al})`; g.lineWidth=3.2*dpr; g.lineCap='butt'; g.stroke();
     }
   };
   band(Math.PI*0.60,Math.PI*0.80,0.42);
@@ -634,11 +648,15 @@ function update(dt){
   // 水と色素
   if (state!=='dry' && state!=='done'){
     const nsub=3;
-    let moved=false;
-    for (let s=0;s<nsub;s++) waterStep(dt/nsub);
-    if (maxFd>1e-5 || Q>1e-6) moved=true;
-    if (dyeStep(dt)) moved=true;
-    if (moved){ recomputeTot(); texDirty=true; }
+    for (let s=0;s<nsub;s++){ waterStep(dt/nsub); qAcc+=Q*dt/nsub; }
+    if (maxFd>1e-5 || Q>1e-6) texDirty=true;
+    // 色素の計算とテクスチャ生成は 1 フレームおきに交互に行う（負荷の平準化）
+    dyeAcc+=dt;
+    if ((frameNo&1)===0 && dyeAcc>0){
+      Qd=qAcc/dyeAcc;
+      if (dyeStep(dyeAcc)){ recomputeTot(); texDirty=true; }
+      dyeAcc=0; qAcc=0;
+    }
     if (!bloomed && meanF>RING_R+0.07){ bloomed=true; sChime(); }
   }
   const sh = state==='dry'||state==='done' ? 0 : clamp((S-SMIN)/(SMAX-SMIN)*1.6,0,1)*(meanF>0?1:0);
@@ -658,7 +676,14 @@ function update(dt){
     doneT+=dt;
   } else if (state==='swap'){
     paperIn=clamp((stateT-0.35)/0.7,0,1);
-    if (fly){ fly.t+=dt; if (fly.t>=0.9){ if (fly.spot>=0) gallery.push({img:fly.img, spot:fly.spot, rot:fly.rot}); fly=null; } }
+    if (fly){ fly.t+=dt; if (fly.t>=0.9){
+      if (fly.spot>=0){
+        const it={img:fly.img, spot:fly.spot, rot:fly.rot}; gallery.push(it);
+        if (gallery.length>24) gallery.shift();
+        const n=gallery.filter(g=>g.spot===it.spot).length;
+        paintGalleryItem(bgC.getContext('2d'),it,Math.min(n-1,2));
+      }
+      fly=null; } }
     if (stateT>1.3){ setState('ready'); lastInput=T; lastAuto=T; }
   }
 }
@@ -713,12 +738,12 @@ function drawDropperShadow(){
   const h0=GAP/ELEV+lift, len=0.92/ELEV;
   const fade=clamp(1-lift*0.6,0,1);
   if (fade<=0) return;
-  for (let i=0;i<16;i++){
-    const t=i/15, h=h0+t*len;
-    const bulb=t>0.66;
-    const w=bulb?0.07:0.035, s=w+0.035*h;
+  for (let i=0;i<28;i++){
+    const t=i/27, h=h0+t*len;
+    const bulb=t>0.68;
+    const w=bulb?0.055:(t<0.2?0.012+0.1*t:0.032), s=w+0.03*h;
     const x=SHDIR[0]*h*SHCOT, y=SHDIR[1]*h*SHCOT;
-    ctx.globalAlpha=(bulb?0.10:0.045)*fade;
+    ctx.globalAlpha=(bulb?0.045:0.018)*fade;
     ctx.drawImage(blobC,x-s,y-s,2*s,2*s);
   }
   ctx.globalAlpha=1;
@@ -819,34 +844,36 @@ function drawFalling(){
   }
 }
 
-function drawThumb(img,x,y,r,rot,alpha){
+function drawThumb(g,img,x,y,r,rot,alpha){
   const c=Math.cos(rot), s=Math.sin(rot);
-  ctx.globalAlpha=alpha*0.5;
-  ctx.setTransform(r,0,0,r*TILT,x+0.06*r,y+0.08*r*TILT);
-  const g=ctx.createRadialGradient(0,0,0.8,0,0,1.15); g.addColorStop(0,'rgba(40,22,8,0.45)'); g.addColorStop(1,'rgba(40,22,8,0)');
-  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,1.15,0,TAU); ctx.fill();
-  ctx.globalAlpha=alpha;
-  ctx.setTransform(c*r,TILT*s*r,-s*r,TILT*c*r,x,y);
-  ctx.drawImage(img,-1,-1,2,2);
-  ctx.globalAlpha=1;
-  ctx.setTransform(1,0,0,1,0,0);
+  g.globalAlpha=alpha*0.5;
+  g.setTransform(r,0,0,r*TILT,x+0.06*r,y+0.08*r*TILT);
+  const sg=g.createRadialGradient(0,0,0.8,0,0,1.15); sg.addColorStop(0,'rgba(40,22,8,0.45)'); sg.addColorStop(1,'rgba(40,22,8,0)');
+  g.fillStyle=sg; g.beginPath(); g.arc(0,0,1.15,0,TAU); g.fill();
+  g.globalAlpha=alpha;
+  g.setTransform(c*r,TILT*s*r,-s*r,TILT*c*r,x,y);
+  g.drawImage(img,-1,-1,2,2);
+  g.globalAlpha=1;
+  g.setTransform(1,0,0,1,0,0);
 }
 
-function drawGallery(){
-  const tops={};
-  for (const it of gallery){ if (it.spot<spots.length) (tops[it.spot]=tops[it.spot]||[]).push(it); }
-  for (const k in tops){
-    const sp=spots[k]; const arr=tops[k];
-    const from=Math.max(0,arr.length-3);
-    for (let i=from;i<arr.length;i++){ const o=(i-from)*0.04*sp.r; drawThumb(arr[i].img,sp.x+o,sp.y-o,sp.r,arr[i].rot,1); }
-  }
+// 机に置いた仕上がりの紙は背景キャッシュに焼き込む（毎フレームは描かない）
+function paintGalleryItem(g,it,pileIdx){
+  const sp=spots[it.spot]; if (!sp) return;
+  const o=Math.min(pileIdx,2)*0.05*sp.r;
+  drawThumb(g,it.img,sp.x+o,sp.y-o,sp.r,it.rot,1);
+}
+function paintGallery(g){
+  const piles={};
+  for (const it of gallery){ if (it.spot<spots.length) (piles[it.spot]=piles[it.spot]||[]).push(it); }
+  for (const k in piles){ const arr=piles[k], from=Math.max(0,arr.length-3); for (let i=from;i<arr.length;i++) paintGalleryItem(g,arr[i],i-from); }
 }
 
 function drawButton(){
   if (state!=='done') return;
   const a=clamp((doneT-0.8)/0.8,0,1); if (a<=0) return;
   const p=1+0.06*Math.sin(T*3.2);
-  const r=btn.r*0.62*p, x=btn.x, y=btn.y;
+  const r=btn.r*0.78*p, x=btn.x, y=btn.y;
   ctx.globalAlpha=a;
   for (let i=2;i>=0;i--){
     const ox=i*0.10*r, oy=i*0.10*r;
@@ -866,7 +893,6 @@ function draw(){
   ctx.setTransform(1,0,0,1,0,0);
   ctx.globalCompositeOperation='source-over'; ctx.globalAlpha=1;
   ctx.drawImage(bgC,0,0);
-  drawGallery();
   // ろ紙
   const pa = state==='swap' ? easeOut(paperIn) : 1;
   if (pa>0){
@@ -892,7 +918,7 @@ function draw(){
     const sp = fly.spot>=0 ? spots[fly.spot] : {x:cx, y:-R, r:R*0.3};
     const x=cx+(sp.x-cx)*t, y=cy+(sp.y-cy)*t - Math.sin(t*Math.PI)*0.25*R;
     const r=R+(sp.r-R)*t;
-    drawThumb(fly.img,x,y,r,fly.rot*t,1);
+    drawThumb(ctx,fly.img,x,y,r,fly.rot*t,1);
   }
   drawDropper();
   drawFalling();
@@ -906,9 +932,10 @@ function frame(ts){
   const now=ts/1000; let dt=lastTs?now-lastTs:1/60; lastTs=now;
   if (dt>0.05) dt=0.05; if (dt<0) dt=0;
   const a=performance.now();
+  frameNo++;
   update(dt);
   const b=performance.now();
-  if (texDirty){ renderTex(); texDirty=false; }
+  if (texDirty && (frameNo&1)){ renderTex(); texDirty=false; }
   const c=performance.now();
   draw();
   const d=performance.now();
@@ -928,7 +955,9 @@ requestAnimationFrame(frame);
 window.__f65={
   get state(){return state;}, get T(){return T;}, stats,
   info(){ return {state, T:+T.toFixed(2), W:+W.toFixed(3), pool:+pool.toFixed(3), S:+S.toFixed(3), meanF:+meanF.toFixed(3), bloomed, dryT:+dryT.toFixed(2), gallery:gallery.length}; },
-  tap(){ onDown({preventDefault(){} }); onUp(); }
+  tap(){ onDown({preventDefault(){} }); onUp(); },
+  // 早送り（テスト用）：sec 秒ぶん 1/60 秒刻みで更新する
+  ff(sec){ const n=Math.round(sec*60); for (let i=0;i<n;i++){ frameNo++; update(1/60); if (texDirty && (frameNo&1)){ renderTex(); texDirty=false; } } }
 };
 })();
 </script>
