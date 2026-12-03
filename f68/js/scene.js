@@ -103,7 +103,8 @@
   };
 
   // ---------- 木の熊手（頭部スプライト） ----------
-  F.buildRake = function (L) {
+  F.buildRake = function (L, skip) {
+    if (skip === undefined) skip = -1;
     var k = L.k, W = L.rakeW;
     var R = {
       W: W, beamL: W * 1.06, beamD: W * 0.105, tw: W * 0.05, tl: W * 0.09,
@@ -124,6 +125,7 @@
       }
       // 歯
       for (var j = 0; j < 6; j++) {
+        if (j === skip) continue;
         var u = (j - 2.5) * W / 6;
         var x0 = u - R.tw / 2, y0 = -bd / 2 - R.tl;
         if (shadow) { ctx.fillStyle = '#000'; ctx.fillRect(x0, y0, R.tw, R.tl + 2); continue; }
@@ -184,6 +186,45 @@
     drawHead(c3, true);
     R.cv = cv; R.shadow = sc;
     return R;
+  };
+
+  // ---------- 置き石（川原の丸い石）：上から見た陰影つき ----------
+  F.buildStone = function (L, r, seed, tint) {
+    var k = L.k, pad = r * 0.15;
+    var sz = Math.ceil((r * 2 + pad * 2) * k);
+    var cv = U.makeCanvas(sz, sz), ctx = cv.getContext('2d');
+    var img = ctx.createImageData(sz, sz), d = img.data;
+    var rnd = U.rng(seed);
+    var asp = 0.82 + rnd() * 0.14, rot = rnd() * Math.PI;
+    var cr = Math.cos(rot), sr = Math.sin(rot);
+    var lx = -0.62, ly = -0.47, lz = 0.63;
+    var c0 = sz / 2;
+    for (var y = 0; y < sz; y++) for (var x = 0; x < sz; x++) {
+      var px = (x + 0.5 - c0) / k, py = (y + 0.5 - c0) / k;
+      var u = (px * cr + py * sr) / r, v = (-px * sr + py * cr) / (r * asp);
+      var th = Math.atan2(v, u);
+      var edge = 1 + 0.05 * Math.cos(3 * th + seed) + 0.03 * Math.cos(5 * th + seed * 2);
+      var q = Math.sqrt(u * u + v * v) / edge;
+      if (q > 1.02) continue;
+      var i = (y * sz + x) * 4;
+      var a = U.clamp((1.02 - q) * r * k * 0.8, 0, 1);
+      var h = Math.sqrt(Math.max(0, 1 - q * q));
+      var nx = u / edge, ny = v / edge, nz = h * 1.6 + 0.08;
+      var nl = Math.sqrt(nx * nx + ny * ny + nz * nz); nx /= nl; ny /= nl; nz /= nl;
+      // 局所座標の法線を画面へ回す
+      var wx = nx * cr - ny * sr, wy = nx * sr + ny * cr;
+      var dif = Math.max(0, wx * lx + wy * ly + nz * lz);
+      var hx = lx, hy = ly, hz = lz + 1, hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
+      var spec = Math.pow(Math.max(0, (wx * hx + wy * hy + nz * hz) / hl), 26) * 0.35;
+      var mott = 0.9 + 0.2 * U.fbm(px / 5 + seed, py / 5, seed + 3, 3) + (U.hash(x, y, seed) - 0.5) * 0.1;
+      var lum = (0.32 + 0.85 * dif) * mott;
+      d[i] = U.clamp(tint[0] * lum + spec * 255, 0, 255);
+      d[i + 1] = U.clamp(tint[1] * lum + spec * 250, 0, 255);
+      d[i + 2] = U.clamp(tint[2] * lum + spec * 240, 0, 255);
+      d[i + 3] = a * 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return { cv: cv, size: sz / k, r: r };
   };
 
   // ---------- もみじの葉 ----------
