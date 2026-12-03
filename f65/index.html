@@ -324,7 +324,7 @@ let paperIn = 1;
 const ripples = [], falling = [], bubbles = [];
 let m = null;   // この紙で起きたこと（結果の判定用）
 function newMetrics(){ return {userDropped:false, drops:0, rapid:0, stream:0, blur:0, lost:0, inkIn:0, inkAdd:0, flooded:false, perm:0, bleed:0, mix:0,
-  pens:new Set(), colorPen:false, rewet:0, dried:0, srcOff:0, fanStop:false, meanFrac:0, poured:0, lastDropT:-9, recorded:false, touched:false, dab:false}; }
+  pens:new Set(), colorPen:false, rewet:0, dried:0, srcOff:0, fanStop:false, meanFrac:0, poured:0, lastDropT:-9, lastReqT:-9, recorded:false, touched:false, dab:false}; }
 
 function newPaper(sd, sh){
   shape=sh;
@@ -1008,10 +1008,15 @@ const dp = { sx:0, sy:0, gx:0, gy:0, busy:false, t:0, sq:0, hang:0, released:fal
   water:CAP, mode:'drop', mt:0, queue:[], cur:null };
 
 function homeTarget(){ return srcSet?[SX,SY]:[0,0]; }
+// 細長い紙は幅がせまく、しずくの半分は紙の横からこぼれる
+function vdrop(){ return shape==='strip' ? 0.5*VDROP : VDROP; }
 function requestDrop(pc,onP,onD,user,stream){
   if (!(state==='ready'||state==='water'||state==='settle'||state==='dry')) return false;
   if (flipT>0 || flip>0.02 || penActive>=0 || cup.state!=='rest') return false;
-  if (dp.queue.length>=(stream?2:3)) return false;
+  if (user && !stream && onP){ if (T-m.lastReqT<0.38) m.rapid++; m.lastReqT=T; }
+  // スポイトが遠くから戻ってくる途中は 1 滴だけ予約（戻った瞬間にまとめて落ちないように）
+  const far = dp.dy < -0.2*R || dp.mode!=='drop';
+  if (dp.queue.length>=(far?1:stream?2:3)) return false;
   let tx, ty, glass=false;
   if (onP){ if (srcSet){ tx=SX; ty=SY; } else { tx=pc.x; ty=pc.y; } }
   else if (onD){ tx=pc.x; ty=pc.y; glass=true; }
@@ -1026,9 +1031,9 @@ function dropLanded(f){
   lastLand=T;
   if (f.glass){ dwAdd(f.tx,f.ty,VDROP); return; }
   if (!srcSet) setSource(f.tx,f.ty);
-  pool+=VDROP;
+  const vd=vdrop(); pool+=vd;
+  if (vd<VDROP) dwAdd(f.tx,f.ty+0.32,(VDROP-vd)*0.25);
   if (f.user){
-    if (T-m.lastDropT<0.30) m.rapid++;
     m.lastDropT=T; m.drops++;
     if (f.stream) m.stream++;
   }
@@ -1074,7 +1079,7 @@ function updateDropper(dt){
     }
   }
   if (!dp.busy){ const k=Math.min(1,dt*9); dp.sx+=(dp.gx-dp.sx)*k; dp.sy+=(dp.gy-dp.sy)*k; }
-  dp.dy += (dp.targetDy-dp.dy)*Math.min(1,dt*(dp.targetDy<dp.dy?2.2:3.0));
+  dp.dy += (dp.targetDy-dp.dy)*Math.min(1,dt*(dp.targetDy<dp.dy?2.2:4.5));
   const canDrip = usable && dp.mode==='drop' && dp.water>=1;
   let idleHang = canDrip ? 0.32+0.04*Math.sin(T*2.2) : 0;
   if (dp.busy){
@@ -1322,6 +1327,7 @@ function dropperHit(x,y){
 }
 function hitTest(x,y){
   if (penActive>=0 && dropperHit(x,y)) return {t:'dropper'};
+  if (fan.state==='auto' && Math.hypot(x-fan.x,y-(fan.y-Lo.fan.s*0.8))<Lo.fan.s*1.0) return {t:'fan'};
   if (Lo.slots){ for (let i=0;i<Lo.slots.length;i++){ const s=Lo.slots[i]; if (Math.hypot(x-s.x,(y-s.y)/TILT)<s.r*1.1) return {t:'slot',i}; } }
   const tr=Lo.tray;
   if (Math.abs(x-tr.x)<tr.w/2 && Math.abs(y-tr.y)<tr.h/2){
@@ -1520,7 +1526,7 @@ function update(dt){
   // 何もしないと自動で垂れる（最初の 60 秒の仕掛け）
   if ((state==='ready'||state==='water') && !m.userDropped && penActive<0 && dp.mode==='drop' && cup.state==='rest' && fan.state==='rest' && sponge.state==='rest' && flipT===0
       && T-lastInput>IDLE_AUTO && T-lastAuto>AUTO_INT && ptrs.size===0){
-    if (W+pool+(dp.queue.length+inflight)*VDROP+VDROP <= Wideal+0.03 && dp.water>=1){
+    if (W+pool+(dp.queue.length+inflight+1)*vdrop() <= Wideal+0.03 && dp.water>=1){
       const h=homeTarget(); dp.queue.push({tx:h[0],ty:h[1],glass:false,user:false,stream:false}); lastAuto=T;
     }
   }
@@ -2220,6 +2226,7 @@ window.__f65={
     o.fanFace={x:cv(Lo.fan.x),y:cv(Lo.fan.y-Lo.fan.s*0.85)}; o.cupBody={x:cv(Lo.cup.x),y:cv(Lo.cup.y-Lo.cup.h*0.5)}; return o; },
   paper(x,y){ return {x:(cx+x*R)/dpr, y:(cy+y*R*TILT)/dpr}; },
   pause(v){ paused=!!v; },
+  fanPos(){ return {x:fan.x/dpr, y:(fan.y-Lo.fan.s*0.8)/dpr, st:fan.state}; },
   texpx(u,v){ const x=Math.floor((u+1)/2*TEX), y=Math.floor((v+1)/2*TEX), p=y*TEX+x; const d=tctx.getImageData(x,y,1,1).data; return {d:[...d], tS:tS[p], tR:tR[p], tA:tA[p], wj:tWj[p], wk:tWk[p], i0:tI0[p], F:F[tJa[p]], ins:INS.length}; },
   argmax(d){ let mx=-1,mi=0; const t=mob[d]; for (let i=0;i<NN;i++) if (t[i]>mx){mx=t[i];mi=i;} const j=(mi/NR)|0,k=mi%NR; return {mx,j,k,F:F[j],Fd:Fd[j],KM:KM[j],kF:F[j]/DR, nb:[t[mi-2],t[mi-1],t[mi],t[mi+1],t[mi+2]]}; },
   dye(){ const o=[]; for (let d=0;d<3;d++){ let mn=1e9,mx=-1e9,nan=0,sm=0; const t=tot[d]; for (let i=0;i<NN;i++){ const v=t[i]; if (v!==v) nan++; else { if (v<mn) mn=v; if (v>mx) mx=v; } } o.push({mn:+mn.toFixed(3),mx:+mx.toFixed(3),nan}); } return {o, mass:+inkMass().toFixed(3), DR:+DR.toFixed(4), KM0:KM[0], F0:+F[0].toFixed(3)}; },
