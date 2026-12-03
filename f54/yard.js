@@ -127,7 +127,7 @@
       const cw = g.W * (0.28 + rnd() * 0.2), ch = cw * 0.38;
       clouds.push({ c: Y.buildCloud(10 + i * 7, Math.ceil(cw), Math.ceil(ch)), x: rnd() * (g.W + cw) - cw, y: g.H * (0.04 + rnd() * 0.2), w: cw, h: ch, v: g.W * (0.004 + rnd() * 0.006) });
     }
-    return { t: 0, grass, clouds, gust: 0, gustDir: 1, gustT: 2 + rnd() * 3, wind: 0 };
+    return { t: 0, grass, clouds, gust: 0, gustDir: 1, gustT: 2 + rnd() * 3, wind: 0, leaves: [], leafT: 0.5, birds: [], birdT: 3 };
   };
 
   Y.update = function (st, g, dt) {
@@ -139,6 +139,56 @@
     for (const c of st.clouds) {
       c.x += c.v * dt;
       if (c.x > g.W + 20) c.x = -c.w - 20;
+    }
+    // 風に運ばれる葉
+    st.leafT -= dt * (0.4 + st.wind);
+    if (st.leafT <= 0 && st.leaves.length < 10) {
+      st.leafT = 1.2 + Math.random() * 2.5;
+      const s = Math.min(g.W, g.H) * (0.008 + Math.random() * 0.008);
+      st.leaves.push({ x: -20, y: g.H * (0.15 + Math.random() * 0.7), vx: 0, vy: 0, a: Math.random() * 6.28, va: (Math.random() - 0.5) * 6, s, ph: Math.random() * 6.28,
+        c: ['#8aa04a', '#b5a24a', '#6f8f3a', '#c79a4a'][(Math.random() * 4) | 0] });
+    }
+    for (let i = st.leaves.length - 1; i >= 0; i--) {
+      const l = st.leaves[i];
+      const tvx = g.W * (0.05 + 0.16 * st.wind), tvy = Math.sin(st.t * 2.3 + l.ph) * g.H * 0.04 + g.H * 0.012;
+      l.vx += (tvx - l.vx) * Math.min(1, dt * 2); l.vy += (tvy - l.vy) * Math.min(1, dt * 2);
+      l.x += l.vx * dt; l.y += l.vy * dt; l.a += l.va * dt * (0.5 + st.wind);
+      if (l.x > g.W + 30 || l.y > g.H + 30) st.leaves.splice(i, 1);
+    }
+    // 遠くを渡る鳥
+    st.birdT -= dt;
+    if (st.birdT <= 0) {
+      st.birdT = 14 + Math.random() * 16;
+      const n = 2 + ((Math.random() * 3) | 0), y0 = g.H * (0.08 + Math.random() * 0.18), dir = Math.random() < 0.5 ? 1 : -1;
+      for (let k = 0; k < n; k++) st.birds.push({ x: dir > 0 ? -30 - k * 40 : g.W + 30 + k * 40, y: y0 + (Math.random() - 0.5) * g.H * 0.04, v: dir * g.W * (0.035 + Math.random() * 0.01), ph: Math.random() * 6.28, s: Math.min(g.W, g.H) * (0.007 + Math.random() * 0.004) });
+    }
+    for (let i = st.birds.length - 1; i >= 0; i--) {
+      const b = st.birds[i]; b.x += b.v * dt; b.y += Math.sin(st.t * 0.8 + b.ph) * 4 * dt;
+      if (b.x < -80 || b.x > g.W + 80) st.birds.splice(i, 1);
+    }
+  };
+
+  Y.drawLeaves = function (ctx, g, st) {
+    for (const l of st.leaves) {
+      ctx.save(); ctx.translate(l.x, l.y); ctx.rotate(l.a);
+      ctx.scale(1, 0.35 + 0.65 * Math.abs(Math.sin(l.a * 0.7 + l.ph))); // ひらひら
+      ctx.fillStyle = l.c;
+      ctx.beginPath(); ctx.moveTo(-l.s, 0); ctx.quadraticCurveTo(0, -l.s * 0.55, l.s, 0); ctx.quadraticCurveTo(0, l.s * 0.55, -l.s, 0); ctx.fill();
+      ctx.strokeStyle = 'rgba(60,70,30,0.6)'; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(-l.s, 0); ctx.lineTo(l.s, 0); ctx.stroke();
+      ctx.restore();
+    }
+  };
+
+  Y.drawBirds = function (ctx, g, st) {
+    ctx.strokeStyle = 'rgba(40,50,70,0.75)'; ctx.lineCap = 'round';
+    for (const b of st.birds) {
+      const f = Math.sin(st.t * 9 + b.ph), s = b.s;
+      ctx.lineWidth = Math.max(1, s * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(b.x - s, b.y - f * s * 0.5); ctx.quadraticCurveTo(b.x - s * 0.4, b.y - s * 0.3 - f * s * 0.2, b.x, b.y);
+      ctx.quadraticCurveTo(b.x + s * 0.4, b.y - s * 0.3 - f * s * 0.2, b.x + s, b.y - f * s * 0.5);
+      ctx.stroke();
     }
   };
 

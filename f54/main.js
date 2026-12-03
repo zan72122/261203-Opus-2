@@ -270,7 +270,9 @@
     // 竿の小さな揺れ（染め手が液の中で布を動かす）
     const bobT = state === 'soak' ? Math.min(1, st) : 0;
     rodBob = bobT * (Math.sin(time * 2.2) * 0.05 + Math.sin(time * 3.7) * 0.02) * R;
-    cloth.ax = Math.sin(time * 1.6) * R * 0.05 * bobT;
+    // 引き上げた直後は、染め手が布を軽くゆすって空気に当てる
+    const shake = state === 'air' && st < 3.2 ? Math.sin(st * 6.2) * R * 0.045 * Math.exp(-st * 0.85) * Math.min(1, st * 3) : 0;
+    cloth.ax = Math.sin(time * 1.6) * R * 0.05 * bobT + shake;
     cloth.ay = rodYNow();
     cloth.az = 0;
 
@@ -348,7 +350,7 @@
         const i = (cloth.ny - 1) * nx + ((Math.random() * nx) | 0);
         const k = i * 3;
         if (p[k + 1] < gW.surfY - 0.02 * R && cloth.W[i] > 0.3) {
-          WS.addDrop(liq, p[k], p[k + 1] + R * 0.01, p[k + 2], R * 0.2, R * (0.007 + Math.random() * 0.009 + excess * 0.008));
+          WS.addDrop(liq, p[k], p[k + 1] + R * 0.01, p[k + 2], R * 0.2, R * (0.005 + Math.random() * 0.006 + excess * 0.005));
         }
       }
     }
@@ -432,10 +434,47 @@
     if (cloth.drawn > 0 && on('grain') && LEVELS[level].grain) drawClothGrain(view);
     WS.drawFrontLip(ctx, g, asset.front);
     WS.drawRod(ctx, g, rodYNow(), cloth.ax, cloth.drawn > 0 ? topColor() : null);
+    drawStreams(g);
     WS.drawDrops(ctx, g, liq);
     if (on('dust')) WS.drawDust(ctx, g, liq, asset.dust);
     drawHint();
   }
+
+  // 引き上げた直後、布のすその低いところから液が細い筋になって流れ落ちる
+  const SP = [0, 0, 0], SQ = [0, 0, 0];
+  function drawStreams(g) {
+    if (excess < 0.35 || cloth.drawn === 0) return;
+    const nx = cloth.nx, p = cloth.p, base = (cloth.ny - 1) * nx, R = g.R;
+    const a = Math.min(1, (excess - 0.35) * 2.2);
+    streamN = 0;
+    ctx.lineCap = 'round';
+    for (let i = 1; i < nx - 1; i++) {
+      const k = (base + i) * 3, kl = k - 3, kr = k + 3;
+      // すその中で局所的に一番低いところ
+      if (!(p[k + 1] >= p[kl + 1] && p[k + 1] >= p[kr + 1])) continue;
+      if (p[k + 1] > g.surfY - 0.02 * R) continue;
+      g.proj(p[k], p[k + 1], p[k + 2], SP);
+      g.proj(p[k], g.surfY, p[k + 2], SQ);
+      const wob = Math.sin(time * 23 + i) * 0.8; streamN++;
+      // 上が太く、下に行くほど細くなって途切れがちになる液の筋
+      const w0 = Math.max(1.6, R * 0.014 * (0.4 + 0.6 * a)), w1 = w0 * 0.35;
+      const len = (SQ[1] - SP[1]) * (0.75 + 0.25 * a);
+      const gr = ctx.createLinearGradient(0, SP[1], 0, SP[1] + len);
+      gr.addColorStop(0, 'rgba(150,152,70,0.95)'); gr.addColorStop(0.7, 'rgba(140,146,66,' + (0.5 + 0.4 * a).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(140,146,66,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      ctx.moveTo(SP[0] - w0 / 2, SP[1] - 1);
+      ctx.quadraticCurveTo(SP[0] - w1 / 2 + wob, SP[1] + len * 0.5, SP[0] - w1 / 2 + wob * 0.6, SP[1] + len);
+      ctx.lineTo(SP[0] + w1 / 2 + wob * 0.6, SP[1] + len);
+      ctx.quadraticCurveTo(SP[0] + w1 / 2 + wob, SP[1] + len * 0.5, SP[0] + w0 / 2, SP[1] - 1);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(245,240,200,' + (0.2 + 0.3 * a).toFixed(3) + ')';
+      ctx.lineWidth = Math.max(0.6, w1 * 0.4);
+      ctx.beginPath(); ctx.moveTo(SP[0] - w0 * 0.2, SP[1]); ctx.lineTo(SP[0] - w1 * 0.2 + wob * 0.5, SP[1] + len * 0.6); ctx.stroke();
+      if (Math.random() < dt60 * 0.15) WS.addRipple(liq, p[k], p[k + 2], 0.35 * a, R * 0.35, 0.8);
+    }
+  }
+  let dt60 = 1, streamN = 0;
 
   function drawHint() {
     let show = false, x = 0, y = 0;
@@ -461,10 +500,11 @@
     const g = gY;
     ctx.drawImage(asset.bgY, 0, 0, W, H);
     YD.drawSky(ctx, g, yst);
+    YD.drawBirds(ctx, g, yst);
     YD.drawShadow(ctx, g, cloth, 1);
     const view = {
       cx: g.cx, cy: g.poleY, sin: 0, cos: 1, F: g.F, L: LIGHT_YARD,
-      amb: 0.62, dif: 0.6, spec: 0.3, trans: 0.4, tint: [1.0, 0.985, 0.96],
+      amb: 0.74, dif: 0.72, spec: 0.32, trans: 0.45, tint: [1.0, 0.985, 0.96],
       clip: null, seam: 1.1, smooth: !Q.get('grad') && LEVELS[level].tex,
     };
     cloth.prepare(view);
@@ -472,6 +512,7 @@
     if (LEVELS[level].grain) drawClothGrain(view);
     YD.drawPole(ctx, g, topColor().col);
     YD.drawGrass(ctx, g, yst);
+    YD.drawLeaves(ctx, g, yst);
     restartBtn = YD.drawRestart(ctx, g, restartA, Math.sin(time * 3));
   }
 
@@ -489,7 +530,7 @@
   function frame(ts) {
     if (!running) return;
     const dt = last ? Math.min(0.05, (ts - last) / 1000) : 1 / 60;
-    last = ts;
+    last = ts; dt60 = dt * 60 * 0.2;
     const t0 = performance.now();
     update(dt);
     render();
@@ -523,7 +564,7 @@
   // 確認用
   F.debug = {
     get state() { return state; }, get scene() { return scene; }, get dips() { return dips; },
-    meanL: () => cloth.meanL(), meanI: () => cloth.meanI(),
+    meanL: () => cloth.meanL(), meanI: () => cloth.meanI(), get excess() { return excess; }, get streams() { return streamN; },
     tap: (x, y) => onTap(x == null ? W / 2 : x, y == null ? H / 2 : y),
   };
 })(window.F54);

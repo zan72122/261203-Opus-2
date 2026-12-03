@@ -171,7 +171,7 @@
 
     // 床に置いた撹拌棒（先が藍に染まっている）
     {
-      g.proj(0.98 * R, -0.03 * R, -1.62 * R, P); g.proj(2.6 * R, -0.03 * R, -0.25 * R, P2);
+      g.proj(0.95 * R, -0.03 * R, -1.55 * R, P); g.proj(1.55 * R, -0.03 * R, -3.8 * R, P2);
       const w0 = 0.045 * R * P[2], w1 = 0.04 * R * P2[2];
       const ang = Math.atan2(P2[1] - P[1], P2[0] - P[0]), len = Math.hypot(P2[0] - P[0], P2[1] - P[1]);
       x.save(); x.translate(P[0], P[1]); x.rotate(ang);
