@@ -1017,7 +1017,7 @@
     if (carry) return;
     let i = hitScattered(x, y);
     if (i >= 0) { tidyScattered(i); return; }
-    i = hitPuddle(x, y);
+    i = inRotRect(x, y, L.stack.x, L.stack.y, L.stack.rot, L.pw * L.R / 2, L.ph * L.R / 2) ? -1 : hitPuddle(x, y);
     if (i >= 0) { cap(); ptrs.set(id, { mode: 'wipe', sx: x, sy: y, lx: x, ly: y, t0: now, moved: 0 }); wipe = { x, y, t: now, on: true, ang: 0 }; return; }
     if (hitFan(x, y)) { cap(); ptrs.set(id, { mode: 'fan', t0: now }); fanDown(id); return; }
     if (hitSkim(x, y)) { cap(); ptrs.set(id, { mode: 'skim', lt: performance.now() / 1000 }); skimGrab(x, y); return; }
@@ -1204,7 +1204,7 @@
         const dist = L.R * (1.3 + Math.random() * 0.2);
         x = clamp(L.cx + Math.cos(a) * dist, 30, L.W - 30); y = clamp(L.cy + Math.sin(a) * dist, 30, L.H - 30);
         a += 0.33; tries++;
-      } while (tries < 10 && L.dishes.some(d => Math.hypot(d.x - x, d.y - y) < d.r * 2.3));
+      } while (tries < 10 && (L.dishes.some(d => Math.hypot(d.x - x, d.y - y) < d.r * 2.3) || hitStack(x, y) || hitFan(x, y) || Math.hypot(x - L.box.x, y - L.box.y) < L.box.s * 1.2));
       const rr = 0.085 + Math.random() * 0.05;
       const [nx, ny] = toN(x, y);
       const near = puddles.find(q => Math.hypot(q.nx - nx, q.ny - ny) < q.rr + rr);
@@ -1607,6 +1607,7 @@
       if (x * x + y * y > 1) continue;
       inW++;
       if (mudAt(x, y) > 0.3) muddyN++;
+      else { const pa = paintAt(x, y); if (pa && pa.i === -2) muddyN += 0.8; } // 一度にたくさん落として濁った色
     }
     const ids = new Set();
     if (baseInk) ids.add(baseInk.i);
@@ -1679,7 +1680,7 @@
     let type;
     const onlySumi = [...R0.colors].every(i => SUMI.has(i)) && R0.colors.has(4) && R0.colors.size >= 2;
     if (I.ink < 0.05) type = 'shiro';
-    else if (I.mud > 0.28 || (R0.mudDrops >= 3 && I.mud > 0.08)) type = 'doro';
+    else if (I.mud > 0.24 || (R0.mudDrops >= 3 && I.mud > 0.08) || (R0.scrub >= 6 && I.mud > 0.08)) type = 'doro';
     else if (R0.sloshes + R0.gales > 0) type = 'arashi';
     else if (I.colors <= 1 && I.ink > 0.3) type = 'issyoku';
     else if (onlySumi && R0.drops >= 4) type = 'sumi';
@@ -1700,7 +1701,7 @@
     for (const c of cand) if (Math.abs(normAng(c - a)) < Math.abs(normAng(th - a))) th = c;
     if (Math.abs(th - a) > Math.PI) th += th < a ? TAU : -TAU;
     // 出来ばえ (大成功 / 普通 / いまいち)
-    let sc = 0.35 + 0.3 * clamp(I.ink / 0.6, 0, 1) + 0.15 * clamp((I.colors - 1) / 3, 0, 1);
+    let sc = 0.35 + 0.3 * clamp(I.ink / 0.45, 0, 1) + 0.15 * clamp((I.colors - 1) / 3, 0, 1);
     if (['nenrin', 'nami', 'kaze', 'uzu', 'kushi', 'sumi', 'botan', 'maze'].includes(type)) sc += 0.15;
     if (P.soakTime >= 1 && P.soakTime <= 5.5) sc += 0.1;
     sc -= I.mud * 1.1;
@@ -1711,7 +1712,7 @@
     if (q.includes('tsuki')) sc -= 0.04;
     if (type === 'shiro') sc -= 0.5;
     if (type === 'arashi') sc -= 0.12;
-    const grade = sc >= 0.86 ? 2 : sc >= 0.5 ? 1 : 0;
+    const grade = sc >= 0.84 ? 2 : sc >= 0.5 ? 1 : 0;
     return { type, quirks: q.slice(), style, grade, score: +sc.toFixed(2), rot: th, ink: +I.ink.toFixed(2), mud: +I.mud.toFixed(2), out: +I.out.toFixed(2), colors: I.colors, soak: +P.soakTime.toFixed(1) };
   }
   // 見せる時の演出 (文字なし: 花丸・丸・しずく と 印)
@@ -3041,6 +3042,8 @@
       stack: L.stack, dishes: L.dishes.map(d => [d.x, d.y]), puddles: puddles.map(q => pudXY(q)), scattered: scattered.map(q => { const p = scatterPose(q); return [p.x, p.y]; }),
       hung: hung.map(h => ({ bb: h._bb, pins: h._pins, fall: h.fall ? h.fall.ph : null, open: h.open.slice(), seal: h.seal, grade: h.grade, th: h.th })),
       paper: paper ? { ox: paper.ox, oy: paper.oy, rot: paper.rot, bubbles: paper.bubbles.filter(b => !b.gone).map(b => { const c = Math.cos(paper.rot), s = Math.sin(paper.rot); return [L.cx + (paper.ox + b.x * c - b.y * s) * L.R, L.cy + (paper.oy + b.x * s + b.y * c) * L.R]; }) } : null }),
+    // 確認用: 紙をちょうどの位置・角度に置く (ドラッグで置くのと同じ処理)
+    place: (ox, oy, rot, speed) => { if (scene === 'tub' && !paper) startPaper(false, { ox, oy, rot, speed: speed || 0 }); },
     sheetURL: i => hung[i] && hung[i].sheet.c.toDataURL('image/png'),
     prof,
     sampleMs: () => sampleMs,
