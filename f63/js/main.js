@@ -115,8 +115,8 @@
   // タップでめくるときの速さ：ゆっくり持ち上げて → さっとめくり → そっと着地（しかけが起きる 95°〜 はゆっくり）
   function turnSpeed(p) {
     if (p < 30) return 45 + p * 5;
-    if (p < 95) return 220;
-    return lerp(185, 45, (p - 95) / 85);
+    if (p < 95) return 200;
+    return lerp(165, 45, (p - 95) / 85);
   }
   function beginAnim(kind, mv, target, rate, sp) {
     APP.anim = { kind, dir: dirOf(mv, target), target, rate: rate || 1, taps: 0, land: false, sp: sp || 0, tl: 0, vland: 0 };
@@ -129,7 +129,7 @@
     if (A) {
       // めくっている最中のトン：急がせる（トントントンで速くなりすぎると、紙がやぶれそうになる）
       if ((A.kind === 'auto' || A.kind === 'release') && !A.land && A.dir === dir && !BOOK.mv.flip) {
-        A.rate = Math.min(4, A.rate + 0.65); A.taps++; auWhoosh(0.35, 0.16);
+        A.rate = Math.min(4, A.rate + 0.8); A.taps++; auWhoosh(0.35, 0.16);
         return true;
       }
       if (A.land) APP.queue = { dir, t: performance.now() };

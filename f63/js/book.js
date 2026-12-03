@@ -154,10 +154,10 @@ function pieceFaces(k, out, now) {
     if (st.stand > rise) rise = st.stand;
     if (rise <= 0.001 && pc.bonus) continue;
     let lean = pc.lean;
-    if (st.crumple) lean *= 1 - 0.32 * st.crumple;
+    if (st.crumple) lean += 22 * st.crumple;   // しわしわの紙はうしろへくたっと
     let psi = rise * lean, tilt = 0;
     if (st.crook) { psi += st.crook[0] * rise; tilt += st.crook[1] * rise; }
-    if (st.tear) { psi = rise * lean * 0.5 + Math.sin(now * 15 + pc.i) * 2.2 * rise; tilt += st.tearTilt * rise; }
+    if (st.tear) { psi = rise * (lean + 36) + Math.sin(now * 15 + pc.i) * 2.5 * rise; tilt += (st.tearTilt + Math.sin(now * 2.1 + pc.i) * 2) * rise; }
     if (st.press) psi *= 1 - st.press;
     if (st.dive) psi *= 1 - st.dive;
     // 途中で止めた本：起き上がりかけの紙が「立とうか、どうしようか」とぷるぷる

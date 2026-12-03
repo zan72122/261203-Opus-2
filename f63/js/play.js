@@ -7,7 +7,7 @@
    ・見つけた結果はスタンプとして保存（localStorage）
    ========================================================= */
 const PLAY = (function () {
-  const GREAT_V = 115, CROOK_V = 245, TEAR_V = 400;   // 見開きの開き角の速さ（度/秒）
+  const GREAT_V = 115, CROOK_V = 245, TEAR_V = 380;   // 見開きの開き角の速さ（度/秒）
   const SAVE_KEY = 'f63_popbook_v2';
   const STAMPS = ['great', 'crook', 'tear', 'crumple', 'half', 'stand', 'rev', 'spring', 'tough', 'windmill', 'fireworks', 'ship', 'whale', 'sand', 'snowman', 'head', 'deer', 'endGold', 'endTape', 'endRev'];
   const TAPE_COLS = ['#f7a8b8', '#9ee0c8', '#ffe08a', '#a8d8f7', '#cdb4f0', '#ffc59a'];
@@ -100,9 +100,9 @@ const PLAY = (function () {
     const w = sp[1] - sp[0], len = w * 0.58, edge = side > 0 ? sp[1] : sp[0];
     const pts = []; const n = Math.max(4, Math.round(len / 0.012));
     for (let i = 0; i <= n; i++) { const t = i / n; pts.push([edge - side * len * t, v + (i % 2 ? 0.007 : -0.005) * (1 - t * 0.5)]); }
-    a.fill('#4a3a2a66', S.poly(edge + side * 0.002, v + 0.014, edge - side * 0.035, v + 0.001, edge + side * 0.002, v - 0.012));
-    a.line('#00000038', 0.004, [pts.map(([x, y]) => [x, y - 0.004])]);
-    a.line('#fffaf0', 0.006, [pts]);
+    a.fill('#3a2a1a88', S.poly(edge + side * 0.003, v + 0.02, edge - side * 0.05, v + 0.001, edge + side * 0.003, v - 0.017));
+    a.line('#3a2a1a70', 0.007, [pts.map(([x, y]) => [x, y - 0.005])]);
+    a.line('#fffaf0', 0.009, [pts]);
     return a.compile();
   }
   function makeCrumple(pc) {
@@ -156,7 +156,7 @@ const PLAY = (function () {
     const st = pc.st;
     st.tear = 1; st.crook = null;
     st.ripSide = side || (rnd() < 0.5 ? -1 : 1);
-    st.tearTilt = tilt !== undefined ? tilt : (rnd() < 0.5 ? -1 : 1) * (6 + rnd() * 6);
+    st.tearTilt = tilt !== undefined ? tilt : (rnd() < 0.5 ? -1 : 1) * (12 + rnd() * 7);
     pc.ripArt = makeRip(pc, st.ripSide);
     if (!silent) {
       auRip(); persist(pc); ev('tear:' + pc.kind);
@@ -166,7 +166,7 @@ const PLAY = (function () {
   }
   function crookPiece(pc) {
     const st = pc.st;
-    st.crook = [(rnd() < 0.5 ? -1 : 1) * (14 + rnd() * 12), (rnd() < 0.5 ? -1 : 1) * (9 + rnd() * 7)];
+    st.crook = [(rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 7), (rnd() < 0.5 ? -1 : 1) * (15 + rnd() * 8)];
     ev('crook:' + pc.kind);
   }
   function fixedOne(pc, kind) {
@@ -243,7 +243,30 @@ const PLAY = (function () {
     for (let i = 0; i < k * 2; i++) { const rr = i % 2 ? r * 0.38 : r, a = rot + i * Math.PI / k; if (i) c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); else c.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
     c.closePath();
   }
+  // こわれた紙のまわりに、やさしく光る輪（「ここをなおしてね」）
+  function drawNeeds(ctx, now) {
+    if (BOOK.mv && !BOOK.half) return;
+    const k = curSpread(); if (k < 0) return;
+    const sc = R.dpr * R.k;
+    for (const pc of BOOK.spreads[k].pieces) {
+      const st = pc.st;
+      let rgb = null;
+      if (st.tear) rgb = '255,150,175'; else if (st.crook) rgb = '255,226,122'; else if (st.crumple > 0.02) rgb = '160,215,255';
+      if (!rgb || !pc.fr) continue;
+      const c = pcPoint(pc, 0, pieceH(pc) * 0.45); if (!c) continue;
+      const s = proj(c), w = Math.max(pc.bounds[2] - pc.bounds[0], pieceH(pc));
+      const r = Math.max(22 * sc, w * 0.62 * cam.F / s[2]);
+      const u = (now * 0.9 + pc.i * 0.13) % 1;
+      ctx.save();
+      ctx.lineWidth = 3 * sc; ctx.strokeStyle = 'rgba(' + rgb + ',' + (0.75 * (1 - u)) + ')';
+      ctx.beginPath(); ctx.arc(s[0], s[1], r * (0.85 + u * 0.35), 0, 6.283); ctx.stroke();
+      ctx.lineWidth = 2 * sc; ctx.strokeStyle = 'rgba(' + rgb + ',0.35)'; ctx.setLineDash([6 * sc, 7 * sc]); ctx.lineDashOffset = -now * 20 * sc;
+      ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, 6.283); ctx.stroke();
+      ctx.restore();
+    }
+  }
   function drawFX(ctx, now) {
+    drawNeeds(ctx, now);
     // 灯台・ランタンのひかり
     for (const k of visibleSpreads()) for (const pc of BOOK.spreads[k].pieces) {
       const st = pc.st;
@@ -343,17 +366,19 @@ const PLAY = (function () {
         const c = pcPoint(p, 0, ripV(p)); if (c) burst(c, 6, 'spark', 0.3, ['#ffe27a', '#ffffff']);
         stamp('tough', c); return;
       }
-      // 大きい紙ほどやぶれやすい
-      let tot = 0; for (const p of fresh) tot += pieceH(p) * (p.bounds[2] - p.bounds[0]);
+      // 大きい紙・手前の紙ほどやぶれやすい（見てわかるように）
+      const wt = p => pieceH(p) * (p.bounds[2] - p.bounds[0]) * (p.y < 0 ? 4 : p.y < 0.25 ? 1.5 : 0.3);
+      let tot = 0; for (const p of fresh) tot += wt(p);
       let r = rnd() * tot, sel = fresh[0];
-      for (const p of fresh) { r -= pieceH(p) * (p.bounds[2] - p.bounds[0]); if (r <= 0) { sel = p; break; } }
+      for (const p of fresh) { r -= wt(p); if (r <= 0) { sel = p; break; } }
       tearPiece(sel, now); op.tore++;
     } else if (e > CROOK_V && op.tore === 0) {
       const allow = e > CROOK_V * 1.3 ? 2 : 1;
       if (op.crooked >= allow) return;
       const c2 = cand.filter(p => !p.st.crook);
       if (!c2.length) return;
-      op.last = now; crookPiece(pick(c2)); op.crooked++;
+      const front = c2.filter(p => p.y < 0.25);
+      op.last = now; crookPiece(pick(front.length ? front : c2)); op.crooked++;
     }
   }
   function onLanded(k, now) {
@@ -852,7 +877,7 @@ const PLAY = (function () {
     for (const id in G.newStamp) return true;
     for (const k of visibleSpreads()) for (const pc of BOOK.spreads[k].pieces) {
       const st = pc.st;
-      if (st.sl || st.spin || st.hopT !== undefined || st.twT !== undefined || st.rockA || st.shake || st.backAnim || st.rollV || st.diveT !== undefined || st.tear || (st.on > 0.02)) return true;
+      if (st.sl || st.spin || st.hopT !== undefined || st.twT !== undefined || st.rockA || st.shake || st.backAnim || st.rollV || st.diveT !== undefined || st.tear || st.crook || st.crumple > 0.02 || (st.on > 0.02)) return true;
       if (pc.bonus && st.bonus > 0.01) return true;
       if (st.glow > 0.01) return true;
       if (st.tg) for (const key in st.tg) if (Math.abs(st[key] - st.tg[key]) > 0.003) return true;
