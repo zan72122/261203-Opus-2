@@ -48,15 +48,19 @@
     return Math.min(dd, 1.15);
   }
 
-  function build() {
+  let lastW = 0, lastH = 0;
+  // keep = true: only the pixel density changed (adaptive quality) → keep the sand and the magnet as they are
+  function build(keep) {
     const w = Math.max(320, window.innerWidth), h = Math.max(240, window.innerHeight);
+    if (keep !== true || w !== lastW || h !== lastH) keep = false;
+    lastW = w; lastH = h;
     dpr = pickDpr();
     V.layout(w, h);
     for (const k in cv) {
       cv[k].width = Math.round(w * dpr);
       cv[k].height = Math.round(h * dpr);
     }
-    S.init(V.W, V.D, 150);
+    if (!keep) S.init(V.W, V.D, 150);
     A.makeGrain();
     A.makeNeedles(6);
     V.proj(V.W / 2, V.D / 2, 0.1);
@@ -71,6 +75,8 @@
     A.drawTray(fg, true);
     Rn.lastTop = null;
     Rn.init(cv, dpr, quality);
+    built = true;
+    if (keep) return;
     const M = st.mag;
     M.x = V.home.x; M.y = V.home.y; M.z = 0; M.vx = M.vy = M.vz = 0; M.tilt = M.tv = 0;
     st.holding = false; st.pointers.clear(); st.pid = null;
@@ -122,7 +128,7 @@
     else if (AU.ctx && AU.ctx.state !== 'running') AU.ctx.resume();
   });
   let rsT = 0;
-  window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(build, 150); });
+  window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => build(false), 150); });
 
   // ---------------- magnet motion ----------------
   function updateMagnet(dt) {
@@ -259,13 +265,17 @@
     updateMagnet(dt);
     updateStory(dt);
     buildMg(dt);
-    S.field(mg);
-    S.ridges(mg, st.t);
-    S.velocity(mg);
-    const sub = 3;
-    for (let i = 0; i < sub; i++) { S.advect(dt / sub); S.relax(mg); }
-    if (mg.settle > 0) S.settle(mg.settle * dt);
-    S.target(mg);
+    // resting (magnet back on the table, sea long since flat): nothing to simulate
+    const resting = !st.holding && st.relT > 12 && Math.hypot(st.mag.x - V.home.x, st.mag.y - V.home.y) < 0.02;
+    if (!resting) {
+      S.field(mg);
+      S.ridges(mg, st.t);
+      S.velocity(mg);
+      const sub = 3;
+      for (let i = 0; i < sub; i++) { S.advect(dt / sub); S.relax(mg); }
+      if (mg.settle > 0) S.settle(mg.settle * dt);
+      S.target(mg);
+    } else S.activity = 0;
     const t1 = performance.now();
     Rn.frame(dt, st.t, mg, st);
     const t2 = performance.now();
@@ -276,7 +286,12 @@
     if (perf.ftAcc > 2) {
       perf.fps = perf.ftN / perf.ftAcc;
       perf.simMs = perf.sim / perf.n; perf.renMs = perf.ren / perf.n;
-      if (perf.fps < 40 && quality > 0 && st.t > 4 && !qs.has('noadapt')) { quality--; perf.slow++; build(); }
+      // drop quality only when frames are really slow because of our own work
+      // (not for the 30 fps cap of a power-saving mode, not for a single hiccup)
+      const work = perf.simMs + perf.renMs;
+      const slow = perf.fps < 40 && (work > 7 || perf.fps < 26);
+      perf.slow = slow ? perf.slow + 1 : 0;
+      if (perf.slow >= 2 && quality > 0 && st.t > 4 && !qs.has('noadapt')) { quality--; perf.slow = 0; perf.drops = (perf.drops || 0) + 1; build(true); }
       perf.sim = perf.ren = 0; perf.n = 0; perf.ftAcc = 0; perf.ftN = 0;
     }
     if (DEBUG) {

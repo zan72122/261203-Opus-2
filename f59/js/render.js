@@ -101,7 +101,8 @@
     R.hair = new Float32Array(MAXREC * 4 * 2);
     // ---- glints ----
     R.gl = { n: 0, x: new Float32Array(160), y: new Float32Array(160), life: new Float32Array(160), max: new Float32Array(160), sz: new Float32Array(160) };
-    R.stats = { sprites: 0, hairs: 0 };
+    R.stats = { sprites: 0, hairs: 0, drawn: true };
+    R.pm = new Float32Array(S.N); R.pt = new Float32Array(S.N); R.force = true; R.glWas = false;
   };
 
   // ---------------- sand surface shading ----------------
@@ -465,26 +466,42 @@
   // ---------------- frame ----------------
   R.frame = function (dt, t, mg, st) {
     const ctx = R.ctx, dpr = R.dpr, M = st.mag;
-    shadeCells(mg);
-    drawSandBuffer();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, R.cw, R.ch);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.save();
-    V.polyPath(ctx, R.floor);
-    ctx.clip();
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(R.buf, 0, 0, R.bw, R.bh, 0, 0, R.bw * R.bs, R.bh * R.bs);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = R.grain;
-    ctx.fillRect(0, 0, R.cw, R.ch);
-    ctx.restore();
     nRec = 0; nHair = 0;
     updateAnchors(dt, t, mg, st);
     updateCrowns(dt, t, mg, st);
-    sortSprites();
-    // the magnet is drawn between the spikes behind it and the ones in front of it
+    updateGlints(dt, mg, st);
     const overTray = M.y > 0.012 && M.x > 0.02 && M.x < V.W - 0.02 && M.y < V.D;
+    // the main layer is redrawn only when something on it changed (a resting sea costs nothing)
+    let dirty = R.force || overTray || nRec > 0 || nHair > 0 || R.gl.n > 0 || R.glWas;
+    const m = S.m, T = S.T, pm = R.pm, pt = R.pt, N = S.N;
+    if (!dirty) {
+      for (let k = 0; k < N; k++) {
+        const a = m[k] - pm[k], b = T[k] - pt[k];
+        if (a > 3e-4 || a < -3e-4 || b > 1e-5 || b < -1e-5) { dirty = true; break; }
+      }
+    }
+    R.glWas = R.gl.n > 0;
+    R.force = false;
+    R.stats.sprites = nRec; R.stats.hairs = nHair; R.stats.drawn = dirty;
+    if (dirty) {
+      pm.set(m); pt.set(T);
+      shadeCells(mg);
+      drawSandBuffer();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, R.cw, R.ch);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.save();
+      V.polyPath(ctx, R.floor);
+      ctx.clip();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(R.buf, 0, 0, R.bw, R.bh, 0, 0, R.bw * R.bs, R.bh * R.bs);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = R.grain;
+      ctx.fillRect(0, 0, R.cw, R.ch);
+      ctx.restore();
+      sortSprites();
+    }
+    // the magnet is drawn between the spikes behind it and the ones in front of it
     const tg = R.tctx;
     tg.setTransform(1, 0, 0, 1, 0, 0);
     if (topBox) tg.clearRect(topBox[0] - 4, topBox[1] - 4, topBox[2] - topBox[0] + 8, topBox[3] - topBox[1] + 8);
@@ -498,15 +515,12 @@
       drawMagnet(ctx, st, null);
       drawSprites(ctx, sp, nRec);
     } else {
-      drawHairs(ctx);
-      drawSprites(ctx, 0, nRec);
+      if (dirty) { drawHairs(ctx); drawSprites(ctx, 0, nRec); }
       topBox = [1e9, 1e9, -1e9, -1e9];
       drawShadow(tg, st, topBox);
       drawMagnet(tg, st, topBox);
     }
-    R.stats.sprites = nRec; R.stats.hairs = nHair;
-    updateGlints(dt, mg, st);
-    drawGlints(ctx);
+    if (dirty) drawGlints(ctx);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   };
 })();
