@@ -221,7 +221,19 @@
       for (const [id, p] of st.pointers) if (p.kind === 'sand') { st.pid = id; st.sx = p.x; st.sy = p.y; return; }
     }
     const quick = dur < 0.3 && rec.moved < 22;
-    if (quick && st.cState === 'none' && P.clump <= 0 && st.spinT <= 0) { startStamp(); return; }
+    if (quick && st.cState === 'none' && P.clump <= 0 && st.spinT <= 0) {
+      // a child who only ever taps still gets the big sculpture: after a while of tapping,
+      // a lone tap makes the magnet stay down there by itself and the sand stands up
+      const need = st.nClimax === 0 ? 10 : 8;
+      const ready = st.side > 0 && st.t - st.lastTapT > 0.35 &&
+        (st.nClimax === 0 ? st.t - st.firstT > 28 : st.charge >= 16);
+      if (ready) {
+        st.pid = null; st.fingerUp = true; st.lingerT = 5.5;
+        st.charge = Math.max(st.charge, need); outcome('tapRise');
+        return;
+      }
+      startStamp(); return;
+    }
     if (st.cState === 'rise' || (st.cState === 'hold' && st.ht < 1.2)) {
       // a quick tap that set off the turn still gets to see the sculpture:
       // the magnet waits a moment in place, then goes back and the sand collapses
