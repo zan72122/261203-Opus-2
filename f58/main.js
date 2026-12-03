@@ -12,6 +12,7 @@
 
   var W = 0, H = 0, dpr = 1;
   var potCam = null, cam = null;
+  var frontBox = null;
   var backL = null, frontL = null, studioL = null, fxL = null, fxG = null, fxBox = null;
   var filmTex = F.makeFilmTexture(5);
   var glintImg = F.makeGlint();
@@ -66,7 +67,7 @@
   function layout() {
     W = window.innerWidth; H = window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var maxPix = 4.4e6;
+    var maxPix = F.maxPix || 3.8e6;
     if (W * H * dpr * dpr > maxPix) dpr = Math.sqrt(maxPix / (W * H));
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
@@ -78,8 +79,12 @@
     backL = mkCanvas(W * dpr, H * dpr);
     var g = backL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     F.drawKitchenBack(g, potCam, W, H);
-    frontL = mkCanvas(W * dpr, H * dpr);
-    g = frontL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // 手前のレイヤーは鍋のまわりだけの大きさ
+    var tb = F.ell(potCam, POT.Ro, POT.H), bb = F.ell(potCam, POT.Ro, 0);
+    var fx0 = Math.max(0, Math.floor(bb.x - bb.rx - 6)), fy0 = Math.max(0, Math.floor(tb.y - 6));
+    frontBox = { x: fx0, y: fy0, w: W - fx0, h: Math.min(H, Math.ceil(bb.y + bb.ry + 8)) - fy0 };
+    frontL = mkCanvas(frontBox.w * dpr, frontBox.h * dpr);
+    g = frontL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, -frontBox.x * dpr, -frontBox.y * dpr);
     F.drawPotFront(g, potCam);
     studioL = mkCanvas(W * dpr, H * dpr);
     g = studioL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -211,6 +216,11 @@
     S.t += dt; S.pt += dt; S.idle += dt;
     var X = S.X;
     var i;
+    // 熱い液面のゆらぎ（対流）：ときどき小さな波紋
+    if ((S.phase === 'intro' || S.phase === 'cool') && Math.random() < dt * (S.phase === 'intro' ? 1.6 : 0.8)) {
+      var ra = Math.random() * 6.283, rr = Math.sqrt(Math.random()) * POT.Ri * 0.75;
+      addRipple(Math.cos(ra) * rr, Math.sin(ra) * rr, 0.25 + Math.random() * 0.2);
+    }
     if (S.phase === 'intro') {
       S.heat = 1;
       if (S.pt > 4.2 || (S.touched && S.pt > 2.6)) setPhase('cool');
@@ -244,7 +254,7 @@
           c.emergeT = S.t;
           addRipple((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.6, 0.8);
         }
-        if (c.emergeT >= 0) c.ox = 0.2 * (1 - Math.exp(-(S.t - c.emergeT) / 2.6));
+        if (c.emergeT >= 0) c.ox = 0.14 * (1 - Math.exp(-(S.t - c.emergeT) / 2.6));
       }
       // しずく
       if (S.p > 0.05 && Math.random() < dt * 2.2) spawnDrip();
@@ -327,6 +337,7 @@
 
   // ---------- 描画 ----------
   var stats = { n: 0, avg: 0, max: 0, last: 0 };
+  var DBG = F.dbg = F.dbg || {};
   function render() {
     var t0 = performance.now();
     updateCam();
@@ -337,7 +348,7 @@
 
     // 背景
     if (potA < 1) ctx.drawImage(studioL, 0, 0);
-    if (potA > 0) {
+    if (potA > 0 && !DBG.noBack) {
       ctx.globalAlpha = potA;
       ctx.setTransform(px.k, 0, 0, px.k, px.tx * dpr, px.ty * dpr);
       ctx.drawImage(backL, 0, 0);
@@ -357,7 +368,7 @@
       ctx.beginPath(); F.ellPath(ctx, le); ctx.clip();
       if (S.phase !== 'intro' && S.wireDrop > 0) {
         var xm = crystalXform(true);
-        if (X.G > 0) F.drawCrystal(ctx, X, cam, { M: xm.M, T: xm.T, kc: KC, clipZ: POT.L, clipDir: -1, mirror: true, dim: 0.62, edges: false });
+        if (X.G > 0 && !DBG.noRefl) F.drawCrystal(ctx, X, cam, { M: xm.M, T: xm.T, kc: KC, clipZ: POT.L, clipDir: -1, mirror: true, dim: 0.62, edges: false, flat: !DBG.fullRefl });
         // 映った針金
         var wTop = wireTopZ();
         var a = F.proj(cam, 0, 0, POT.L), b = F.proj(cam, 0, 0, 2 * POT.L - wTop);
@@ -366,7 +377,7 @@
       }
       ctx.restore();
       // 酸化膜・波紋
-      drawFx();
+      if (!DBG.noFx) drawFx();
       ctx.globalAlpha = potA;
       ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
       ctx.drawImage(fxL, fxBox.x, fxBox.y, fxBox.w, fxBox.h);
@@ -377,7 +388,7 @@
     // 結晶
     var glints = S.glints; glints.length = 0;
     var showX = S.phase !== 'intro' && S.wireDrop > 0.9;
-    if (showX) {
+    if (showX && !DBG.noX) {
       var clip = S.phase === 'pull' || (S.phase === 'bloom' && S.zoom < 0.5);
       F.drawCrystal(ctx, X, cam, {
         M: xf.M, T: xf.T, kc: KC, clipZ: POT.L, clipDir: clip ? 1 : 0, edges: true,
@@ -416,14 +427,11 @@
     }
 
     // 鍋の手前
-    if (potA > 0) {
+    if (potA > 0 && !DBG.noFront) {
       ctx.globalAlpha = potA;
-      ctx.setTransform(px.k, 0, 0, px.k, px.tx * dpr, px.ty * dpr);
       ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
       F.drawFlameGlow(ctx, potCam, S.heat);
-      ctx.setTransform(px.k, 0, 0, px.k, px.tx * dpr, px.ty * dpr);
-      ctx.drawImage(frontL, 0, 0);
-      ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
+      ctx.drawImage(frontL, frontBox.x, frontBox.y, frontBox.w, frontBox.h);
       F.drawFlames(ctx, potCam, S.heat, S.t);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalAlpha = 1;

@@ -181,12 +181,20 @@ var F58 = window.F58 || (window.F58 = {});
     // 映り込んだ部屋（壁と灯り）
     g.beginPath(); ellPath(g, refl);
     var rg = g.createLinearGradient(0, refl.y - refl.ry, 0, refl.y + refl.ry);
-    rg.addColorStop(0, '#6b6f76'); rg.addColorStop(0.16, '#9a9ea6'); rg.addColorStop(0.32, '#5a5d63');
-    rg.addColorStop(0.55, '#2c2e32'); rg.addColorStop(0.8, '#1b1c1f'); rg.addColorStop(1, '#141517');
+    rg.addColorStop(0, '#7d8189'); rg.addColorStop(0.14, '#b3b7be'); rg.addColorStop(0.3, '#7a7e85');
+    rg.addColorStop(0.52, '#45484e'); rg.addColorStop(0.78, '#2a2c30'); rg.addColorStop(1, '#1d1e21');
     g.fillStyle = rg; g.fill();
     // 映った鍋のふち（細い光）
     g.strokeStyle = 'rgba(225,228,235,0.55)'; g.lineWidth = Math.max(1, c.scale * 0.03);
     g.beginPath(); ellPath(g, refl); g.stroke();
+    // 窓の映り込み（やわらかい縦長の光）
+    g.save();
+    g.translate(liq.x + liq.rx * 0.38, refl.y - refl.ry * 0.62);
+    g.scale(1, 0.55);
+    var wg = g.createRadialGradient(0, 0, 0, 0, 0, liq.rx * 0.32);
+    wg.addColorStop(0, 'rgba(225,232,245,0.42)'); wg.addColorStop(0.6, 'rgba(225,232,245,0.1)'); wg.addColorStop(1, 'rgba(225,232,245,0)');
+    g.fillStyle = wg; g.beginPath(); g.arc(0, 0, liq.rx * 0.32, 0, 6.2832); g.fill();
+    g.restore();
     // 天井の灯りの映り込み
     g.save();
     var hx = liq.x - liq.rx * 0.18, hy = refl.y - refl.ry * 0.35;

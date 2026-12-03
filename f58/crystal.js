@@ -158,27 +158,58 @@ var F58 = window.F58 || (window.F58 = {});
     PY[i] = CY + e * ny + u * uy + v * vy;
     PZ[i] = CZ + e * nz + u * uz + v * vz;
   }
-  function addPoly(ctx, n) {
-    var i;
-    if (!clipOn) {
-      ctx.moveTo(PX[0], PY[0]);
-      for (i = 1; i < n; i++) ctx.lineTo(PX[i], PY[i]);
-      ctx.closePath();
-      return true;
+  // 面の外枠（画面上の凸四角形）で切り抜くための半平面
+  var FCX = new Float64Array(4), FCY = new Float64Array(4), FEX = new Float64Array(4), FEY = new Float64Array(4);
+  var faceClip = false;
+  var BX = new Float64Array(40), BY = new Float64Array(40);
+  function setFaceClip(n) {
+    // PX,PY の 0..3 を外枠として保存（向きをそろえる）
+    var cr = (PX[1] - PX[0]) * (PY[2] - PY[0]) - (PY[1] - PY[0]) * (PX[2] - PX[0]);
+    var sgn = cr >= 0 ? 1 : -1;
+    for (var i = 0; i < 4; i++) {
+      var j = (i + 1) & 3;
+      FCX[i] = PX[i]; FCY[i] = PY[i];
+      FEX[i] = (PX[j] - PX[i]) * sgn; FEY[i] = (PY[j] - PY[i]) * sgn;
     }
-    var m = 0;
-    for (i = 0; i < n; i++) {
-      var j = i + 1 === n ? 0 : i + 1;
-      var a = (PZ[i] - clipZ) * clipDir, b = (PZ[j] - clipZ) * clipDir;
-      if (a >= 0) { QX[m] = PX[i]; QY[m] = PY[i]; m++; }
-      if ((a >= 0) !== (b >= 0)) {
-        var t = a / (a - b);
-        QX[m] = PX[i] + (PX[j] - PX[i]) * t; QY[m] = PY[i] + (PY[j] - PY[i]) * t; m++;
+  }
+  function addPoly(ctx, n) {
+    var i, m, ax = PX, ay = PY;
+    m = n;
+    if (clipOn) {
+      m = 0;
+      for (i = 0; i < n; i++) {
+        var j = i + 1 === n ? 0 : i + 1;
+        var a = (PZ[i] - clipZ) * clipDir, b = (PZ[j] - clipZ) * clipDir;
+        if (a >= 0) { QX[m] = PX[i]; QY[m] = PY[i]; m++; }
+        if ((a >= 0) !== (b >= 0)) {
+          var t = a / (a - b);
+          QX[m] = PX[i] + (PX[j] - PX[i]) * t; QY[m] = PY[i] + (PY[j] - PY[i]) * t; m++;
+        }
+      }
+      if (m < 3) return false;
+      ax = QX; ay = QY;
+    }
+    if (faceClip) {
+      for (var e = 0; e < 4; e++) {
+        var ex = FEX[e], ey = FEY[e], fx = FCX[e], fy = FCY[e];
+        var ox = ax === BX ? QX : BX, oy = ax === BX ? QY : BY;
+        var k = 0;
+        for (i = 0; i < m; i++) {
+          var i2 = i + 1 === m ? 0 : i + 1;
+          var d0 = ex * (ay[i] - fy) - ey * (ax[i] - fx);
+          var d1 = ex * (ay[i2] - fy) - ey * (ax[i2] - fx);
+          if (d0 >= 0) { ox[k] = ax[i]; oy[k] = ay[i]; k++; }
+          if ((d0 >= 0) !== (d1 >= 0)) {
+            var tt = d0 / (d0 - d1);
+            ox[k] = ax[i] + (ax[i2] - ax[i]) * tt; oy[k] = ay[i] + (ay[i2] - ay[i]) * tt; k++;
+          }
+        }
+        m = k; ax = ox; ay = oy;
+        if (m < 3) return false;
       }
     }
-    if (m < 3) return false;
-    ctx.moveTo(QX[0], QY[0]);
-    for (i = 1; i < m; i++) ctx.lineTo(QX[i], QY[i]);
+    ctx.moveTo(ax[0], ay[0]);
+    for (i = 1; i < m; i++) ctx.lineTo(ax[i], ay[i]);
     ctx.closePath();
     return true;
   }
@@ -209,6 +240,18 @@ var F58 = window.F58 || (window.F58 = {});
     var r = tF[0] * (tE[0] + amb) * k, g = tF[1] * (tE[1] + amb) * k, bl = tF[2] * (tE[2] + amb) * k;
     shadeLum = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
     return F58.rgbStr(r, g, bl);
+  }
+
+  // 法線は面の軸そのまま、アルファ付き
+  function shadeA(a, sg, d, alpha) {
+    var A = AXW[a];
+    var n0 = sg * A[0], n1 = sg * A[1], n2 = sg * A[2];
+    var dn = fwd[0] * n0 + fwd[1] * n1 + fwd[2] * n2;
+    var cosI = -dn; if (cosI < 0.03) cosI = 0.03;
+    F58.envAt(fwd[0] - 2 * dn * n0, fwd[1] - 2 * dn * n1, fwd[2] - 2 * dn * n2, tE);
+    F58.film(Math.max(0, d) * F58.cosT(cosI), tF);
+    var amb = 0.05 + 0.04 * n2;
+    return F58.rgbStr(tF[0] * (tE[0] + amb), tF[1] * (tE[1] + amb), tF[2] * (tE[2] + amb), alpha);
   }
 
   var order = [], indeg = [], adj = [];
@@ -309,6 +352,8 @@ var F58 = window.F58 || (window.F58 = {});
     var list = sortCubes(visList, dl);
 
     var edges = o.edges !== false;
+    var flat = !!o.flat;
+    faceClip = false;
     var glints = o.glints;
     ctx.lineJoin = 'round';
 
@@ -332,16 +377,15 @@ var F58 = window.F58 || (window.F58 = {});
         var K = F.K, rects = F.rects, eta = F.eta, thick = F.thick, jit = F.jit;
         // 壁の見え方
         var wU0 = AD[ua] < 0, wU1 = AD[ua] > 0, wV0 = AD[va] < 0, wV1 = AD[va] > 0;
-        // 面の外枠でクリップ
-        ctx.save();
-        ctx.beginPath();
-        rectAt(-s, s, -s, s, s);
-        if (!addPoly(ctx, 4)) { ctx.restore(); continue; }
-        ctx.clip();
         var m = K + 1;
         for (var k = 1; k <= K; k++) if (eta[k] < s) { m = k; break; }
         var faceEdge = edges && !clipOn;
+        if (flat) m = K + 1;
+        // 面の外枠（画面上）で切り抜く：くぼみの奥が外枠からはみ出さないように
+        rectAt(-s, s, -s, s, s);
+        setFaceClip();
         if (m <= K) {
+          faceClip = true;
           for (k = K; k >= m; k--) {
             var e = eta[k], k4 = k * 4;
             var u0 = rects[k4], u1 = rects[k4 + 1], v0 = rects[k4 + 2], v1 = rects[k4 + 3];
@@ -377,6 +421,7 @@ var F58 = window.F58 || (window.F58 = {});
             if (wV1) { ctx.beginPath(); V(0, u0, v1, e); V(1, u1, v1, e); V(2, u1, v1, eTop); V(3, u0, v1, eTop); if (addPoly(ctx, 4)) { ctx.fillStyle = shade(va, -1, jc, jb, tw, aoW); ctx.fill(); } }
           }
         }
+        faceClip = false;
         // ふち（いちばん外の面）
         ctx.beginPath();
         rectAt(-s - eps, s + eps, -s - eps, s + eps, s);
@@ -411,15 +456,16 @@ var F58 = window.F58 || (window.F58 = {});
           var g1x = CX + s * (nx + ux - vx), g1y = CY + s * (ny + uy - vy);
           var lg = ctx.createLinearGradient(g0x, g0y, g1x, g1y);
           var sa = (0.06 + 0.1 * Math.min(1, rimLum)) * (o.sheenA === undefined ? 1 : o.sheenA);
-          lg.addColorStop(0, cpos > 0.5 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0)');
+          // 膜の厚みが面の上でなだらかに変わる → 片側の色を少しずらす
+          var shifted = oxf > 0.3 ? shadeA(fa, sg, thick[0] * oxf + 26 * (cube.depthIdx & 1 ? 1 : -1), 0.38) : 'rgba(0,0,0,0.14)';
+          lg.addColorStop(0, cpos > 0.5 ? shifted : 'rgba(255,255,255,0)');
           lg.addColorStop(Math.max(0.01, Math.min(0.99, cpos - 0.3)), 'rgba(255,255,255,0)');
           lg.addColorStop(Math.max(0.02, Math.min(0.98, cpos)), 'rgba(255,253,248,' + sa.toFixed(3) + ')');
           lg.addColorStop(Math.max(0.03, Math.min(0.99, cpos + 0.3)), 'rgba(255,255,255,0)');
-          lg.addColorStop(1, cpos > 0.5 ? 'rgba(255,255,255,0)' : 'rgba(0,0,0,0.16)');
+          lg.addColorStop(1, cpos > 0.5 ? 'rgba(255,255,255,0)' : shifted);
           ctx.fillStyle = lg;
-          ctx.fillRect(Math.min(g0x, g1x) - R * pxPerUnit * 3, Math.min(g0y, g1y) - R * pxPerUnit * 3, Math.abs(g1x - g0x) + R * pxPerUnit * 6, Math.abs(g1y - g0y) + R * pxPerUnit * 6);
+          ctx.beginPath(); rectAt(-s, s, -s, s, s); addPoly(ctx, 4); ctx.fill();
         }
-        ctx.restore();
         if (glints && rimLum > 0.55 && s > 0.5) {
           var gu = (f & 2) ? 0.78 : -0.78, gv = (f & 4) || f === 1 ? -0.8 : 0.8;
           glints.push({ x: CX + s * (nx + gu * ux + gv * vx), y: CY + s * (ny + gu * uy + gv * vy), I: rimLum, R: R * pxPerUnit, id: cube.depthIdx * 7 + f });
