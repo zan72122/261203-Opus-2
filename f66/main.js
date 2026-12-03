@@ -60,7 +60,7 @@ function resize() {
   W = Math.max(1, window.innerWidth); H = Math.max(1, window.innerHeight);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   let s = dpr * QUALITY;
-  const maxPx = 4.6e6;                     // cap for big iPads
+  const maxPx = 3.8e6;                     // cap for big iPads (12.9": ~1.6x instead of 2x)
   if (W * H * s * s > maxPx) s = Math.sqrt(maxPx / (W * H));
   SCALE = s;
   canvas.width = Math.round(W * s); canvas.height = Math.round(H * s);
@@ -68,6 +68,7 @@ function resize() {
   RCSS = Math.min(W * 0.47, (H * 0.455) / COSP);
   CXCSS = W * 0.5; CYCSS = H * 0.505;
   RPX = RCSS * SCALE; CX = CXCSS * SCALE; CY = CYCSS * SCALE;
+  if (bgCanvas) { bgCanvas.width = 0; bgCanvas.height = 0; }   // iOS frees canvas memory late
   bgCanvas = buildBackground();
 }
 
@@ -128,6 +129,7 @@ function buildLeaf() {
     nx.drawImage(t, 0, 0, B, B);
   }
   const nd = nx.getImageData(0, 0, B, B).data;
+  nc.width = 0; nc.height = 0;
 
   const hf = new Float32Array(B * B);
   const ang = VEIN.ang, fork = VEIN.fork, spread = VEIN.spread;
@@ -216,6 +218,7 @@ function buildLeaf() {
   const tex = mk(TEX, TEX), tx = tex.getContext('2d');
   tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high';
   tx.drawImage(base, 0, 0, TEX, TEX);
+  base.width = 0; base.height = 0;
 
   // leaf outline path in texture px
   leafPath = new Path2D();
@@ -509,6 +512,7 @@ function buildBackground() {
   const full = mk(canvas.width, canvas.height), fx = full.getContext('2d');
   fx.imageSmoothingEnabled = true; fx.imageSmoothingQuality = 'high';
   fx.drawImage(c, 0, 0, w * f, h * f);
+  c.width = 0; c.height = 0;
   return full;
 }
 
@@ -706,6 +710,7 @@ canvas.addEventListener('pointermove', (e) => {
   p.x = e.clientX; p.y = e.clientY; st.idle = 0;
 }, { passive: false });
 function endPointer(e) {
+  sfx.unlock();                      // some iOS versions only unlock audio on touch end
   const p = pointers.get(e.pointerId); if (!p) return;
   pointers.delete(e.pointerId);
   if (performance.now() - p.t0 < 350 && p.moved < 16) tap(p.x, p.y);
