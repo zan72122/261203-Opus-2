@@ -501,7 +501,7 @@
       if (al < 1e-6) { ax = a1x; ay = a1y; } else { ax /= al; ay /= al; }
       var nx = -ay, ny = ax;
       // 速く引いたときの筋のゆれ（横にぶれる）
-      var joff = jit > 0 ? jit * (U.vnoise((al0 + dist * t) / 7, 0.5, sd) * 2 - 1) : 0;
+      var joff = jit > 0 ? jit * (U.vnoise((al0 + dist * t) / 5, 0.5, sd) * 2 - 1) : 0;
       var ex = Math.abs(ax) * R + Math.abs(nx) * ht, ey = Math.abs(ay) * R + Math.abs(ny) * ht;
       var x0 = Math.max(0, Math.floor(px - ex)), x1 = Math.min(gw - 1, Math.ceil(px + ex));
       var y0 = Math.max(0, Math.floor(py - ey)), y1 = Math.min(gh - 1, Math.ceil(py + ey));
@@ -526,8 +526,10 @@
           else { var q = (au - hw) / fall; w = 1 - q * q * (3 - 2 * q); tg = A * 1.05; }
           tg += rough[i] * rf;
           if (noise > 0) {
-            tg += (U.hash(x, y, sd) - 0.5) * noise * A * 1.5 + (U.vnoise(x * 0.45, y * 0.45, sd + 3) - 0.5) * noise * A * 1.6;
-            w *= 1 - 0.4 * noise;
+            // 速すぎ：筋がくずれ、砂がかたまりになって残る
+            var blob = U.vnoise(x * 0.21, y * 0.21, sd + 3) - 0.5;
+            tg += blob * noise * A * 3.2 + (U.vnoise(x * 0.55, y * 0.55, sd + 5) - 0.5) * noise * A * 1.4 + (U.hash(x, y, sd) - 0.5) * noise * A * 0.7;
+            w *= 1 - 0.5 * noise * (0.5 + blob);
           }
           if (g > 0) tg += (ideal[i] - tg) * g;
           H[i] += (tg - H[i]) * w;
@@ -582,44 +584,50 @@
   };
 
   // 小さな足あと（子どもの足）。ang: つま先の向き、side: -1 左足 / +1 右足、kind: 0 歩く 1 走る
+  // 形は かかと・土ふまず・指のつけね の楕円と 5本の指。押し固めた砂は少し色が濃い
+  var FOOT_PARTS = [[-0.60, 0.00, 0.36, 0.64], [-0.08, 0.20, 0.44, 0.62], [0.34, -0.02, 0.30, 0.98]];
+  var FOOT_TOES = [[0.80, -0.56, 0.16, 0.36], [0.84, -0.06, 0.12, 0.27], [0.80, 0.32, 0.11, 0.25], [0.73, 0.64, 0.10, 0.23], [0.63, 0.92, 0.09, 0.21]];
   Sand.prototype.footprint = function (wx, wy, ang, side, kind, len) {
-    var c = this.c, cx = wx / c, cy = wy / c, Lc = len / c, wid = Lc * 0.44;
-    var gw = this.gw, gh = this.gh, H = this.H, mask = this.mask, foot = this.foot, block = this.block;
+    var c = this.c, cx = wx / c, cy = wy / c, hl = len / c * 0.5, hw = len / c * 0.23;
+    var gw = this.gw, gh = this.gh, H = this.H, mask = this.mask, foot = this.foot, block = this.block, wet = this.wet, qa = this.q;
     var ca = Math.cos(ang), sa = Math.sin(ang);
-    var R = Lc * 0.85;
+    var R = hl * 1.25;
     var x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(gw - 1, Math.ceil(cx + R));
     var y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(gh - 1, Math.ceil(cy + R));
     if (x0 > x1 || y0 > y1) return 0;
-    var hl = Lc * 0.5;
-    var toes = [[0.40, -0.30, 0.17], [0.47, -0.08, 0.12], [0.46, 0.10, 0.105], [0.42, 0.26, 0.095], [0.36, 0.40, 0.085]];
-    var dSole = kind === 1 ? 1.05 : 1.45, dToe = kind === 1 ? 1.7 : 1.25, heelK = kind === 1 ? 0.45 : 1;
-    var cnt = 0;
+    var dS = kind === 1 ? 1.3 : 1.7, dT = kind === 1 ? 2.0 : 1.5, heelK = kind === 1 ? 0.45 : 1;
+    var cnt = 0, j, e, qq;
     for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
       var i = y * gw + x;
       if (!mask[i] || block[i]) continue;
       var dx = x + 0.5 - cx, dy = y + 0.5 - cy;
-      var u = (dx * ca + dy * sa) / hl, v = (-dx * sa + dy * ca) / wid * side;   // v<0 が内側（親指側）
-      // 足の裏：かかと細め、内側に土踏まず
-      var hwu = u > 0 ? 1 - 0.25 * u * u : 0.72 + 0.28 * (1 + u) * 0.5;
-      var q = Math.sqrt(u * u * 0.95 + (v / Math.max(0.3, hwu)) * (v / Math.max(0.3, hwu)) * 1.7);
-      var d = 0;
-      if (u < 0.32) {
-        var arch = (v < -0.05 && u > -0.45 && u < 0.15) ? 0.45 + 0.55 * U.smooth(-0.05, -0.5, -v - 0.2) : 1;
-        var heel = u < -0.35 ? heelK : 1;
-        d = dSole * U.smooth(1.0, 0.55, q) * arch * heel;
+      var U1 = (dx * ca + dy * sa) / hl, V1 = (-dx * sa + dy * ca) / hw * side;   // V1<0 が内側（親指側）
+      var qs = 9, d = 0;
+      for (j = 0; j < 3; j++) {
+        e = FOOT_PARTS[j];
+        qq = Math.sqrt((U1 - e[0]) * (U1 - e[0]) / (e[2] * e[2]) + (V1 - e[1]) * (V1 - e[1]) / (e[3] * e[3]));
+        if (qq < qs) qs = qq;
       }
-      for (var tI = 0; tI < toes.length; tI++) {
-        var tt = toes[tI];
-        var tu = (u - tt[0] - 0.5) * hl, tv = (v - tt[1]) * wid, tr = tt[2] * Lc * 0.62;
-        var tq = Math.sqrt(tu * tu + tv * tv) / tr;
-        if (tq < 1.2) d = Math.max(d, dToe * U.smooth(1.15, 0.5, tq));
+      if (qs < 1.05) {
+        var bot = U1 < -0.3 ? heelK : (U1 > 0.15 ? 1.05 : 0.8);
+        d = dS * U.smooth(1.05, 0.45, qs) * bot;
       }
-      var rim = Math.exp(-Math.pow((q - 1.08) / 0.14, 2)) * 0.45 * (u < 0.5 ? 1 : 0.5);
+      for (j = 0; j < 5; j++) {
+        e = FOOT_TOES[j];
+        qq = Math.sqrt((U1 - e[0]) * (U1 - e[0]) / (e[2] * e[2]) + (V1 - e[1]) * (V1 - e[1]) / (e[3] * e[3]));
+        if (qq < 1.05) d = Math.max(d, dT * U.smooth(1.05, 0.6, qq));
+        if (qq < qs) qs = qq;
+      }
       if (d > 0.05) {
-        H[i] += (-d - H[i] * 0.4) * 0.85;
-        foot[i] = 1; cnt++;
-      } else if (rim > 0.02 && q < 1.5) H[i] += rim;
+        H[i] += (-d - H[i] * 0.3 - H[i]) * 0.9;
+        foot[i] = 1; qa[i] = 0; cnt++;
+        var wv = 0.16 * U.smooth(0.05, 0.8, d / dS);
+        if (wet[i] < wv) wet[i] = wv;
+      } else if (qs < 1.6) {
+        H[i] += 0.55 * Math.exp(-Math.pow((qs - 1.18) / 0.16, 2)) * (U1 > 0.5 ? 1.4 : 1);   // 押しのけた砂のふち
+      }
     }
+    this.wetAny = true;
     this.markDirty(x0, y0, x1, y1);
     return cnt;
   };
@@ -643,6 +651,7 @@
       var wv = wet[i] + 0.16 * f;
       wet[i] = wv > 1 ? 1 : wv;
       if (f > 0.55 && qa[i] > 0) qa[i] = 0;
+      if (f > 0.6) this.foot[i] = 0;
     }
     // 雨つぶのあと（ごく小さなくぼみ）
     var ci = cy * gw + cx;
