@@ -103,6 +103,7 @@
     R.gl = { n: 0, x: new Float32Array(160), y: new Float32Array(160), life: new Float32Array(160), max: new Float32Array(160), sz: new Float32Array(160) };
     R.stats = { sprites: 0, hairs: 0, drawn: true };
     R.pm = new Float32Array(S.N); R.pt = new Float32Array(S.N); R.force = true; R.glWas = false;
+    R.tc = null; R.tcVer = -1; R.topDyn = true;
   };
 
   // ---------------- sand surface shading ----------------
@@ -194,7 +195,10 @@
     const ca = st.crownAmt, Rc = st.crownR;
     const c0 = R.crowns[0], c1 = R.crowns[1];
     const rise = 0.6 + 1.6 * st.climax;
-    const wf = 0.27 + 0.05 * st.climax;   // climax spikes are fatter clumps
+    const wf = 0.27 + 0.05 * st.climax + 0.07 * st.flower;   // climax spikes are fatter clumps
+    const blue = st.side < 0, mx = mg.x, my = mg.y;
+    const fo = st.fallOut, foA = fo ? Math.max(0, 1 - fo.t / 1.5) : 0;
+    const droop = st.droop * 0.4;
     for (let a = 0; a < n; a++) {
       const k = ak[a], k2 = k + NX;
       const W0 = w0[a], W1 = w1[a], W2 = w2[a], W3 = w3[a];
@@ -211,9 +215,14 @@
       if (tgt > L) L += (tgt - L) * Math.min(1, dt * (2.5 + 6 * r2[a]) * rise);
       else L += (tgt - L) * Math.min(1, dt * (2.2 + 3 * r2[a]));
       let fl = fall[a];
-      if (tgt < L * 0.55 && L > 0.003) { fl += dt * (1.5 + 2.5 * r3[a]); if (fl > 1) fl = 1; }
+      if (foA > 0 && L > 0.003) {
+        // fireworks / a flower letting go: everything falls outward, fast
+        const ddx = x - fo.x, ddy = y - fo.y;
+        if (ddx * ddx + ddy * ddy < 0.2) { fl += dt * (4 + 4 * r3[a]); if (fl > 1) fl = 1; L *= 1 - Math.min(1, dt * 1.2); }
+      } else if (tgt < L * 0.55 && L > 0.003) { fl += dt * (1.5 + 2.5 * r3[a]); if (fl > 1) fl = 1; }
       else if (fl > 0) { fl -= dt * 2.2; if (fl < 0) fl = 0; }
       len[a] = L; fall[a] = fl;
+      if (droop > 0 && fl < droop) fl = droop;
       if (L < 0.0012) { if (L < 0.0004) { dX[a] = 0; dY[a] = 0; dZ[a] = 1; } continue; }
       // field direction (point the needle up along the field line)
       let bx = bxA[k] * W0 + bxA[k + 1] * W1 + bxA[k2] * W2 + bxA[k2 + 1] * W3;
@@ -228,6 +237,13 @@
       { const nl = 1 / Math.sqrt(bx * bx + by * by + 1); bx *= nl; by *= nl; bz = nl; }
       const fieldOn = bl > 0.05 ? 1 : bl / 0.05;
       bx *= fieldOn; by *= fieldOn; bz = bz * fieldOn + (1 - fieldOn);
+      if (blue) {
+        // blue side: every spike leans away from the magnet
+        const rx = x - mx, ry = y - my, rl = Math.sqrt(rx * rx + ry * ry) + 1e-6;
+        const lean = (0.55 + 0.35 * st.flower) * fieldOn;
+        bx = rx / rl * lean; by = ry / rl * lean; bz = 1;
+        const nl = 1 / Math.sqrt(bx * bx + by * by + 1); bx *= nl; by *= nl; bz = nl;
+      }
       dX[a] += (bx - dX[a]) * sm; dY[a] += (by - dY[a]) * sm; dZ[a] += (bz - dZ[a]) * sm;
       let ex = dX[a], ey = dY[a], ez = dZ[a];
       if (agit > 0) {
@@ -237,7 +253,9 @@
       }
       if (fl > 0) {
         const f2 = fl * fl * (3 - 2 * fl);
-        ex = ex * (1 - f2) + fdx[a] * f2; ey = ey * (1 - f2) + fdy[a] * f2; ez = ez * (1 - f2) + 0.18 * f2;
+        let fx = fdx[a], fy = fdy[a];
+        if (foA > 0) { const rx = x - fo.x, ry = y - fo.y, rl = Math.sqrt(rx * rx + ry * ry) + 1e-6; fx = rx / rl; fy = ry / rl; }
+        ex = ex * (1 - f2) + fx * f2; ey = ey * (1 - f2) + fy * f2; ez = ez * (1 - f2) + 0.18 * f2;
       }
       const el = 1 / (Math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-9);
       const zb = (m[k] * W0 + m[k + 1] * W1 + m[k2] * W2 + m[k2 + 1] * W3) * t0;
@@ -294,7 +312,8 @@
         if (tgt > L) L += (tgt - L) * Math.min(1, dt * (2.4 + 3 * c.r1[i]) * (0.7 + 1.3 * st.climax));
         else L += (tgt - L) * Math.min(1, dt * 2.6);
         let fl = c.fall[i];
-        if (tgt < L * 0.55 && L > 0.004) { fl += dt * (1.6 + 2 * c.r1[i]); if (fl > 1) fl = 1; }
+        if (st.fallOut && L > 0.004) { fl += dt * 5; if (fl > 1) fl = 1; c.fdx[i] = ca2; c.fdy[i] = sa2; }
+        else if (tgt < L * 0.55 && L > 0.004) { fl += dt * (1.6 + 2 * c.r1[i]); if (fl > 1) fl = 1; }
         else if (fl > 0) { fl -= dt * 2; if (fl < 0) fl = 0; }
         c.len[i] = L; c.fall[i] = fl;
         if (L < 0.0015) continue;
@@ -407,14 +426,58 @@
     }
   }
 
-  // ---------------- magnet layer ----------------
-  // ---------------- magnet ----------------
-  let topBox = null;
-  function growBox(b, x, y, w, h) {
-    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y;
-    if (x + w > b[2]) b[2] = x + w; if (y + h > b[3]) b[3] = y + h;
+  // ---------------- things lying in the tray: lumps and iron things ----------------
+  const P = F.play;
+  function drawLumps(ctx, airborne) {
+    const L = P.lumps;
+    if (!L.length) return;
+    const LS = A.lumps, dpr = R.dpr;
+    // far → near
+    const order = L.slice().sort((p, q) => q.y - p.y);
+    for (const l of order) {
+      if (!!l.air !== airborne) continue;
+      V.proj(l.x, l.y, l.z + (l.hop > 0 ? 0.012 * Math.sin(l.hop * Math.PI) : 0));
+      const sc = V.ps * dpr / LS.s * P.lumpScale(l);
+      const sq = 1 - 0.18 * l.sq;
+      ctx.setTransform(sc * (2 - sq), 0, 0, sc * sq, V.px * dpr, V.py * dpr);
+      ctx.drawImage(LS.c[l.v], -LS.ax, -LS.ay);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  function drawShadow(g, st, box) {
+  function drawTreasureAt(ctx, tr, px, py, scale, lying, alpha, rot) {
+    const T = A.treasures[tr.type];
+    const spr = tr.hh ? T.hh : T.c;
+    const dpr = R.dpr;
+    ctx.globalAlpha = alpha;
+    const c = Math.cos(rot || 0), s2 = Math.sin(rot || 0), sy = lying ? 0.72 : 1;
+    ctx.setTransform(c * scale, s2 * scale * sy, -s2 * scale, c * scale * sy, px * dpr, py * dpr);
+    ctx.drawImage(spr, -T.half, -T.half);
+    ctx.globalAlpha = 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function drawSandThings(ctx) {
+    const dpr = R.dpr;
+    for (const tr of P.tre) {
+      if (tr.st !== 'sand' && tr.st !== 'sink' && tr.st !== 'fall') continue;
+      const T = A.treasures[tr.type];
+      let vis = tr.st === 'fall' ? 1 : F.clamp((0.42 - tr.depth) / 0.42, 0, 1);
+      if (vis <= 0.01) continue;
+      const zs = tr.st === 'fall' ? tr.z : S.sampleM(tr.x, tr.y) * V.t0 + (tr.hop > 0 ? 0.01 * Math.sin(tr.hop * Math.PI) : 0);
+      V.proj(tr.x, tr.y, zs);
+      const sc = V.ps * dpr / T.s;
+      vis = vis * vis * (3 - 2 * vis);
+      drawTreasureAt(ctx, tr, V.px, V.py, sc, true, 0.25 + 0.75 * vis, tr.rot);
+      if (vis < 0.85) {
+        // still dusted with sand
+        ctx.globalAlpha = (1 - vis) * 0.55;
+        drawTreasureAt(ctx, { type: tr.type, hh: false }, V.px, V.py, sc * 1.02, true, (1 - vis) * 0.7, tr.rot);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  // ---------------- magnet ----------------
+  function drawShadow(g, st) {
     const dpr = R.dpr, M = st.mag, SH = A.shadow;
     const onTable = !V.inside(M.x, M.y, -0.01);
     const zSurf = onTable ? 0 : V.t0;
@@ -422,17 +485,19 @@
     V.proj(M.x + V.SX * zf, M.y + V.SY * zf, zSurf);
     const sc = V.ps * dpr / SH.s;
     const blurI = zf < 0.02 ? 0 : (zf < 0.09 ? 1 : 2);
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalAlpha = 0.34 * (1 - F.smooth(0.0, 0.42, zf)) + 0.06;
+    const sq = Math.max(0.08, Math.abs(Math.cos(st.fAng)));
+    g.setTransform(sq, 0, 0, 1, V.px * dpr * (1 - sq), 0);
+    g.globalAlpha = 0.34 * (1 - F.smooth(0.0, 0.42, zf)) + 0.06 + (P.clump > 0 ? 0.08 : 0);
     const c = SH.c[blurI];
     const w = c.width * sc, h = c.height * sc;
     const x = V.px * dpr - SH.ax * sc, y = V.py * dpr - SH.ay * sc;
     g.drawImage(c, x, y, w, h);
     g.globalAlpha = 1;
-    if (box) growBox(box, x, y, w, h);
+    g.setTransform(1, 0, 0, 1, 0, 0);
   }
-  function drawMagnet(g, st, box) {
-    const dpr = R.dpr, M = st.mag, MAG = A.MAG, MS = A.magnet;
+  function drawMagnet(g, st) {
+    const dpr = R.dpr, M = st.mag, MAG = A.MAG;
+    const MS = st.side > 0 ? A.magnet : A.magnetB;
     const onTable = !V.inside(M.x, M.y, -0.01);
     const zSurf = onTable ? 0 : V.t0;
     const zf = Math.max(0, M.z);
@@ -440,13 +505,41 @@
     const unit = V.ps * dpr;
     const ms = unit / MS.s;
     const mx = V.px * dpr, my = V.py * dpr;
-    const pivotH = (MAG.zA + MAG.ro) * Math.cos(V.EL) * unit;
+    const ce = Math.cos(V.EL);
+    const pivotH = (MAG.zA + MAG.ro) * ce * unit;
+    const sq = Math.max(0.06, Math.abs(Math.cos(st.fAng)));
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.save();
     g.translate(mx, my - pivotH);
     g.rotate(M.tilt);
     g.translate(0, pivotH);
+    g.save();
+    g.scale(sq, 1);
     g.drawImage(MS.c, -MS.ax * ms, -MS.ay * ms, MS.c.width * ms, MS.c.height * ms);
+    g.restore();
+    // something iron hanging between the poles
+    for (const tr of P.tre) {
+      if (tr.st !== 'held') continue;
+      const T = A.treasures[tr.type];
+      const ts = unit / T.s;
+      g.save();
+      g.translate(0, 0.004 * unit);
+      g.rotate(-M.tilt * 0.6);
+      g.scale(ts * sq, ts);
+      g.drawImage(tr.hh ? T.hh : T.c, -T.half, -T.half * 0.6);
+      g.restore();
+    }
+    // the clump ("くっつきすぎ")
+    if (P.clump > 0) {
+      const C = A.clump;
+      const amt = (0.3 + 0.7 * st.clumpGrow) * (0.45 + 0.55 * Math.sqrt(P.clump / P.clump0));
+      const cs = unit / C.s;
+      g.save();
+      g.translate(0, -C.pz * ce * unit);
+      g.scale(amt * (0.6 + 0.4 * sq), amt);
+      g.drawImage(C.c, -C.ax * cs, -(C.ay - C.pz * ce * C.s) * cs, C.c.width * cs, C.c.height * cs);
+      g.restore();
+    }
     // hint (no words): a soft ring around the resting magnet
     if (st.hint > 0.01) {
       const ph = (st.t * 0.8) % 1;
@@ -457,13 +550,156 @@
       g.stroke();
     }
     g.restore();
-    if (box) {
-      const mw = MS.c.width * ms, mh = MS.c.height * ms;
-      growBox(box, mx - mw, my - mh * 1.7, mw * 2, mh * 2.6);
+    // something jumping up from the sand to the magnet
+    for (const tr of P.tre) {
+      if (tr.st !== 'jump') continue;
+      const u = Math.min(1, tr.t / 0.28), e = u * u * (3 - 2 * u);
+      const x = tr.x0 + (M.x - tr.x0) * e, y = tr.y0 + (M.y - tr.y0) * e;
+      const z = tr.z0 + (M.z + zSurf - 0.006 - tr.z0) * e + 0.03 * Math.sin(u * Math.PI);
+      V.proj(x, y, z);
+      const T = A.treasures[tr.type];
+      drawTreasureAt(g, tr, V.px, V.py, V.ps * dpr / T.s, u < 0.5, 1, tr.rot * (1 - u));
+      g.setTransform(1, 0, 0, 1, 0, 0);
     }
   }
 
+  // ---------------- the table in front of the tray: shelf, badges, spilt sand ----------------
+  function tableCache() {
+    const dpr = R.dpr;
+    if (!R.tc) {
+      V.proj(0, -0.03, 0);
+      const y0 = Math.max(0, V.py - 0.06 * V.ps);
+      R.tcY = Math.floor(y0 * dpr);
+      R.tc = A.mk(R.cw, R.ch - R.tcY);
+    }
+    const g = R.tc.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, R.tc.width, R.tc.height);
+    g.setTransform(dpr, 0, 0, dpr, 0, -R.tcY);
+    // spilt sand
+    if (P.specks.length) {
+      g.fillStyle = 'rgba(18,16,16,0.85)';
+      g.beginPath();
+      for (const sp of P.specks) { V.proj(sp.x, sp.y, 0); const r = sp.s * V.ps / 900; g.rect(V.px - r, V.py - r * 0.6, r * 2, r * 1.2); }
+      g.fill();
+    }
+    // shelf: found things, or the shape of what can still be found
+    for (let i = 0; i < A.TTYPES.length; i++) {
+      const k = A.TTYPES[i];
+      const f = P.save.found[k];
+      if (P.hops['t' + k] && f && !P.out[k]) continue;
+      const sl = P.slot(i);
+      V.proj(sl.x, sl.y, 0.004);
+      const T = A.treasures[k];
+      const sc = V.ps * dpr / T.s;
+      g.setTransform(sc, 0, 0, sc * 0.8, V.px * dpr, (V.py * dpr - R.tcY));
+      if (f && !P.out[k]) {
+        g.globalAlpha = 0.3; g.drawImage(T.sil, -T.half + 2, -T.half + 3); g.globalAlpha = 1;
+        g.drawImage(f.hh ? T.hh : T.c, -T.half, -T.half);
+        if (f.n > 1) {
+          // found again: little dots under it, one per extra find (up to 3)
+          g.setTransform(dpr, 0, 0, dpr, 0, -R.tcY);
+          g.fillStyle = 'rgba(255,235,170,0.8)';
+          for (let j = 0; j < Math.min(3, f.n - 1); j++) { g.beginPath(); g.arc(V.px + (j - (Math.min(3, f.n - 1) - 1) / 2) * 7, V.py + 0.032 * V.ps, 2.3, 0, Math.PI * 2); g.fill(); }
+        }
+      } else g.drawImage(T.sil, -T.half, -T.half);
+      g.setTransform(dpr, 0, 0, dpr, 0, -R.tcY);
+    }
+    // badges
+    const B = A.badges;
+    for (let i = 0; i < A.BTYPES.length; i++) {
+      const k = A.BTYPES[i];
+      if (P.hops['b' + k] && P.save.badges[k]) continue;
+      const sl = P.bslot(i);
+      V.proj(sl.x, sl.y, 0);
+      const gr = P.save.badges[k];
+      const sc = V.ps / (V.ps) ;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.drawImage(gr ? B.b[k][gr] : B.empty, V.px * dpr - B.half * sc, V.py * dpr - R.tcY - B.half * sc);
+      g.setTransform(dpr, 0, 0, dpr, 0, -R.tcY);
+    }
+    R.tcVer = P.ver;
+  }
+  function drawHops(g) {
+    const dpr = R.dpr;
+    for (const key in P.hops) {
+      const h = P.hops[key], u = Math.sin(Math.min(1, h / 0.6) * Math.PI);
+      if (key[0] === 't') {
+        const k = key.slice(1), i = A.TTYPES.indexOf(k), f = P.save.found[k];
+        if (!f || P.out[k]) continue;
+        const sl = P.slot(i);
+        V.proj(sl.x, sl.y, 0.004 + 0.03 * u);
+        const T = A.treasures[k];
+        const sc = V.ps * dpr / T.s;
+        g.setTransform(sc, 0, 0, sc * (0.8 + 0.1 * u), V.px * dpr, V.py * dpr);
+        g.drawImage(f.hh ? T.hh : T.c, -T.half, -T.half);
+      } else {
+        const k = key.slice(1), i = A.BTYPES.indexOf(k), gr = P.save.badges[k];
+        if (!gr) continue;
+        const sl = P.bslot(i);
+        V.proj(sl.x, sl.y, 0.02 * u);
+        const B = A.badges, sc = 1 + 0.15 * u;
+        g.setTransform(sc, 0, 0, sc, V.px * dpr, V.py * dpr);
+        g.drawImage(B.b[k][gr], -B.half, -B.half);
+      }
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  function drawFlying(g, st) {
+    const dpr = R.dpr;
+    for (const tr of P.tre) {
+      if (tr.st !== 'shelf') continue;
+      const u = Math.min(1, tr.t / 0.75), e = u * u * (3 - 2 * u);
+      const x = tr.x0 + (tr.x1 - tr.x0) * e, y = tr.y0 + (tr.y1 - tr.y0) * e, z = tr.z0 * (1 - e) + 0.004 + 0.12 * Math.sin(u * Math.PI);
+      V.proj(x, y, z);
+      const T = A.treasures[tr.type];
+      drawTreasureAt(g, tr, V.px, V.py, V.ps * dpr / T.s, u > 0.6, 1, Math.sin(u * Math.PI * 2) * 0.4);
+    }
+    if (st.drag) {
+      const d = st.drag, T = A.treasures[d.type];
+      V.unproj(d.x, d.y, 0);
+      V.proj(V.wx, V.wy, 0);
+      const sc = V.ps * dpr / T.s * 1.15;
+      g.setTransform(sc, 0, 0, sc, (d.x + 6) * dpr, (d.y + 8) * dpr);
+      g.globalAlpha = 0.35; g.drawImage(T.sil, -T.half, -T.half); g.globalAlpha = 1;
+      g.setTransform(sc, 0, 0, sc, d.x * dpr, (d.y - 0.03 * V.ps) * dpr);
+      g.drawImage(d.hh ? T.hh : T.c, -T.half, -T.half);
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  function drawParts(g) {
+    const pa = P.parts;
+    if (!pa.n) return;
+    g.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
+    g.fillStyle = 'rgba(16,15,16,0.9)';
+    g.beginPath();
+    for (let i = 0; i < pa.n; i++) {
+      V.proj(pa.x[i], pa.y[i], pa.z[i]);
+      const r = pa.s[i] * V.ps / 900;
+      g.rect(V.px - r, V.py - r, r * 2, r * 2);
+    }
+    g.fill();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  function drawFx(g) {
+    const L = P.fx;
+    if (!L.length) return;
+    g.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
+    for (const f of L) {
+      const u = f.life / f.max, al = Math.sin(u * Math.PI);
+      V.proj(f.x, f.y, f.z);
+      const s = (2.5 + 4 * f.sz) * (0.5 + 0.5 * al) * V.ps / 1100;
+      g.fillStyle = f.col ? 'rgba(255,214,110,' + (0.95 * al).toFixed(3) + ')' : 'rgba(240,244,255,' + (0.9 * al).toFixed(3) + ')';
+      g.beginPath();
+      g.moveTo(V.px, V.py - s); g.lineTo(V.px + s * 0.22, V.py - s * 0.22); g.lineTo(V.px + s, V.py); g.lineTo(V.px + s * 0.22, V.py + s * 0.22);
+      g.lineTo(V.px, V.py + s); g.lineTo(V.px - s * 0.22, V.py + s * 0.22); g.lineTo(V.px - s, V.py); g.lineTo(V.px - s * 0.22, V.py - s * 0.22);
+      g.closePath(); g.fill();
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
   // ---------------- frame ----------------
+  let lastSig = '';
   R.frame = function (dt, t, mg, st) {
     const ctx = R.ctx, dpr = R.dpr, M = st.mag;
     nRec = 0; nHair = 0;
@@ -471,8 +707,11 @@
     updateCrowns(dt, t, mg, st);
     updateGlints(dt, mg, st);
     const overTray = M.y > 0.012 && M.x > 0.02 && M.x < V.W - 0.02 && M.y < V.D;
+    // things in the tray that move this frame
+    let anim = P.lumpMove;
+    for (const tr of P.tre) if (tr.st === 'sink' || tr.st === 'fall' || tr.hop > 0 || ((tr.st === 'sand') && tr.depth < 0.42 && tr.hint > 0)) anim = true;
     // the main layer is redrawn only when something on it changed (a resting sea costs nothing)
-    let dirty = R.force || overTray || nRec > 0 || nHair > 0 || R.gl.n > 0 || R.glWas;
+    let dirty = R.force || overTray || anim || nRec > 0 || nHair > 0 || R.gl.n > 0 || R.glWas;
     const m = S.m, T = S.T, pm = R.pm, pt = R.pt, N = S.N;
     if (!dirty) {
       for (let k = 0; k < N; k++) {
@@ -481,7 +720,7 @@
       }
     }
     R.glWas = R.gl.n > 0;
-    R.force = false;
+    R.force = anim;
     R.stats.sprites = nRec; R.stats.hairs = nHair; R.stats.drawn = dirty;
     if (dirty) {
       pm.set(m); pt.set(T);
@@ -498,29 +737,44 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = R.grain;
       ctx.fillRect(0, 0, R.cw, R.ch);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawSandThings(ctx);
+      drawLumps(ctx, false);
       ctx.restore();
       sortSprites();
     }
     // the magnet is drawn between the spikes behind it and the ones in front of it
-    const tg = R.tctx;
-    tg.setTransform(1, 0, 0, 1, 0, 0);
-    if (topBox) tg.clearRect(topBox[0] - 4, topBox[1] - 4, topBox[2] - topBox[0] + 8, topBox[3] - topBox[1] + 8);
-    else tg.clearRect(0, 0, R.cw, R.ch);
-    topBox = null;
     if (overTray) {
-      drawShadow(ctx, st, null);
+      drawShadow(ctx, st);
       drawHairs(ctx);
       const sp = splitAt(M.y - 0.006);
       drawSprites(ctx, 0, sp);
-      drawMagnet(ctx, st, null);
+      drawMagnet(ctx, st);
       drawSprites(ctx, sp, nRec);
-    } else {
-      if (dirty) { drawHairs(ctx); drawSprites(ctx, 0, nRec); }
-      topBox = [1e9, 1e9, -1e9, -1e9];
-      drawShadow(tg, st, topBox);
-      drawMagnet(tg, st, topBox);
-    }
-    if (dirty) drawGlints(ctx);
+    } else if (dirty) { drawHairs(ctx); drawSprites(ctx, 0, nRec); }
+    if (dirty) { drawLumps(ctx, true); drawGlints(ctx); }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    // ---- top layer: the table (shelf, badges, spilt sand), the magnet when it is off the tray, flying bits ----
+    let flying = !!st.drag || P.hopping || P.parts.n > 0 || P.fx.length > 0;
+    for (const tr of P.tre) if (tr.st === 'shelf' || (!overTray && (tr.st === 'jump'))) flying = true;
+    let sig = '';
+    if (!overTray) sig = M.x.toFixed(4) + M.y.toFixed(4) + M.z.toFixed(4) + M.tilt.toFixed(4) + st.fAng.toFixed(3) + (st.hint > 0.01 ? t.toFixed(3) : '') + P.clump.toFixed(1) + st.clumpGrow;
+    const tv = P.ver !== R.tcVer;
+    if (tv) tableCache();
+    const need = tv || flying || R.topDyn || sig !== lastSig || R.wasOver !== overTray;
+    lastSig = sig; R.wasOver = overTray; R.topDyn = flying;
+    if (need) {
+      const tg = R.tctx;
+      tg.setTransform(1, 0, 0, 1, 0, 0);
+      tg.clearRect(0, 0, R.cw, R.ch);
+      tg.drawImage(R.tc, 0, R.tcY);
+      drawHops(tg);
+      if (!overTray) { drawShadow(tg, st); drawMagnet(tg, st); }
+      drawFlying(tg, st);
+      drawParts(tg);
+      drawFx(tg);
+      tg.setTransform(1, 0, 0, 1, 0, 0);
+    }
   };
 })();

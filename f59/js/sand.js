@@ -102,7 +102,7 @@
     }
     S.rOn = true;
     const NX = S.NX, NY = S.NY, cx = S.cx, cy = S.cy;
-    const L = mg.rangeL, W = mg.rangeW;
+    const L = mg.rangeL, W = mg.rangeW, brk = mg.brk || 0;
     const k = 2 * Math.PI / mg.rangeWave;
     for (let j = 0; j < NY; j++) {
       const y = (j + 0.5) * cy, dy = y - mg.y;
@@ -119,6 +119,8 @@
         let crest = 0.5 + 0.5 * Math.cos(dx * k - t * 0.55);
         crest = 0.3 + 0.7 * crest * crest;   // peaks and saddles
         let f = (L - ax) / 0.1; f = f > 1 ? 1 : f * f * (3 - 2 * f);
+        // a weak result: the range breaks into short pieces
+        if (brk > 0) { const g = 0.5 + 0.5 * Math.sin(dx * 38 + 1.7); f *= 1 - brk * g * g * g; }
         R[kk] = band * crest * f;
       }
     }
@@ -344,6 +346,11 @@
     else S.addDisc(x, y, r, got);
     return peak;
   };
+  S.avg = function (x, y, r) {
+    let a = 0, n = 0;
+    each(x, y, r, (k) => { a += S.m[k]; n++; });
+    return n ? a / n : 1;
+  };
   S.peak = function (x, y, r) {
     let p = 0;
     each(x, y, r, (k) => { if (S.m[k] > p) p = S.m[k]; });
@@ -415,10 +422,11 @@
       return amp * env * Math.sin(a * arms + d * 70);
     }, 0.2);
   };
-  // roughness (how far from flat) around a point
-  S.rough = function (x, y, r) {
+  // roughness (how far from flat) around a point, optionally only in a ring r0..r
+  S.rough = function (x, y, r, r0) {
     let s1 = 0, s2 = 0, n = 0;
-    each(x, y, r, (k) => { const v = S.m[k]; s1 += v; s2 += v * v; n++; });
+    r0 = r0 || 0;
+    each(x, y, r, (k, d) => { if (d < r0) return; const v = S.m[k]; s1 += v; s2 += v * v; n++; });
     if (!n) return 0;
     const mu = s1 / n;
     return Math.sqrt(Math.max(0, s2 / n - mu * mu));
@@ -492,9 +500,9 @@
           if (q > -2.5 && q < 2.5) {
             let pe = 0.5 + 0.5 * Math.cos(Math.atan2(dy, x - mg.x) * fN + fRot);
             pe = pe * pe;
-            const v = fl * Math.exp(-q * q) * (0.25 + 0.75 * pe) * 0.06;
+            const v = fl * Math.exp(-q * q) * (0.08 + 0.92 * pe) * 0.11;
             if (v > tl) tl = v;
-            Tm += 0.04 * fl * pe;
+            Tm += 0.07 * fl * pe;
           }
         }
         tl = Tm * (1 - Math.exp(-tl / Tm));
