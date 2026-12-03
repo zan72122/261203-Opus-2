@@ -32,6 +32,9 @@
     nextStar: 0, perf: { n: 0, sum: 0, max: 0, bakeMs: 0, tableMs: 0 },
   });
   const ptrs = new Map();
+  // 筆の通り道に残る金粉のもや（器座標 [-1,1] を HZ px に）
+  const HZ = 320;
+  let haze = null, hazeG = null, hazeAmt = 0;
 
   // ---------------- レイアウト ----------------
   function layout() {
@@ -61,7 +64,15 @@
   }
 
   // ---------------- 新しい器 ----------------
+  // Safari は不要になったキャンバスのメモリをすぐ返さないので、大きさ0にして解放する
+  function releaseCanvases() {
+    const free = (c) => { if (c) { c.width = 0; c.height = 0; } };
+    if (G.tex) { free(G.tex.canvas); free(G.tex.flat); }
+    for (const p of G.pieces) { free(p.sprite); free(p.spriteIn); free(p.side); free(p.shadow); }
+  }
+
   function newGame(seed, pal) {
+    releaseCanvases();
     G.seed = seed;
     G.pal = pal;
     const t0 = performance.now();
@@ -88,6 +99,9 @@
     G.bloom = 0; G.dim = 0; G.beamA = 0;
     G.zoom = G.zoomTo = 1;
     G.brush.vis = 0; G.brush.on = false;
+    if (!haze) { haze = F.mkCanvas(HZ, HZ); hazeG = haze.getContext('2d'); }
+    hazeG.clearRect(0, 0, HZ, HZ);
+    hazeAmt = 0;
     computeScatter();
     setPhase('intro');
   }
@@ -304,6 +318,28 @@
     }
   }
 
+  // 線から少し外れたタップでも、近くのひびに金を走らせる
+  function tapAssist(x, y) {
+    const lx = (x - G.bc.x) / G.R0, ly = (y - G.bc.y) / G.R0;
+    if (Math.hypot(lx, ly) > 1.15) return;
+    let best = null, bk = 0, bd = 0.5 * 0.5;
+    for (const s of G.strands) {
+      for (let k = 0; k < s.n; k++) {
+        const dx = s.xy[2 * k] - lx, dy = s.xy[2 * k + 1] - ly;
+        const d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = s; bk = k; }
+      }
+    }
+    if (!best || Math.sqrt(bd) < BRUSH_R * 0.9 || best.lit[bk] >= 0) return;
+    const D = dmax();
+    best.lit[bk] = G.t;
+    onIgnite(best, bk, D);
+    spawnFront(best, bk, -1, D);
+    spawnFront(best, bk, 1, D);
+    G.pathsDirty = true;
+    if (G.t - G.lastChime > 0.16) { G.lastChime = G.t; A.ignite(G.coverage); }
+  }
+
   function updateFronts(dt) {
     const now = G.t;
     let any = false;
@@ -413,6 +449,40 @@
         size: 16 + Math.random() * 22, kind: 2, rot: Math.random() * TAU,
       });
     }
+  }
+
+  function stampHaze(x0, y0, x1, y1) {
+    const R0 = G.R0, k = HZ / 2.2;
+    const ax = ((x0 - G.bc.x) / R0 + 1.1) * k, ay = ((y0 - G.bc.y) / R0 + 1.1) * k;
+    const bx = ((x1 - G.bc.x) / R0 + 1.1) * k, by = ((y1 - G.bc.y) / R0 + 1.1) * k;
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (0.04 * k)));
+    const rad = 0.11 * k;
+    for (let i = 0; i < n; i++) {
+      const t = (i + 1) / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+      const g = hazeG.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, 'rgba(236,190,84,0.075)');
+      g.addColorStop(1, 'rgba(236,190,84,0)');
+      hazeG.fillStyle = g;
+      hazeG.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    }
+    hazeAmt = 1;
+  }
+
+  function drawHaze(dt) {
+    if (hazeAmt <= 0) return;
+    // ゆっくり拭き取られる
+    hazeG.globalCompositeOperation = 'destination-out';
+    hazeG.fillStyle = `rgba(0,0,0,${Math.min(1, dt * (G.phase === 'brush' ? 0.45 : 1.6))})`;
+    hazeG.fillRect(0, 0, HZ, HZ);
+    hazeG.globalCompositeOperation = 'source-over';
+    if (G.phase !== 'brush') hazeAmt -= dt * 0.5;
+    const R0 = G.R0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(G.bc.x, G.bc.y, R0 * 0.998, 0, TAU);
+    ctx.clip();
+    ctx.drawImage(haze, G.bc.x - 1.1 * R0, G.bc.y - 1.1 * R0, 2.2 * R0, 2.2 * R0);
+    ctx.restore();
   }
 
   function emitDust(x, y, speed) {
@@ -603,6 +673,7 @@
     const speed = Math.hypot(B.x - ox, B.y - oy);
     if (B.on) {
       emitDust(B.x, B.y, speed);
+      stampHaze(ox, oy, B.x, B.y);
       A.brushLevel(Math.min(1, 0.25 + speed / (R0 * 0.06)));
     } else A.brushLevel(0);
 
@@ -680,6 +751,7 @@
       case 'brush':
         G.demo = null;
         G.brush.x = w.x; G.brush.y = w.y;
+        tapAssist(w.x, w.y);
         break;
       case 'after':
         if (G.pt > 4.5 && replayHit(e.clientX, e.clientY)) {
@@ -701,6 +773,7 @@
     G.lastInput = G.t;
   }
   function onUp(e) {
+    A.unlock(); // iOS は指を離したとき（touchend）でないと音を許可しないことがある
     ptrs.delete(e.pointerId);
     G.lastInput = G.t;
   }
@@ -711,6 +784,7 @@
   cv.addEventListener('pointercancel', onUp);
   cv.addEventListener('lostpointercapture', onUp);
   document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('touchend', () => A.unlock(), { passive: true });
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('visibilitychange', () => { if (document.hidden) A.suspend(); });
@@ -801,9 +875,9 @@
       if (!p) continue;
       const w = WC[c];
       ctx.strokeStyle = 'rgba(20,6,2,0.45)'; ctx.lineWidth = w * 1.15; st(p, w * 0.12, w * 0.18);
-      ctx.strokeStyle = '#561a0c'; ctx.lineWidth = w; ctx.stroke(p);
-      ctx.strokeStyle = '#86301a'; ctx.lineWidth = w * 0.55; st(p, -w * 0.1, -w * 0.12);
-      ctx.strokeStyle = 'rgba(255,196,170,0.38)'; ctx.lineWidth = w * 0.18; st(p, -w * 0.24, -w * 0.28);
+      ctx.strokeStyle = '#3f1c10'; ctx.lineWidth = w; ctx.stroke(p);
+      ctx.strokeStyle = '#6a3320'; ctx.lineWidth = w * 0.55; st(p, -w * 0.1, -w * 0.12);
+      ctx.strokeStyle = 'rgba(255,210,180,0.32)'; ctx.lineWidth = w * 0.18; st(p, -w * 0.24, -w * 0.28);
     }
 
     // 金
@@ -825,13 +899,14 @@
     if (anyGold) {
       ctx.globalCompositeOperation = 'lighter';
       // にじむ光
-      if (G.bloom > 0.01) {
+      const bl = G.bloom * F.PALETTES[G.pal].bloom;
+      if (bl > 0.01) {
         for (let c = 0; c < 4; c++) {
           const p = P[c][2];
           if (!p) continue;
           const w = WC[c];
-          ctx.strokeStyle = `rgba(255,190,80,${0.05 * G.bloom})`; ctx.lineWidth = w * 4.5; ctx.stroke(p);
-          ctx.strokeStyle = `rgba(255,214,130,${0.08 * G.bloom})`; ctx.lineWidth = w * 2.2; ctx.stroke(p);
+          ctx.strokeStyle = `rgba(255,190,80,${0.05 * bl})`; ctx.lineWidth = w * 4.5; ctx.stroke(p);
+          ctx.strokeStyle = `rgba(255,214,130,${0.08 * bl})`; ctx.lineWidth = w * 2.2; ctx.stroke(p);
         }
       }
       // 向きによるきらめき（光の方向に直交する所が光る）
@@ -949,7 +1024,7 @@
     const ga = ch.lit >= 0 && ch.lit <= now ? Math.min(1, (now - ch.lit) / 0.4) : 0;
     if (!lac && ga <= 0) return;
     const c = ch.center;
-    ctx.fillStyle = '#4e170b';
+    ctx.fillStyle = '#3f1a0e';
     ctx.fill(ch.path);
     let g = ctx.createRadialGradient(c[0] - 0.02, c[1] - 0.025, 0, c[0], c[1], 0.12);
     g.addColorStop(0, 'rgba(255,170,140,0.4)');
@@ -1356,6 +1431,7 @@
       } else {
         drawBowlShadow(1);
         drawBowl();
+        drawHaze(G.frameDt || 0.016);
         drawBeam(true);
         drawLines();
         if (G.phase === 'flash') {
@@ -1406,6 +1482,7 @@
     if (!(dt > 0)) dt = 1 / 60;
     if (dt > 0.05) dt = 0.05;
     const t0 = performance.now();
+    G.frameDt = dt;
     update(dt);
     render();
     const el = performance.now() - t0;

@@ -17,15 +17,15 @@
   F.PALETTES = [
     { // 瑠璃釉
       deep: [20, 46, 94], mid: [36, 86, 134], thin: [96, 150, 162], rim: [128, 82, 52], speck: [22, 16, 12],
-      streak: 0.05, speckAmt: 0.7, rimAmt: 0.85, gloss: 1.0,
+      streak: 0.05, speckN: 150, speckA: 0.75, rimAmt: 0.85, gloss: 1.0, amb: 1.0, bloom: 1.0,
     },
     { // 志野（白）
       deep: [236, 229, 216], mid: [228, 214, 194], thin: [214, 150, 104], rim: [194, 108, 64], speck: [96, 60, 42],
-      streak: 0.05, speckAmt: 0.9, rimAmt: 0.9, gloss: 0.8,
+      streak: 0.05, speckN: 170, speckA: 0.6, rimAmt: 0.9, gloss: 0.8, amb: 1.35, bloom: 0.35,
     },
     { // 天目（黒に禾目）
       deep: [20, 14, 11], mid: [40, 27, 19], thin: [128, 78, 40], rim: [100, 60, 32], speck: [150, 104, 56],
-      streak: 0.38, speckAmt: 0.3, rimAmt: 0.8, gloss: 1.1,
+      streak: 0.38, speckN: 70, speckA: 0.45, rimAmt: 0.8, gloss: 1.1, amb: 1.0, bloom: 1.1,
     },
   ];
 
@@ -113,7 +113,6 @@
     const mr = pal.mid[0], mg = pal.mid[1], mb = pal.mid[2];
     const tr = pal.thin[0], tg = pal.thin[1], tb = pal.thin[2];
     const Rr = pal.rim[0], Rg = pal.rim[1], Rb = pal.rim[2];
-    const sr = pal.speck[0], sg = pal.speck[1], sb = pal.speck[2];
     const sm = F.smooth;
     const lim2 = (1 + 2 * inv) * (1 + 2 * inv);
     const ringPh = N.n2(3.3, 7.1) * 6;
@@ -192,12 +191,6 @@
         // 口縁の土見せ（釉が切れて褐色に）
         const rimK = sm(0.95, 0.995, r + (N.n2(dx * 24 + 1, dy * 24 + 2) - 0.5) * 0.035) * pal.rimAmt;
         cr += (Rr - cr) * rimK; cg += (Rg - cg) * rimK; cb += (Rb - cb) * rimK;
-        // 鉄点
-        const sp = N.n2(u * 70 + 3.1, v * 70 + 9.2);
-        if (sp > 0.87) {
-          const k = Math.min(1, (sp - 0.87) * 10) * pal.speckAmt;
-          cr += (sr - cr) * k; cg += (sg - cg) * k; cb += (sb - cb) * k;
-        }
 
         // 陰影
         const hh = h > 0 ? h / Htop : 0;
@@ -205,7 +198,7 @@
         let ndl = nx * Lx + ny * Ly + nz * Lz;
         ndl = ndl > 0 ? ndl : 0;
         const dif = 0.9 * ndl * (0.72 + 0.28 * ao);
-        const amb = 0.33 * ao;
+        const amb = 0.33 * ao * pal.amb;
         const shs = 0.32 + 0.68 * sh;
         const litS = amb + dif * shs;
         const litF = amb * 1.12 + dif;
@@ -262,9 +255,23 @@
     cut.closePath();
     const inner = new Path2D();
     geo.chip.inner.forEach((p, i) => (i ? inner.lineTo(p[0], p[1]) : inner.moveTo(p[0], p[1])));
+    // 鉄点・ピンホール（丸い小さな点）
+    const rs = F.mulberry(seed * 7 + 3);
+    const dots = [];
+    for (let i = 0; i < pal.speckN; i++) {
+      const rr = Math.sqrt(rs()) * 0.985, a = rs() * TAU;
+      dots.push([Math.cos(a) * rr, Math.sin(a) * rr, (0.45 + rs() * rs() * 1.6) * inv * (S / 1024), 0.3 + 0.7 * rs()]);
+    }
+    const sc = pal.speck;
     for (const gg of [g, gF]) {
       gg.save();
       gg.setTransform(Rp, 0, 0, Rp, c, c);
+      for (const dt of dots) {
+        gg.fillStyle = `rgba(${sc[0]},${sc[1]},${sc[2]},${dt[3] * pal.speckA})`;
+        gg.beginPath();
+        gg.arc(dt[0], dt[1], dt[2] * 1.2, 0, TAU);
+        gg.fill();
+      }
       gg.lineCap = 'round';
       gg.lineJoin = 'round';
       for (const p of hair) {
