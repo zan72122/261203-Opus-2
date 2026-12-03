@@ -1,0 +1,509 @@
+// f54 藍染め — 進行・入力・描画ループ
+'use strict';
+(function (F) {
+  const WS = F.Workshop, YD = F.Yard, A = F.Audio;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const NX = 19, NY = 22;
+  const DIP_CAP = [1.0, 0.72, 0.58];
+  const MAX_DIPS = 3;
+
+  let W = 0, H = 0, dpr = 1, maxPix = 3.4e6;
+  let gW = null, gY = null;
+  const asset = {};
+  let liq = null, yst = null;
+  const cloth = new F.Cloth(NX, NY, 3);
+
+  // 進行
+  let scene = 'shop';
+  let state = 'intro', st = 0; // st = その状態での経過時間
+  let idle = 0, dips = 0, rodK = 0, rodBob = 0, excess = 0, time = 0;
+  let fadeA = 1, fadeCol = '0,0,0';
+  let lastSub = 0, entrySplash = false, rippleAcc = 0, popAcc = 0, dripAcc = 0, ambAcc = 3;
+  let wantRaise = false, bloomed = false, restartA = 0, restartBtn = null, yardT = 0, birdT = 4;
+  const pushers = [];
+
+  // ---------------------------------------------------------------- 画面
+  function resize() {
+    const nw = window.innerWidth, nh = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (nw * nh * dpr * dpr > maxPix) dpr = Math.sqrt(maxPix / (nw * nh));
+    canvas.width = Math.round(nw * dpr); canvas.height = Math.round(nh * dpr);
+    canvas.style.width = nw + 'px'; canvas.style.height = nh + 'px';
+    const oldW = gW, oldY = gY;
+    W = nw; H = nh;
+    gW = WS.layout(W, H); gY = YD.layout(W, H);
+    asset.shopBuilt = false; asset.yardBuilt = false;
+    if (scene === 'shop') buildShop(); else buildYard();
+    if (oldW && scene === 'shop') {
+      cloth.rescale(gW.R / oldW.R, 0, rodYNow(), 0);
+      if (liq) liq = WS.makeLiquidState(gW);
+    } else if (oldY && scene === 'yard') {
+      cloth.rescale(gY.cw / oldY.cw, 0, 0, 0);
+      yst = YD.makeState(gY);
+    }
+  }
+
+  function buildShop() {
+    if (asset.shopBuilt) return;
+    asset.bgW = WS.buildBackground(gW, dpr);
+    asset.front = WS.buildFrontLip(gW, dpr);
+    asset.liq = WS.buildLiquid(gW, Math.min(dpr, 1.5));
+    if (!asset.bubble) { asset.bubble = WS.buildBubbleSprite(); asset.foamBase = WS.buildFoamBase(); }
+    if (!asset.dust) asset.dust = WS.buildDustSprite();
+    asset.grain = buildGrain();
+    asset.shopBuilt = true;
+    if (!liq) liq = WS.makeLiquidState(gW);
+  }
+  function buildYard() {
+    if (asset.yardBuilt) return;
+    asset.bgY = YD.buildBackground(gY, dpr);
+    asset.grain = buildGrain();
+    asset.yardBuilt = true;
+    if (!yst) yst = YD.makeState(gY);
+  }
+  function freeShop() { if (asset.bgW) { asset.bgW.width = 1; asset.bgW = null; } if (asset.front) { asset.front.width = 1; asset.front = null; } asset.shopBuilt = false; }
+  function freeYard() { if (asset.bgY) { asset.bgY.width = 1; asset.bgY = null; } asset.yardBuilt = false; }
+
+  // 木綿の地合い（ごく弱い糸むら：ところどころ太い糸、細かなざらつき）
+  function buildGrain() {
+    const S = 128, c = F.canvas(S, S), x = c.getContext('2d'), rnd = F.rng(5);
+    x.clearRect(0, 0, S, S);
+    for (let i = 0; i < 1400; i++) { x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)'; x.fillRect(rnd() * S, rnd() * S, 1, 1); }
+    for (let i = 0; i < 46; i++) {
+      const y = rnd() * S, x0 = rnd() * S, l = 8 + rnd() * 40;
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+      x.fillRect(x0, y, l, 0.7); if (x0 + l > S) x.fillRect(x0 - S, y, l, 0.7);
+    }
+    for (let i = 0; i < 40; i++) {
+      const xx = rnd() * S, y0 = rnd() * S, l = 8 + rnd() * 40;
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+      x.fillRect(xx, y0, 0.7, l); if (y0 + l > S) x.fillRect(xx, y0 - S, 0.7, l);
+    }
+    return ctx.createPattern(c, 'repeat');
+  }
+
+  // ---------------------------------------------------------------- 竿
+  function rodYNow() { return F.lerp(gW.rodUp, gW.rodDown, rodK) + rodBob; }
+
+  function startShop() {
+    scene = 'shop';
+    freeYard();
+    buildShop();
+    liq = WS.makeLiquidState(gW);
+    cloth.whiten();
+    dips = 0; rodK = 0; rodBob = 0; excess = 0;
+    cloth.hang(0, rodYNow(), 0, gW.clothW, gW.clothH);
+    for (let i = 0; i < 60; i++) cloth.step(1 / 120, shopEnv(0));
+    setState('intro');
+    fadeA = 1; fadeCol = '0,0,0';
+  }
+
+  function startYard() {
+    scene = 'yard';
+    freeShop();
+    buildYard();
+    yst = YD.makeState(gY);
+    cloth.hang(0, 0, 0, gY.cw, gY.ch);
+    for (let i = 0; i < 160; i++) { YD.update(yst, gY, 1 / 120); cloth.computeNormals(); cloth.step(1 / 120, yardEnv()); }
+    setState('yard');
+    yardT = 0; restartA = 0;
+    A.windStart();
+  }
+
+  function setState(s) { state = s; st = 0; idle = 0; }
+
+  // ---------------------------------------------------------------- 物理の環境
+  const liqBox = { y: 0, x: 0, z: 0, r: 0, fx: 0, fz: 0 };
+  function shopEnv(t) {
+    const R = gW.R;
+    liqBox.y = gW.surfY; liqBox.r = gW.R; liqBox.fx = Math.sin(t * 1.7) * R * 0.3; liqBox.fz = Math.cos(t * 1.3) * R * 0.3;
+    return {
+      g: 12 * gW.clothH, damp: 0.994, aero: 1.6, drag: 0.05,
+      wx: Math.sin(t * 0.37) * R * 0.08, wy: 0, wz: Math.sin(t * 0.23 + 1) * R * 0.1,
+      liq: liqBox, iters: 8,
+    };
+  }
+  const WF = [0, 0, 0];
+  function yardEnv() {
+    const t = yst.t, w = yst.wind, ch = gY.ch;
+    return {
+      g: 12 * ch, damp: 0.996, aero: 2.2, drag: 0.04,
+      wx: w * ch * 1.1, wy: -w * ch * 0.05, wz: w * ch * 0.7,
+      windField: (x, y, z) => {
+        const a = w * ch * 0.9;
+        WF[0] = (F.noise2(x / ch * 1.5 + t * 1.3, y / ch * 1.5) - 0.5) * a;
+        WF[1] = (F.noise2(x / ch * 1.5 + 9, y / ch * 1.5 - t * 1.1) - 0.5) * a * 0.4;
+        WF[2] = (F.noise2(x / ch * 1.2 - t * 1.6, y / ch * 1.2 + 4) - 0.5) * a * 1.6;
+        return WF;
+      },
+      liq: null, iters: 8,
+    };
+  }
+
+  // ---------------------------------------------------------------- 入力
+  let ptr = null;
+  function toLocal(e) { return [e.clientX, e.clientY]; }
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    A.init();
+    const [x, y] = toLocal(e);
+    ptr = { id: e.pointerId, x, y, x0: x, y0: y, t: 0 };
+    try { canvas.setPointerCapture(e.pointerId); } catch (er) { }
+    onTap(x, y);
+  }, { passive: false });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!ptr || e.pointerId !== ptr.id) return;
+    e.preventDefault();
+    const [x, y] = toLocal(e);
+    const dx = x - ptr.x, dy = y - ptr.y;
+    ptr.x = x; ptr.y = y;
+    onDrag(x, y, dx, dy);
+  }, { passive: false });
+  const up = (e) => { if (ptr && e.pointerId === ptr.id) ptr = null; };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('dblclick', (e) => e.preventDefault());
+
+  function clothCenter() {
+    const b = cloth.bounds();
+    return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b];
+  }
+
+  function puff(x, y, s) {
+    const R = scene === 'shop' ? gW.R : gY.cw * 0.8;
+    const hit = cloth.push(x, y, 0, 0, R * 0.5, 1, R * 0.10 * s);
+    if (!hit) {
+      // 布から離れたところを触っても、布にそよ風が届く
+      const [cx, cy] = clothCenter();
+      const dir = x < cx ? 1 : -1;
+      cloth.push(cx, cy, dir * R * 0.04 * s, 0, R * 1.2, 0.8, R * 0.05 * s);
+    }
+  }
+
+  function onTap(x, y) {
+    idle = 0;
+    if (scene === 'shop') {
+      if (state === 'ready' || state === 'intro') { if (state === 'intro' && st < 0.5) return; beginLower(); }
+      else if (state === 'soak' || (state === 'lower' && st > 0.4)) { wantRaise = true; }
+      else if (state === 'air' || state === 'raise') { puff(x, y, 1); }
+      else if (state === 'done') {
+        if (dips < MAX_DIPS && st > 1.0) beginLower(); else puff(x, y, 1);
+      }
+    } else if (state === 'yard') {
+      if (restartBtn && restartA > 0.6 && Math.hypot(x - restartBtn.x, y - restartBtn.y) < restartBtn.r * 1.5) {
+        setState('toShop'); return;
+      }
+      yst.gust = Math.min(2.2, yst.gust + 0.9);
+      const [cx] = clothCenter();
+      puff(x, y, x < cx ? 1.4 : 1.0);
+    }
+  }
+
+  function onDrag(x, y, dx, dy) {
+    idle = 0;
+    const R = scene === 'shop' ? gW.R : gY.cw * 0.8;
+    const k = 0.55;
+    cloth.push(x, y, dx * k, dy * k, R * 0.4, 1, Math.hypot(dx, dy) * 0.25);
+    if (scene === 'yard') yst.gust = Math.min(2.2, yst.gust + Math.hypot(dx, dy) / (R * 4));
+  }
+
+  function beginLower() {
+    cloth.beginDip();
+    wantRaise = false;
+    setState('lower');
+    entrySplash = false;
+    bloomed = false;
+  }
+  function beginRaise() {
+    setState('raise');
+    excess = 1;
+    A.pour(2.6);
+  }
+
+  // ---------------------------------------------------------------- 更新
+  function update(dt) {
+    time += dt; st += dt; idle += dt;
+    if (scene === 'shop') updateShop(dt); else updateYard(dt);
+    // 画面のフェード
+    const fadeOut = (state === 'toYard' || state === 'toShop');
+    const target = fadeOut ? 1 : 0;
+    const sp = fadeOut ? 0.8 : (state === 'intro' ? 0.9 : 0.7);
+    fadeA += Math.sign(target - fadeA) * Math.min(Math.abs(target - fadeA), dt * sp);
+    if (state === 'toYard' && fadeA >= 0.999) startYard();
+    if (state === 'toShop' && fadeA >= 0.999) { A.windStop(); startShop(); }
+  }
+
+  function updateShop(dt) {
+    const R = gW.R;
+    // 進行
+    switch (state) {
+      case 'intro': if (st > 1.2) setState('ready'); break;
+      case 'ready': rodK = 0; if (idle > 14) beginLower(); break;
+      case 'lower': {
+        rodK = F.easeInOut(st / 1.7);
+        if (st >= 1.7) { rodK = 1; setState('soak'); }
+        break;
+      }
+      case 'soak': rodK = 1; if (st > 6 || (wantRaise && st > 1.2)) beginRaise(); break;
+      case 'raise': {
+        rodK = 1 - F.easeInOut(st / 2.1);
+        if (st >= 2.1) { rodK = 0; dips++; setState('air'); }
+        break;
+      }
+      case 'air': {
+        const ml = cloth.meanL();
+        if (!bloomed && st > 0.3) { bloomed = true; A.bloom(dips - 1); }
+        if (st > 5 && ml < 0.035) setState('done');
+        break;
+      }
+      case 'done':
+        if (dips >= MAX_DIPS && st > 3.5) setState('toYard');
+        else if (idle > 11) setState('toYard');
+        break;
+    }
+    // 竿の小さな揺れ（染め手が液の中で布を動かす）
+    const bobT = state === 'soak' ? Math.min(1, st) : 0;
+    rodBob = bobT * (Math.sin(time * 2.2) * 0.05 + Math.sin(time * 3.7) * 0.02) * R;
+    cloth.ax = Math.sin(time * 1.6) * R * 0.05 * bobT;
+    cloth.ay = rodYNow();
+    cloth.az = 0;
+
+    // 布の物理
+    const steps = Math.min(4, Math.max(1, Math.round(dt * 120)));
+    const env = shopEnv(time);
+    for (let i = 0; i < steps; i++) { cloth.computeNormals(); cloth.step(dt / steps, env); }
+    const cap = DIP_CAP[Math.min(dips, DIP_CAP.length - 1)];
+    cloth.updateDye(dt, { dipCap: cap, ox: 0.30, dry: 0.004 });
+
+    // 液面との出入り
+    let subN = 0;
+    for (let i = 0; i < cloth.n; i++) subN += cloth.sub[i];
+    pushers.length = 0;
+    const nx = cloth.nx, p = cloth.p;
+    const crossings = [];
+    for (let i = 0; i < nx; i += 2) {
+      for (let j = 0; j < cloth.ny - 1; j++) {
+        const a = (j * nx + i) * 3, b = ((j + 1) * nx + i) * 3;
+        if ((p[a + 1] - gW.surfY) * (p[b + 1] - gW.surfY) <= 0) { crossings.push([p[a], p[a + 2]]); break; }
+      }
+    }
+    for (const c of crossings) pushers.push({ x: c[0], z: c[1], r: R * 0.2, s: R * 7 });
+    if (rodYNow() > gW.surfY) {
+      for (const sx of [-0.72, 0.72]) pushers.push({ x: cloth.ax + sx * gW.rodHalf, z: 0, r: R * 0.14, s: R * 5 });
+    }
+    const dSub = subN - lastSub;
+    if (dSub > 0 && !entrySplash) {
+      entrySplash = true; A.splash(1);
+      liq.disturb = 1;
+      for (let k = 0; k < 7; k++) {
+        const x = (k / 6 - 0.5) * gW.clothW * 0.9;
+        WS.addRipple(liq, x, (Math.random() - 0.5) * R * 0.05, 1.2, R * (0.5 + Math.random() * 0.3), 2.0);
+        for (let m = 0; m < 3; m++) liq.splash.push({ x, y: gW.surfY, z: 0, vx: (Math.random() - 0.5) * R * 0.6, vy: -R * (0.8 + Math.random() * 1.2), vz: -Math.random() * R * 0.4, r: R * (0.006 + Math.random() * 0.006), age: 0 });
+      }
+    }
+    if (state === 'raise' && rodYNow() < gW.surfY && st < 0.9 && dSub < 0) {
+      // 竿が出た瞬間
+    }
+    lastSub = subN;
+    // 布が出入りしている間は波紋
+    rippleAcc += dt;
+    const moving = state === 'lower' || state === 'raise' || state === 'soak';
+    if (moving && crossings.length && rippleAcc > (state === 'soak' ? 0.35 : 0.1)) {
+      rippleAcc = 0;
+      const c = crossings[(Math.random() * crossings.length) | 0];
+      WS.addRipple(liq, c[0], c[1], state === 'soak' ? 0.45 : 0.8, R * 0.45, 1.6);
+    }
+    // 布から抜ける空気の泡
+    popAcc += dt;
+    if (state === 'soak' || (state === 'lower' && subN > 0)) {
+      const rate = state === 'soak' ? Math.max(0.12, 0.05 + st * 0.06) : 0.05;
+      if (popAcc > rate) {
+        popAcc = 0;
+        WS.addPop(liq, cloth.ax + (Math.random() - 0.5) * gW.clothW, (Math.random() - 0.5) * R * 0.3, R * (0.008 + Math.random() * 0.02));
+        if (Math.random() < 0.25) A.blub();
+      }
+    }
+    // 甕の発酵の泡（ときどき）
+    ambAcc -= dt;
+    if (ambAcc < 0) {
+      ambAcc = 2.5 + Math.random() * 4;
+      const a = Math.random() * 6.28, d = Math.random() * R * 0.7;
+      WS.addPop(liq, Math.cos(a) * d, Math.sin(a) * d, R * 0.012);
+    }
+    liq.disturb *= Math.exp(-dt * 0.6);
+
+    // しずく
+    excess *= Math.exp(-dt / 3.2);
+    if (state === 'raise' || state === 'air' || state === 'done') {
+      const rate = excess * 26 + (cloth.W[cloth.n - 1] > 0.5 ? 0.9 : 0);
+      dripAcc += dt * rate;
+      while (dripAcc > 1) {
+        dripAcc -= 1;
+        const i = (cloth.ny - 1) * nx + ((Math.random() * nx) | 0);
+        const k = i * 3;
+        if (p[k + 1] < gW.surfY - 0.02 * R && cloth.W[i] > 0.3) {
+          WS.addDrop(liq, p[k], p[k + 1] + R * 0.01, p[k + 2], R * 0.2, R * (0.007 + Math.random() * 0.009 + excess * 0.008));
+        }
+      }
+    }
+    WS.update(liq, gW, dt, pushers, { onDrip: (x, z, s) => A.drip(s) });
+  }
+
+  function updateYard(dt) {
+    YD.update(yst, gY, dt);
+    yardT += dt;
+    const steps = Math.min(4, Math.max(1, Math.round(dt * 120)));
+    const env = yardEnv();
+    for (let i = 0; i < steps; i++) { cloth.computeNormals(); cloth.step(dt / steps, env); }
+    cloth.updateDye(dt, { dipCap: 0, ox: 0.5, dry: 0.045 });
+    A.windSet(Math.min(1, yst.wind / 1.6));
+    birdT -= dt;
+    if (birdT < 0) { birdT = 5 + Math.random() * 9; A.bird(); }
+    if (state === 'yard' && yardT > 10) restartA = Math.min(1, restartA + dt * 0.6);
+  }
+
+  // ---------------------------------------------------------------- 描画
+  const LIGHT_SHOP = norm([-0.55, -0.62, -0.56]);
+  const LIGHT_YARD = norm([-0.5, -0.62, -0.6]);
+  function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
+  const clipBox = { y: 0, x: 0, z: 0, r: 0, wob: null };
+
+  function topColor() {
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < cloth.nx; i++) { r += cloth.cr[i]; g += cloth.cg[i]; b += cloth.cb[i]; }
+    const k = 255 / cloth.nx * 0.92;
+    return F.rgb(Math.min(255, r * k), Math.min(255, g * k), Math.min(255, b * k));
+  }
+
+  function drawClothGrain(view) {
+    if (!asset.grain) return;
+    ctx.save();
+    ctx.beginPath();
+    cloth.outline(ctx);
+    ctx.clip();
+    const b = cloth.bounds();
+    if (view.clip) {
+      // 液面より上だけ
+      const P = [0, 0, 0]; gW.proj(0, gW.surfY, 0, P);
+      ctx.beginPath(); ctx.rect(0, 0, W, P[1] - gW.R * 0.02); ctx.clip();
+      if (b[1] > P[1]) { ctx.restore(); return; }
+    }
+    const ox = cloth.sx[0], oy = cloth.sy[0];
+    ctx.translate(ox, oy);
+    ctx.fillStyle = asset.grain;
+    ctx.globalAlpha = 0.8;
+    ctx.fillRect(b[0] - ox, b[1] - oy, b[2] - b[0], b[3] - b[1]);
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (scene === 'shop') renderShop(); else renderYard();
+    if (fadeA > 0.002) {
+      ctx.fillStyle = 'rgba(' + fadeCol + ',' + fadeA.toFixed(3) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function renderShop() {
+    const g = gW, R = g.R;
+    ctx.drawImage(asset.bgW, 0, 0, W, H);
+    WS.drawLiquid(ctx, g, liq, asset.liq, asset.bubble, asset.foamBase);
+    clipBox.y = g.surfY; clipBox.r = R; clipBox.wob = (x, z) => Math.sin(x / R * 9 + time * 3) * R * 0.004;
+    const view = {
+      cx: g.cx, cy: g.cy, sin: g.sin, cos: g.cos, F: g.F, L: LIGHT_SHOP,
+      amb: 0.40, dif: 0.74, spec: 0.45, trans: 0.18, tint: [1.0, 0.95, 0.86],
+      clip: clipBox, seam: 1.1,
+    };
+    cloth.prepare(view);
+    cloth.draw(ctx, view);
+    if (cloth.drawn > 0) drawClothGrain(view);
+    WS.drawFrontLip(ctx, g, asset.front);
+    WS.drawRod(ctx, g, rodYNow(), cloth.ax, cloth.drawn > 0 ? topColor() : null);
+    WS.drawDrops(ctx, g, liq);
+    WS.drawDust(ctx, g, liq, asset.dust);
+    drawHint();
+  }
+
+  function drawHint() {
+    let show = false, x = 0, y = 0;
+    if (state === 'ready' && idle > 2.2) { const c = clothCenter(); x = c[0]; y = c[1]; show = true; }
+    else if (state === 'done' && dips < MAX_DIPS && st > 2.5 && idle > 2.5) { const c = clothCenter(); x = c[0]; y = c[1]; show = true; }
+    else if (state === 'soak' && st > 2.6) { const P = [0, 0, 0]; gW.proj(0, gW.surfY, 0, P); x = P[0]; y = P[1] - gW.R * 0.3; show = true; }
+    if (!show) return;
+    const R = gW.R;
+    for (let k = 0; k < 2; k++) {
+      const ph = ((time * 0.65 + k * 0.5) % 1);
+      const r = R * (0.06 + ph * 0.22), a = 0.42 * (1 - ph) * Math.min(1, (idle - 2.2) * 1.5 + (state === 'soak' ? 1 : 0));
+      if (a <= 0) continue;
+      ctx.strokeStyle = 'rgba(255,250,235,' + a.toFixed(3) + ')';
+      ctx.lineWidth = Math.max(2, R * 0.012);
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.stroke();
+    }
+    const a2 = 0.28 * (0.6 + 0.4 * Math.sin(time * 4));
+    ctx.fillStyle = 'rgba(255,250,235,' + a2.toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(x, y, R * 0.04, 0, 6.283); ctx.fill();
+  }
+
+  function renderYard() {
+    const g = gY;
+    ctx.drawImage(asset.bgY, 0, 0, W, H);
+    YD.drawSky(ctx, g, yst);
+    YD.drawShadow(ctx, g, cloth, 1);
+    const view = {
+      cx: g.cx, cy: g.poleY, sin: 0, cos: 1, F: g.F, L: LIGHT_YARD,
+      amb: 0.52, dif: 0.62, spec: 0.35, trans: 0.35, tint: [1.0, 0.98, 0.95],
+      clip: null, seam: 1.1,
+    };
+    cloth.prepare(view);
+    cloth.draw(ctx, view);
+    drawClothGrain(view);
+    YD.drawPole(ctx, g, topColor());
+    YD.drawGrass(ctx, g, yst);
+    restartBtn = YD.drawRestart(ctx, g, restartA, Math.sin(time * 3));
+  }
+
+  // ---------------------------------------------------------------- ループ
+  let last = 0, perfAcc = 0, perfN = 0, perfSlow = 0, running = true;
+  function frame(ts) {
+    if (!running) return;
+    const dt = last ? Math.min(0.05, (ts - last) / 1000) : 1 / 60;
+    last = ts;
+    const t0 = performance.now();
+    update(dt);
+    render();
+    const cost = performance.now() - t0;
+    // 重いときは解像度を下げる
+    perfAcc += dt; perfN++;
+    if (perfAcc > 3) {
+      const fps = perfN / perfAcc;
+      if (fps < 40 && maxPix > 1.6e6) { perfSlow++; if (perfSlow >= 2) { maxPix *= 0.7; resize(); perfSlow = 0; } }
+      else perfSlow = 0;
+      F.stats = { fps, cost, dpr, pix: canvas.width * canvas.height, quads: cloth.drawn };
+      perfAcc = 0; perfN = 0;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { running = false; if (A.ctx) A.ctx.suspend(); }
+    else { if (!running) { running = true; last = 0; requestAnimationFrame(frame); } if (A.ctx) A.ctx.resume(); }
+  });
+  let rt = 0;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 120); });
+
+  resize();
+  startShop();
+  requestAnimationFrame(frame);
+
+  // 確認用
+  F.debug = {
+    get state() { return state; }, get scene() { return scene; }, get dips() { return dips; },
+    meanL: () => cloth.meanL(), meanI: () => cloth.meanI(),
+    tap: (x, y) => onTap(x == null ? W / 2 : x, y == null ? H / 2 : y),
+  };
+})(window.F54);
