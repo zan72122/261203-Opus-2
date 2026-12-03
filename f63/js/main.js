@@ -21,7 +21,7 @@
 
   const N = BOOK.boards.length;
   const APP = {
-    last: 0, anim: null, drag: null, press: null, idle: 0, everOpened: false, fade: 1,
+    last: 0, anim: null, drag: null, press: null, queue: null, idle: 0, everOpened: false, fade: 1,
     frClosed: null, frOpen: null, frameNo: 0, dts: [], kLock: Q.has('k'), statsT: 0,
     noDrift: Q.has('static'), noAuto: Q.has('noauto'), cool: 0, forceBusy: Q.has('busy'),
     stats: { fps: 0, ms: 0, k: 1, w: 0, h: 0 },
@@ -93,7 +93,12 @@
     return 0.1 * smooth(0, 0.22, u) + 0.9 * easeInOut(smooth(0.1, 1, u));
   }
   function startTurn(dir) {
-    if (APP.anim || APP.drag || APP.cool > 0) return false;
+    if (APP.anim || APP.drag || APP.cool > 0) {
+      // 動きの後半やひと休み中のタップは1回だけ覚えておき、終わりしだい実行する（押したのに動かない、を減らす）
+      if (!APP.drag && (APP.cool > 0 || APP.anim.t > APP.anim.dur * 0.5)) APP.queue = { dir, t: performance.now() };
+      return false;
+    }
+    APP.queue = null;
     const s = BOOK.split;
     let mv, target;
     if (dir > 0) {
@@ -135,6 +140,8 @@
   function evPos(e) { return [e.clientX * R.dpr * R.k, e.clientY * R.dpr * R.k]; }
   cv.addEventListener('pointerdown', e => {
     e.preventDefault(); auInit();
+    // ページを指で動かしている最中は、ほかの指（手のひら等）を無視する
+    if (APP.drag && APP.press && APP.press.id !== e.pointerId) return;
     try { cv.setPointerCapture(e.pointerId); } catch (_) { }
     const p = evPos(e);
     APP.press = { x: p[0], y: p[1], t: performance.now(), id: e.pointerId, hist: [[p[0], performance.now()]] };
@@ -154,7 +161,7 @@
         if (dir > 0 && s <= N - 2) mv = { from: s, to: s, phi: BOOK.peek || 0 };
         if (dir < 0 && s >= 1) mv = { from: s - 1, to: s - 1, phi: 180 };
         if (mv) {
-          BOOK.peek = 0; BOOK.mv = mv;
+          BOOK.peek = 0; BOOK.mv = mv; APP.queue = null;
           APP.drag = { dir, phi0: mv.phi, x0: p[0], wpx: pageWidthPx() * 1.7, whoosh: false };
           if (dir > 0 || s >= 1) APP.everOpened = true;
         }
@@ -189,7 +196,8 @@
     // タップ＝つぎへ
     startTurn(+1);
   }
-  cv.addEventListener('pointerup', endPress);
+  // iOS ではタッチの「指を離した」ときに音を解禁できる
+  cv.addEventListener('pointerup', e => { auInit(); endPress(e); });
   cv.addEventListener('pointercancel', e => { if (APP.press && APP.press.id === e.pointerId) { if (APP.drag) endPress(e); else APP.press = null; } });
   ['touchstart', 'touchmove', 'gesturestart', 'dblclick', 'contextmenu'].forEach(n => document.addEventListener(n, e => e.preventDefault(), { passive: false }));
   window.addEventListener('keydown', e => {
@@ -276,6 +284,10 @@
     if (APP.cool > 0) APP.cool -= dt;
     APP.fade = Math.max(0, APP.fade - dt / 1.3);
     stepAnim(dt, now);
+    if (APP.queue && !APP.anim && !APP.drag && !APP.press && APP.cool <= 0) {
+      const q = APP.queue; APP.queue = null;
+      if (performance.now() - q.t < 1500) startTurn(q.dir);
+    }
     updateHints(dt);
     computeFrames();
     // 静止中は 30fps に落として省電力

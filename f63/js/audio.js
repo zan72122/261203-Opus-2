@@ -6,7 +6,7 @@
 const AU = { ctx: null, master: null, noise: null, lastPop: 0 };
 function auInit() {
   try {
-    if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return; }
+    if (AU.ctx) { if (AU.ctx.state !== 'running' && AU.ctx.resume) AU.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const c = new AC(); AU.ctx = c;
