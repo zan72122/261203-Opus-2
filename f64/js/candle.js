@@ -103,17 +103,18 @@
           a2: 4.3 * j(0.07),
         });
       }
-      // 下段：外へ咲き開く花びら
+      // 下段：外へ咲き開いて、先がくるんと反り返る花びら（ユリのよう）
       for (let i = 0; i < 4; i++) {
         this.petals.push({
           kind: 1,
           phi: base + Math.PI / 4 + (i * Math.PI) / 2 + (r() - 0.5) * 0.1,
-          yb: 0.13 + (r() - 0.5) * 0.02,
-          L: 0.36 * j(0.05),
+          yb: 0.17 + (r() - 0.5) * 0.02,
+          L: 0.33 * j(0.05),
           psi: 0.74,
-          a1: 1.2 * j(0.07),
-          a2: 1.15 * j(0.1),
-          a3: 1.05 * j(0.12),
+          a1: 1.35 * j(0.07),
+          a2: 0.95 * j(0.1),
+          a3: 3.2 * j(0.08),
+          q: 2.6,
         });
       }
       for (let k = 0; k < this.petals.length; k++) {
@@ -277,7 +278,7 @@
     const sh =
       p.kind === 0
         ? p.a1 * (1 - Math.exp(-s / 0.07)) + p.a2 * Math.pow(s, 1.4)
-        : p.a1 * (1 - Math.exp(-s / 0.09)) - p.a2 * Math.pow(s, 1.3) + p.a3 * Math.pow(s, 6);
+        : p.a1 * (1 - Math.exp(-s / 0.09)) - p.a2 * Math.pow(s, 1.3) + p.a3 * Math.pow(s, p.q);
     return f * sh + lift * 0.45 * s * s;
   }
 
@@ -346,10 +347,13 @@
     const det = tx * uy - ty * ux;
     if (det > -0.03 && det < 0.03) return;
     const mx = (x00 + x01 + x10 + x11) * 0.25, my = (y00 + y01 + y10 + y11) * 0.25;
-    const ex = 1.08;
-    const ox = mx - (tx + ux) * 0.5 * ex, oy = my - (ty + uy) * 0.5 * ex;
+    // 隣のマスとの隙間を埋めるため、相対＋絶対(約0.7px)で少し大きめに貼る
+    const lt = Math.abs(tx) + Math.abs(ty), lu = Math.abs(ux) + Math.abs(uy);
+    const et = 1.04 + 1.4 / (lt > 1 ? lt : 1);
+    const eu = 1.04 + 1.4 / (lu > 1 ? lu : 1);
+    const ox = mx - (tx * et + ux * eu) * 0.5, oy = my - (ty * et + uy * eu) * 0.5;
     const s = bt.s;
-    g.setTransform((s * tx * ex) / sw, (s * ty * ex) / sw, (s * ux * ex) / sh, (s * uy * ex) / sh, s * ox + bt.ox, s * oy + bt.oy);
+    g.setTransform((s * tx * et) / sw, (s * ty * et) / sw, (s * ux * eu) / sh, (s * uy * eu) / sh, s * ox + bt.ox, s * oy + bt.oy);
     g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
   }
 
