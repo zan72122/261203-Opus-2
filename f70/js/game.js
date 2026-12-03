@@ -14,8 +14,9 @@
   const FRONT_SPEED = 1.7;
 
   let W = 0, H = 0, pr = 1;
-  let bg = null;
+  let bg = null, bgDim = null;
   const SPR = {};
+  const DIM_MAX = 0.5;
 
   const G = (F.G = {
     seed: QS.has('seed') ? parseInt(QS.get('seed'), 10) || 1 : 1 + ((Math.random() * 1e6) | 0),
@@ -54,6 +55,8 @@
     G.bc.y = H / 2 + m * 0.01;
     const t0 = performance.now();
     bg = F.bakeTable(W, H, Math.min(1, pr), 7);
+    if (bgDim) { bgDim.width = 0; bgDim.height = 0; }
+    bgDim = null;
     G.perf.tableMs = Math.round(performance.now() - t0);
     if (G.pieces.length) computeScatter();
   }
@@ -194,6 +197,60 @@
       }
     }
     for (const p of ps) if (p.state === 'scattered') { p.x = p.sx; p.y = p.sy; p.rot = p.srot; }
+    makeCrumbs(rnd);
+  }
+
+  // 割れたときに飛んだ小さな破片と粉（触れない飾り）
+  function makeCrumbs(rnd) {
+    const R0 = G.R0, pal = F.PALETTES[G.pal];
+    G.crumbs = [];
+    for (let i = 0; i < 9; i++) {
+      const p = G.pieces[Math.floor(rnd() * G.pieces.length)];
+      const a = rnd() * TAU, d = p.ext * R0 * (0.75 + rnd() * 0.5);
+      const x = p.sx + Math.cos(a) * d, y = p.sy + Math.sin(a) * d;
+      if (Math.hypot(x - G.bc.x, y - G.bc.y) < R0 * 1.12 || x < 10 || y < 10 || x > W - 10 || y > H - 10) continue;
+      const sz = R0 * (0.022 + rnd() * 0.04);
+      const n = 4 + Math.floor(rnd() * 3);
+      const pts = [];
+      for (let k = 0; k < n; k++) {
+        const t = (k / n) * TAU + rnd() * 0.5;
+        const r = sz * (0.55 + rnd() * 0.6);
+        pts.push([x + Math.cos(t) * r, y + Math.sin(t) * r]);
+      }
+      const m = 0.55 + rnd() * 0.4;
+      const col = pal.mid.map((c, j) => Math.round(Math.min(255, (c * 0.6 + pal.thin[j] * 0.4) * m)));
+      G.crumbs.push({ pts, sz, col: `rgb(${col[0]},${col[1]},${col[2]})` });
+    }
+    G.grains = [];
+    for (let i = 0; i < 26; i++) {
+      const p = G.pieces[Math.floor(rnd() * G.pieces.length)];
+      const a = rnd() * TAU, d = p.ext * R0 * (0.4 + rnd() * 0.9);
+      G.grains.push([p.sx + Math.cos(a) * d, p.sy + Math.sin(a) * d, 0.6 + rnd() * 1.3]);
+    }
+  }
+
+  function drawCrumbs() {
+    const ph = PH_ORDER[G.phase];
+    const a = ph <= 3 ? 1 : ph === 4 ? Math.max(0, 1 - G.pt / 1.2) : 0;
+    if (a <= 0 || !G.crumbs) return;
+    ctx.globalAlpha = a;
+    const path = (pts, dx, dy) => {
+      ctx.beginPath();
+      pts.forEach((q, i) => (i ? ctx.lineTo(q[0] + dx, q[1] + dy) : ctx.moveTo(q[0] + dx, q[1] + dy)));
+      ctx.closePath();
+    };
+    for (const c of G.crumbs) {
+      const o = c.sz * 0.35;
+      ctx.fillStyle = 'rgba(0,0,0,0.32)'; path(c.pts, o * 1.2, o * 1.6); ctx.fill();
+      ctx.fillStyle = 'rgb(160,130,100)'; path(c.pts, 0, o * 0.8); ctx.fill();
+      ctx.fillStyle = c.col; path(c.pts, 0, 0); ctx.fill();
+      ctx.strokeStyle = 'rgba(230,205,170,0.7)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(205,180,150,0.55)';
+    ctx.beginPath();
+    for (const g of G.grains) ctx.rect(g[0], g[1], g[2], g[2]);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
 
   // ---------------- 状態遷移 ----------------
@@ -585,7 +642,7 @@
       case 'flash': {
         G.pathsDirty = true;
         G.bloom = F.smooth(0.2, 1.4, G.pt);
-        G.dim = 0.5 * F.smooth(0.3, 2.2, G.pt);
+        G.dim = DIM_MAX * F.smooth(0.3, 2.2, G.pt);
         G.brush.vis = Math.max(0, G.brush.vis - dt * 2);
         for (let i = G.sched.length - 1; i >= 0; i--) {
           const s = G.sched[i];
@@ -600,7 +657,7 @@
 
       case 'after':
         G.bloom = 0.75 + 0.25 * Math.sin(now * 1.3);
-        G.dim = 0.5;
+        G.dim = DIM_MAX;
         G.beamA = Math.min(1, G.beamA + dt * 0.5);
         G.lightAz = F.BOWL_LIGHT.az + 0.55 * Math.sin((now - G.flashT0) * 0.45);
         if (now > G.nextStar) {
@@ -1056,6 +1113,18 @@
     }
   }
 
+  function makeDimBg() {
+    const c = F.mkCanvas(bg.width, bg.height), g = c.getContext('2d');
+    const k = bg.width / W;
+    g.drawImage(bg, 0, 0);
+    const gr = g.createRadialGradient(G.bc.x * k, G.bc.y * k, G.R0 * 1.15 * k, G.bc.x * k, G.bc.y * k, Math.max(W, H) * 0.8 * k);
+    gr.addColorStop(0, 'rgba(8,5,3,0)');
+    gr.addColorStop(1, `rgba(8,5,3,${DIM_MAX})`);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+
   function drawBowlShadow(alpha) {
     const bs = SPR.bowlShadow, R0 = G.R0;
     const size = bs.span * R0;
@@ -1412,18 +1481,21 @@
     ctx.setTransform(pr * z, 0, 0, pr * z, pr * (W / 2) * (1 - z), pr * (H / 2) * (1 - z));
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-    ctx.drawImage(bg, 0, 0, W, H);
+    // スポットライトのように周りを落とす（暗くした机は一度だけ作って使い回す）
+    if (G.dim > 0.01 && !bgDim) bgDim = makeDimBg();
+    if (G.dim >= DIM_MAX - 0.001) ctx.drawImage(bgDim, 0, 0, W, H);
+    else {
+      ctx.drawImage(bg, 0, 0, W, H);
+      if (G.dim > 0.01) {
+        ctx.globalAlpha = G.dim / DIM_MAX;
+        ctx.drawImage(bgDim, 0, 0, W, H);
+        ctx.globalAlpha = 1;
+      }
+    }
 
     if (G.phase !== 'boot' && G.tex) {
-      // スポットライトのように周りを落とす
-      if (G.dim > 0.01) {
-        const g = ctx.createRadialGradient(G.bc.x, G.bc.y, R0 * 1.15, G.bc.x, G.bc.y, Math.max(W, H) * 0.8);
-        g.addColorStop(0, 'rgba(8,5,3,0)');
-        g.addColorStop(1, `rgba(8,5,3,${G.dim})`);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-      }
       drawBeam(false);
+      drawCrumbs();
       const ph = PH_ORDER[G.phase];
       if (ph <= 2) {
         drawBowlShadow(0.2 + 0.8 * placedFrac());
