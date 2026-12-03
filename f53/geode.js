@@ -328,7 +328,7 @@
     for (let i = 0; i < EN; i++) {
       const a = (i / EN) * TAU - Math.PI;
       const c = Math.cos(a), s = Math.sin(a);
-      g.edge[i] = 1 + 0.045 * nz.n3(c * 1.2 + o[0], s * 1.2, 4.1) + 0.025 * nz.n3(c * 2.6, s * 2.6 + o[1], 8.3) + 0.07 * (g.height(c, s, 0) - 0.3);
+      g.edge[i] = 1 + 0.05 * nz.n3(c * 1.2 + o[0], s * 1.2, 4.1) + 0.028 * nz.n3(c * 2.6, s * 2.6 + o[1], 8.3) + 0.085 * (g.height(c, s, 0) - 0.3);
       g.cav[i] = 0.75 + 0.045 * nz.n3(c * 1.4 + 11, s * 1.4 + o[2], 2.2) + 0.012 * nz.n3(c * 5, s * 5, 7.7);
     }
     g.edge[EN] = g.edge[0]; g.cav[EN] = g.cav[0];
@@ -400,7 +400,7 @@
     let Lx = -0.5, Ly = -0.66, Lz = 0.56;
     const ln = Math.hypot(Lx, Ly, Lz); Lx /= ln; Ly /= ln; Lz /= ln;
     let Hx = Lx, Hy = Ly, Hz = Lz + 1; const hn = Math.hypot(Hx, Hy, Hz); Hx /= hn; Hy /= hn; Hz /= hn;
-    const K = 0.085;
+    const K = 0.1;
     const rowL = new Float32Array(S), rowR = new Float32Array(S);
     for (let py = 1; py < S - 1; py++) {
       const y = (py + 0.5 - c) / RY;
@@ -1228,7 +1228,7 @@
         geo.next = true;
         parts.length = 0;
         geo = newGeode(nextSeed = (nextSeed * 16807) % 2147483647 || 7);
-        runJobs(1e9 > 0 ? 40 : 0);
+        runJobs(40);
         setState('intro');
         firstHitDone = false; lastHit = -10; autoHits = 0; btnShow = 0;
         light = { az: -2.3, el: 0.78, taz: -2.3, tel: 0.78 };
@@ -1370,6 +1370,7 @@
     const s = cosT > 1e-3 ? (1 - sinT) / cosT : 0;
     // ---- exterior dome, drawn in strips so it appears to turn away ----
     x.save();
+    x.clip(g.outline); // never outside the stone's silhouette
     x.beginPath();
     const op = g.outlinePts, N = op.length;
     const startI = Math.round(N * 0.25), endI = Math.round(N * 0.75); // top (-pi/2) and bottom (+pi/2)
@@ -1533,6 +1534,7 @@
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(0, 0, 10 + rp * 36, 0, TAU); ctx.stroke();
     }
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.strokeStyle = 'rgba(60,50,45,0.55)';
     ctx.lineWidth = 2.2;
@@ -1583,7 +1585,10 @@
     const g = geo;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     let zoom = 1;
-    if (state === 'reveal') zoom = 1 + 0.05 * easeInOut(Math.min(1, revealT / 18));
+    if (state === 'reveal') {
+      const zmax = clamp(0.97 * W / (4.3 * LY.R) - 1, 0, 0.05); // never push the halves off screen
+      zoom = 1 + zmax * easeInOut(Math.min(1, revealT / 18));
+    }
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = SMQ;
     // background stays put (1:1 blit); only the foreground dollies in -> cheap and gives depth
     if (BG) ctx.drawImage(BG, 0, 0);
@@ -1631,10 +1636,6 @@
     if (state === 'outro') {
       ctx.fillStyle = 'rgba(0,0,0,' + clamp(outroT / 0.6, 0, 1).toFixed(3) + ')';
       ctx.fillRect(0, 0, W, H);
-    }
-    if (state === 'intro' || (state === 'tap' && stateT < 0.6)) {
-      const a = state === 'intro' ? 1 : 1 - stateT / 0.6;
-      ctx.fillStyle = 'rgba(0,0,0,' + (a * 0.0).toFixed(3) + ')';
     }
     if (DEBUG) {
       ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(4, 4, 250, 66);
