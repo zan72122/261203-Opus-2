@@ -49,6 +49,7 @@
     view.f = f;
     view.cx = W / 2 - (f * (rx0 + rx1)) / 2;
     view.cy = H / 2 - (f * (ry0 + ry1)) / 2;
+    F.free(albedo); F.free(light); F.free(pingA); F.free(pingB);
     albedo = F.canvas(W, H);
     F.drawStage(albedo.getContext('2d'), view, W, H);
     LW = Math.ceil(W * LBS);
@@ -103,6 +104,8 @@
     for (var i = 0; i < scene.length; i++) {
       var o = scene[i];
       if (!o.sprite) continue;
+      if (o.ssprite) for (var q0 = 0; q0 < o.ssprite.length; q0++) F.free(o.ssprite[q0].c);
+      if (o.vsprite) F.free(o.vsprite.c);
       var bb = o.bb, spx = a0L * 1.7 * 1.15, lv = [];
       while (lv.length < 7) {
         var w = Math.ceil((bb[2] - bb[0]) * spx) + 4, h = Math.ceil((bb[3] - bb[1]) * spx) + 4;
@@ -658,7 +661,12 @@
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
   document.addEventListener('dblclick', function (e) { e.preventDefault(); });
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-  window.addEventListener('resize', function () { layout(); });
+  // 回転中は resize が何度も来るので、落ち着いてから一度だけ作り直す
+  var resizeT = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(layout, 140);
+  });
 
   // ------------------------------------------------------------ ループ
   var last = 0, paused = false;

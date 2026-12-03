@@ -220,4 +220,8 @@
     c.height = Math.max(1, h | 0);
     return c;
   };
+  // iPad の Safari は古いキャンバスをすぐ解放しないので、明示的に 0 にする
+  F.free = function (c) {
+    if (c) { c.width = 0; c.height = 0; }
+  };
 })();
