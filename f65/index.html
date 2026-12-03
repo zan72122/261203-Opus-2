@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#7a5636">
+<title>ペーパークロマトグラフィー</title>
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8a6442;}
+body{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:rgba(0,0,0,0);overscroll-behavior:none;}
+canvas{position:fixed;left:0;top:0;display:block;touch-action:none;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+'use strict';
+/* =========================================================================
+   f65 ペーパークロマトグラフィー
+   - 素の Canvas 2D のみ。外部画像・フォント・ライブラリなし。
+   - 円形ろ紙の水の浸透と 3 色素（水色・ピンク・黄）の展開を極座標グリッドで計算。
+   ========================================================================= */
+const TAU = Math.PI * 2;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d', { alpha: false });
+
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const clamp = (x,a,b)=>x<a?a:x>b?b:x;
+const smooth = x=>{x=clamp(x,0,1);return x*x*(3-2*x);};
+const easeIO = x=>{x=clamp(x,0,1);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;};
+const easeOut = x=>{x=clamp(x,0,1);return 1-Math.pow(1-x,3);};
+
+/* ---------------- 定数 ---------------- */
+const TILT = 0.80;                       // 机の面の見かけの縦縮み（斜め上から見ている）
+const ELEV = Math.sqrt(1 - TILT*TILT);   // 垂直方向の見かけの縮み
+const DISH_R = 1.075, DISH_H = 0.075;    // シャーレ（ろ紙半径=1）
+const NT = 256, NR = 160, DR = 1/NR, NN = NT*NR;
+const TEX = 352;                         // 色素テクスチャ解像度
+const RING_R = 0.32, RING_W = 0.021;     // 黒い輪の半径・半幅
+const C0 = 5.6;                          // 輪のインク濃度
+const AMT = [1.10, 0.95, 0.90];          // 黒インク中の 水色・ピンク・黄 の割合
+const RES = [0.10, 0.06, 0.05];          // 原点に残る割合
+const RF  = [0.46, 0.70, 0.965];         // 移動率（Rf）
+// 各色素の吸光（R,G,B）
+const KA = [[1.10,0.26,0.05],[0.05,1.00,0.32],[0.02,0.10,0.86]];
+const SMIN = 0.55, SMAX = 1.0, KAPPA = 0.40, TAU_ABS = 0.45, VDROP = 0.10;
+const F_TARGET = 0.835, W_TARGET = Math.PI*F_TARGET*F_TARGET*SMIN;
+const FMAX = 0.975;
+const KDIS = 2.2;
+const ALPHA_L = 0.0035, ALPHA_T = 0.0008;
+const KLO = Math.floor((RING_R - 0.075)/DR);
+const GAP = 0.30;                        // スポイト先端の高さ（画面上, R 単位）
+const FALL = 0.22;
+const T_DRY = 14;
+const IDLE_AUTO = 6, AUTO_INT = 2.2, HOLD_INT = 0.42;
+
+/* ---------------- 極座標フィールド ---------------- */
+const F = new Float32Array(NT), Fd = new Float32Array(NT), MOB = new Float32Array(NT);
+const DRY = new Float32Array(NT), DRYN = new Float32Array(NT);
+const stuck = [0,1,2].map(()=>new Float32Array(NN));
+const mob   = [0,1,2].map(()=>new Float32Array(NN));
+const resid = [0,1,2].map(()=>new Float32Array(NN));
+const tot   = [0,1,2].map(()=>new Float32Array(NN));
+const STREAK = [0,1,2].map(()=>new Float32Array(NT));
+const rC = new Float32Array(NR), rF = new Float32Array(NR);
+for (let k=0;k<NR;k++){ rC[k]=(k+0.5)*DR; rF[k]=(k+1)*DR; }
+const uf = new Float32Array(NR), fl = new Float32Array(NR), ubar = new Float32Array(NR), tmpA = new Float32Array(NT);
+
+function pnoise(rng, n, kmin, kmax, beta){
+  const out = new Float32Array(n);
+  for (let k=kmin;k<=kmax;k++){
+    const a = Math.pow(k,-beta)*(0.4+rng()), ph = rng()*TAU;
+    for (let j=0;j<n;j++) out[j] += a*Math.sin(k*j/n*TAU + ph);
+  }
+  let s=0; for (let j=0;j<n;j++) s+=out[j]*out[j];
+  s = Math.sqrt(s/n)||1;
+  for (let j=0;j<n;j++) out[j]/=s;
+  return out;
+}
+
+/* ---------------- ゲーム状態 ---------------- */
+let state = 'ready', stateT = 0, T = 0;
+let pool = 0, W = 0, S = 0, Q = 0, maxFd = 0, meanF = 0;
+let inflight = 0, pending = 0, bloomed = false, dryT = 0, doneT = 0, sheen = 0, poolVis = 0;
+let texDirty = true, dyeLive = false;
+let holding = 0, lastInput = 0, lastAuto = -99, lastHold = -99;
+let paperSeed = (Math.random()*1e9)|0;
+let paperIn = 1;      // 新しい紙の出現アニメ 0..1
+const ripples = [], falling = [];
+const dp = { busy:false, t:0, sq:0, hang:0, released:false, dy:0, targetDy:0, level:1 };
+const gallery = [];   // {img, spot, rot}
+let fly = null;       // 仕上がった紙がギャラリーへ移動中
+
+function newPaper(sd){
+  const rng = mulberry32(sd);
+  const L = 7 + Math.floor(rng()*6), ph = rng()*TAU;
+  const nMid = pnoise(rng,NT,2,6,1.0), nHf = pnoise(rng,NT,14,48,0.6), nAmp = pnoise(rng,NT,1,4,1.0);
+  for (let j=0;j<NT;j++){
+    const th = j/NT*TAU;
+    const pet = Math.pow(Math.abs(Math.cos(L*th*0.5+ph)),0.8);
+    MOB[j] = 1 + 0.10*(pet-0.6)*(1+0.35*nAmp[j]) + 0.045*nMid[j] + 0.022*nHf[j];
+    F[j]=0; Fd[j]=0; DRY[j]=9;
+  }
+  const nC = pnoise(rng,NT,16,70,0.4);
+  for (let d=0;d<3;d++){ const nd=pnoise(rng,NT,16,70,0.4); for (let j=0;j<NT;j++) STREAK[d][j]=1+0.05*(0.6*nC[j]+0.4*nd[j]); }
+  const nD = pnoise(rng,NT,2,9,1.0); DRYN.set(nD);
+  // 手描きの黒い輪
+  const nR = pnoise(rng,NT,1,5,1.2), nW = pnoise(rng,NT,3,90,0.5), nA = pnoise(rng,NT,2,40,0.7);
+  const th0 = rng()*TAU;
+  for (let d=0;d<3;d++){ stuck[d].fill(0); mob[d].fill(0); resid[d].fill(0); }
+  for (let j=0;j<NT;j++){
+    const th = j/NT*TAU;
+    let rr = RING_R*(1+0.014*nR[j]), hw = RING_W*(1+0.14*nW[j]), amp = 1+0.10*nA[j];
+    let dth = th-th0; if (dth<0) dth+=TAU;
+    const OV = 0.5;
+    if (dth<OV){ const s=Math.sin(dth/OV*Math.PI); amp*=1+0.35*s; hw*=1+0.25*s; rr+=0.004*s; }
+    for (let k=KLO;k<NR;k++){
+      const x = Math.abs(rC[k]-rr)/hw;
+      if (x>1.4) continue;
+      const p = smooth((1.35-x)/0.7);
+      const base = C0*amp*p, i=j*NR+k;
+      for (let d=0;d<3;d++){ const v=base*AMT[d]; resid[d][i]=v*RES[d]; stuck[d][i]=v*(1-RES[d]); }
+    }
+  }
+  pool=0; W=0; S=0; Q=0; maxFd=0; meanF=0; inflight=0; pending=0; bloomed=false; dryT=0; doneT=0; sheen=0; poolVis=0;
+  dyeLive=false; ripples.length=0; falling.length=0;
+  recomputeTot(); texDirty=true;
+}
+
+function recomputeTot(){
+  for (let d=0;d<3;d++){ const t=tot[d], a=resid[d], b=stuck[d], c=mob[d]; for (let i=0;i<NN;i++) t[i]=a[i]+b[i]+c[i]; }
+}
+
+/* ---------------- 水の浸透 ---------------- */
+function waterStep(dt){
+  let sum=0; for (let j=0;j<NT;j++) sum+=F[j]*F[j];
+  let A = Math.PI*sum/NT;
+  if (A===0 && pool>0){ for (let j=0;j<NT;j++) F[j]=0.035*(0.95+0.1*MOB[j]); sum=0; for (let j=0;j<NT;j++) sum+=F[j]*F[j]; A=Math.PI*sum/NT; }
+  if (A===0){ S=0; Q=0; maxFd=0; return; }
+  S = W/A;
+  Q = 0;
+  if (pool>0){
+    const room = clamp((SMAX-S)/0.3,0,1);
+    let dW = pool/TAU_ABS*room*dt;
+    if (pool < 0.004) dW = pool*room;   // 最後の小さな残りはすぐ吸う
+    if (dW>pool) dW=pool;
+    pool-=dW; W+=dW; Q=dW/dt;
+    S = W/A;
+  }
+  const drive = Math.max(0, S-SMIN);
+  let mx=0, ms=0;
+  for (let j=0;j<NT;j++){
+    let fd = KAPPA*MOB[j]*drive/Math.max(F[j],0.05);
+    if (F[j]>=FMAX) fd=0;
+    let nf = F[j]+fd*dt; if (nf>FMAX) nf=FMAX;
+    F[j]=nf; Fd[j]=fd; if (fd>mx) mx=fd; ms+=nf;
+  }
+  maxFd=mx; meanF=ms/NT;
+}
+
+/* ---------------- 色素の溶出と移動 ---------------- */
+function dyeStep(dt){
+  // 溶け出し（濡れたところだけ）
+  const rd = 1-Math.exp(-KDIS*dt);
+  let any=false;
+  for (let j=0;j<NT;j++){
+    const kw = Math.min(NR-1, Math.floor((F[j]-0.004)/DR));
+    if (kw<KLO) continue;
+    const b=j*NR;
+    for (let d=0;d<3;d++){
+      const st=stuck[d], mb=mob[d];
+      for (let k=KLO;k<=kw;k++){ const s=st[b+k]; if (s>1e-5){ const t=s*rd; st[b+k]=s-t; mb[b+k]+=t; any=true; } }
+    }
+  }
+  if (any) dyeLive=true;
+  if (!dyeLive) return any;
+  const qf = Q/(TAU*Math.max(S,0.3));
+  // CFL
+  let vmax=0; const r0=rF[KLO];
+  for (let j=0;j<NT;j++){ const Fj=F[j]; if (Fj<=r0) continue; const u=MOB[j]*qf/r0*(1-r0*r0/(Fj*Fj))+r0*Fd[j]/Fj; if (u>vmax) vmax=u; }
+  vmax *= RF[2]*1.12;
+  if (vmax<1e-5) return any;
+  const ns = Math.min(8, Math.max(1, Math.ceil(vmax*dt/(0.8*DR))));
+  const h = dt/ns;
+  const Dmax = 0.4*DR*DR/h;
+  ubar.fill(0);
+  for (let s=0;s<ns;s++){
+    for (let j=0;j<NT;j++){
+      const Fj=F[j]; if (Fj<=r0) continue;
+      const kHi = Math.min(NR-2, Math.floor(Fj/DR)+1);
+      const mj=MOB[j]*qf, fdj=Fd[j]/Fj, iF2=1/(Fj*Fj);
+      for (let k=KLO-1;k<=kHi;k++){ const r=rF[k]; uf[k] = r<Fj ? (mj/r*(1-r*r*iF2) + r*fdj) : 0; }
+      if (s===0) for (let k=KLO-1;k<=kHi;k++) ubar[k]+=uf[k];
+      const b=j*NR;
+      for (let d=0;d<3;d++){
+        const c=mob[d], sf=RF[d]*STREAK[d][j];
+        for (let k=KLO-1;k<=kHi;k++){
+          const v=sf*uf[k];
+          if (v<=0){ fl[k]=0; continue; }
+          const i=b+k, ck=c[i], a=ck-c[i-1], bb=c[i+1]-ck;
+          const lim = (a*bb>0) ? 2*a*bb/(a+bb) : 0;
+          const nu = v*h/DR;
+          let Dd = ALPHA_L*v; if (Dd>Dmax) Dd=Dmax;
+          fl[k] = rF[k]*(v*(ck+0.5*(1-nu)*lim) - Dd*bb/DR);
+        }
+        for (let k=KLO;k<=kHi;k++){
+          const i=b+k; const nv = c[i] + h/(rC[k]*DR)*(fl[k-1]-fl[k]);
+          c[i] = nv>0 ? nv : 0;
+        }
+      }
+    }
+  }
+  // 横方向の拡がり（角度方向）
+  const dth = TAU/NT;
+  for (let k=KLO;k<NR-1;k++){
+    const ub = ubar[k]/NT*RF[1]; if (ub<1e-5) continue;
+    let beta = ALPHA_T*ub*dt/((rC[k]*dth)*(rC[k]*dth));
+    if (beta<1e-4) continue; if (beta>0.24) beta=0.24;
+    for (let d=0;d<3;d++){
+      const c=mob[d];
+      for (let j=0;j<NT;j++) tmpA[j]=c[j*NR+k];
+      for (let j=0;j<NT;j++){ const jm=j?j-1:NT-1, jp=j<NT-1?j+1:0; c[j*NR+k]=tmpA[j]+beta*(tmpA[jm]+tmpA[jp]-2*tmpA[j]); }
+    }
+  }
+  return true;
+}
+
+/* ---------------- 乾いたときの縁の跡（タイドライン） ---------------- */
+function addTideLine(){
+  for (let j=0;j<NT;j++){
+    const k = Math.min(NR-1, Math.floor(F[j]/DR)); if (k<1) continue;
+    const i=j*NR+k;
+    resid[0][i]+=0.05; resid[1][i]+=0.06; resid[2][i]+=0.10;
+    resid[0][i-1]+=0.02; resid[1][i-1]+=0.025; resid[2][i-1]+=0.04;
+  }
+}
+
+/* ---------------- テクスチャ（色素＋濡れ） ---------------- */
+const texC = document.createElement('canvas'); texC.width=texC.height=TEX;
+const tctx = texC.getContext('2d');
+const timg = tctx.createImageData(TEX,TEX);
+const tbuf = new Uint32Array(timg.data.buffer);
+const TP=TEX*TEX;
+const tI0=new Int32Array(TP), tI1=new Int32Array(TP), tJa=new Uint16Array(TP), tJb=new Uint16Array(TP);
+const tWj=new Float32Array(TP), tWk=new Float32Array(TP), tR=new Float32Array(TP), tA=new Uint8Array(TP);
+let INS;
+(function(){
+  const ins=[];
+  for (let y=0;y<TEX;y++) for (let x=0;x<TEX;x++){
+    const p=y*TEX+x;
+    const px=((x+0.5)/TEX)*2-1, py=((y+0.5)/TEX)*2-1, r=Math.hypot(px,py);
+    if (r>1+2/TEX){ tbuf[p]=0; continue; }
+    let th=Math.atan2(py,px); if (th<0) th+=TAU;
+    const fj=th/TAU*NT; let j0=Math.floor(fj); const wj=fj-j0; j0%=NT; const j1=(j0+1)%NT;
+    let fk=r/DR-0.5; if (fk<0) fk=0; let k0=Math.floor(fk); if (k0>NR-2) k0=NR-2; let wk=fk-k0; if (wk>1) wk=1;
+    tI0[p]=j0*NR+k0; tI1[p]=j1*NR+k0; tJa[p]=j0; tJb[p]=j1; tWj[p]=wj; tWk[p]=wk; tR[p]=r;
+    tA[p]=Math.round(255*clamp((1-r)*TEX*0.5+0.5,0,1));
+    ins.push(p);
+  }
+  INS=new Int32Array(ins);
+})();
+const LS=256, LUTN=16*LS;
+const LUT=new Float32Array(LUTN+1); for (let i=0;i<=LUTN;i++) LUT[i]=255*Math.exp(-i/LS);
+const K00=KA[0][0]*LS, K01=KA[0][1]*LS, K02=KA[0][2]*LS;
+const K10=KA[1][0]*LS, K11=KA[1][1]*LS, K12=KA[1][2]*LS;
+const K20=KA[2][0]*LS, K21=KA[2][1]*LS, K22=KA[2][2]*LS;
+
+function renderTex(){
+  const c0=tot[0], c1=tot[1], c2=tot[2];
+  const dryOn = dryT>0, lineOn = !dryOn;
+  const n=INS.length;
+  for (let q=0;q<n;q++){
+    const p=INS[q];
+    const i0=tI0[p], i1=tI1[p], wj=tWj[p], wk=tWk[p];
+    const a00=(1-wj)*(1-wk), a01=(1-wj)*wk, a10=wj*(1-wk), a11=wj*wk;
+    const C=c0[i0]*a00+c0[i0+1]*a01+c0[i1]*a10+c0[i1+1]*a11;
+    const M=c1[i0]*a00+c1[i0+1]*a01+c1[i1]*a10+c1[i1+1]*a11;
+    const Y=c2[i0]*a00+c2[i0+1]*a01+c2[i1]*a10+c2[i1+1]*a11;
+    const r=tR[p], ja=tJa[p], jb=tJb[p];
+    const Fth=F[ja]+(F[jb]-F[ja])*wj;
+    let wet=0, line=0;
+    if (Fth>0){
+      let x=(Fth-r)*90+0.5;
+      if (x>0){ if (x>1) x=1; wet=x*x*(3-2*x); }
+      if (lineOn){ const d=(r-Fth+0.005)*170; if (d>-1&&d<1) line=(1-d*d)*0.07; }
+      if (dryOn){
+        const D=DRY[ja]+(DRY[jb]-DRY[ja])*wj; let y=(D-r)*16+0.5;
+        if (y<1){ if (y<0) y=0; const s=y*y*(3-2*y); wet*=s; line*=s; }
+      }
+    }
+    const boost=0.9+0.22*wet;
+    let ar=(C*K00+M*K10+Y*K20)*boost, ag=(C*K01+M*K11+Y*K21)*boost, ab=(C*K02+M*K12+Y*K22)*boost;
+    const tr = ar<LUTN ? LUT[ar|0] : 0, tg = ag<LUTN ? LUT[ag|0] : 0, tb = ab<LUTN ? LUT[ab|0] : 0;
+    const wr=1-wet*0.15-line, wg=1-wet*0.14-line, wb=1-wet*0.115-line;
+    tbuf[p] = (tA[p]<<24) | (((tb*wb)|0)<<16) | (((tg*wg)|0)<<8) | ((tr*wr)|0);
+  }
+  tctx.putImageData(timg,0,0);
+}
+
+/* ---------------- レイアウトとキャッシュ ---------------- */
+let dpr=1, CW=0, CH=0, R=100, cx=0, cy=0;
+let bgC=null, paperC=null, fgC=null, fgX=0, fgY=0, blobC=null;
+let spots=[], btn={x:0,y:0,r:0};
+
+function mkCanvas(w,h){ const c=document.createElement('canvas'); c.width=Math.max(1,Math.ceil(w)); c.height=Math.max(1,Math.ceil(h)); return c; }
+function noiseCanvas(n,rng,lo,hi){
+  const c=mkCanvas(n,n), g=c.getContext('2d'), id=g.createImageData(n,n), d=id.data;
+  for (let i=0;i<n*n;i++){ const v=lo+(hi-lo)*rng(); d[i*4]=d[i*4+1]=d[i*4+2]=v; d[i*4+3]=255; }
+  g.putImageData(id,0,0); return c;
+}
+function proj(x,y,z){ return [cx+x*R, cy+y*R*TILT-z*R*ELEV]; }
+function arcPts(rad,z,a0,a1,n){ const pts=[]; for (let i=0;i<=n;i++){ const a=a0+(a1-a0)*i/n; pts.push(proj(Math.cos(a)*rad,Math.sin(a)*rad,z)); } return pts; }
+function pathPts(g,pts,move){ for (let i=0;i<pts.length;i++){ const p=pts[i]; if (i===0&&move!==false) g.moveTo(p[0],p[1]); else g.lineTo(p[0],p[1]); } }
+
+function layout(){
+  const w=window.innerWidth, h=window.innerHeight;
+  dpr=Math.min(window.devicePixelRatio||1, 2);
+  const maxPix=4.2e6;
+  if (w*h*dpr*dpr>maxPix) dpr=Math.sqrt(maxPix/(w*h));
+  CW=Math.round(w*dpr); CH=Math.round(h*dpr);
+  cv.width=CW; cv.height=CH; cv.style.width=w+'px'; cv.style.height=h+'px';
+  const above=1.26, below=DISH_R*TILT+0.07;
+  const rH=CH*0.95/(above+below), rW=CW*0.95/(2*DISH_R+0.04);
+  R=Math.min(rH,rW);
+  cx=CW/2;
+  cy=(CH-R*(above+below))/2+above*R;
+  // ボタン（新しい紙）と ギャラリーの場所
+  btn.r=Math.max(0.13*R, 46*dpr);
+  btn.x=CW-btn.r*1.35; btn.y=CH-btn.r*1.25;
+  computeSpots();
+  buildBG(); buildPaper(); buildFG(); buildBlob();
+  texDirty=true;
+}
+
+function computeSpots(){
+  spots=[];
+  const rt=0.27*R;
+  const sideW=cx-DISH_R*R;
+  if (sideW>rt*2.3){
+    const xs=[sideW*0.5, CW-sideW*0.5];
+    const n=Math.max(1,Math.min(3,Math.floor(CH/(rt*TILT*2.6))));
+    for (const x of xs){
+      for (let i=0;i<n;i++){
+        const y=CH*(i+0.5)/n;
+        if (Math.hypot(x-btn.x,y-btn.y)<btn.r+rt*1.2) continue;
+        spots.push({x, y, r:rt});
+      }
+    }
+  } else {
+    const bottomTop=cy+(DISH_R*TILT)*R+0.08*R;
+    const avail=CH-bottomTop;
+    const rt2=Math.min(rt, avail/(TILT*2.4));
+    if (rt2>0.12*R){
+      const y=bottomTop+avail*0.5;
+      const n=Math.max(1,Math.min(4,Math.floor(CW/(rt2*2.6))));
+      for (let i=0;i<n;i++){
+        const x=CW*(i+0.5)/n;
+        if (Math.hypot(x-btn.x,y-btn.y)<btn.r+rt2*1.2) continue;
+        spots.push({x,y,r:rt2});
+      }
+    }
+  }
+}
+
+function buildBG(){
+  bgC=mkCanvas(CW,CH); const g=bgC.getContext('2d');
+  const rng=mulberry32(20261203);
+  g.fillStyle='#c39a6b'; g.fillRect(0,0,CW,CH);
+  const ph=R*0.58*TILT;
+  const y0=cy-Math.ceil(cy/ph+1)*ph+ph*0.37;
+  const step=Math.max(8,CW/90);
+  for (let y=y0;y<CH;y+=ph){
+    const tone=(rng()-0.5)*0.16;
+    g.fillStyle=tone>0?`rgba(255,236,205,${tone})`:`rgba(95,58,28,${-tone})`;
+    g.fillRect(0,y,CW,ph);
+    const nl=24+Math.floor(rng()*12);
+    for (let i=0;i<nl;i++){
+      const yy=y+rng()*ph, amp=(0.4+rng()*1.6)*ph*0.05;
+      const f1=(1+rng()*2.5)/CW*TAU, f2=(3+rng()*6)/CW*TAU, p1=rng()*TAU, p2=rng()*TAU, drift=(rng()-0.5)*ph*0.3;
+      g.beginPath();
+      for (let x=-step;x<=CW+step;x+=step){
+        const v=yy+amp*Math.sin(x*f1+p1)+amp*0.35*Math.sin(x*f2+p2)+drift*x/CW;
+        if (x===-step) g.moveTo(x,v); else g.lineTo(x,v);
+      }
+      const dark=rng()<0.75;
+      g.strokeStyle=dark?`rgba(105,64,30,${0.04+rng()*0.10})`:`rgba(255,235,205,${0.04+rng()*0.08})`;
+      g.lineWidth=(0.5+rng()*2.4)*dpr; g.stroke();
+    }
+    g.fillStyle='rgba(55,32,14,0.42)'; g.fillRect(0,y-dpr,CW,1.6*dpr);
+    g.fillStyle='rgba(255,238,210,0.16)'; g.fillRect(0,y+0.6*dpr,CW,1.2*dpr);
+  }
+  const nt=noiseCanvas(128,rng,0,255);
+  g.globalAlpha=0.06; g.globalCompositeOperation='overlay';
+  g.fillStyle=g.createPattern(nt,'repeat'); g.fillRect(0,0,CW,CH);
+  g.globalAlpha=1; g.globalCompositeOperation='source-over';
+  // 窓からの光と周辺減光
+  const lg=g.createRadialGradient(CW*0.2,CH*0.05,0,CW*0.2,CH*0.05,Math.max(CW,CH)*0.95);
+  lg.addColorStop(0,'rgba(255,246,228,0.22)'); lg.addColorStop(1,'rgba(255,246,228,0)');
+  g.fillStyle=lg; g.fillRect(0,0,CW,CH);
+  const vg=g.createRadialGradient(CW/2,CH*0.55,Math.min(CW,CH)*0.35,CW/2,CH*0.55,Math.hypot(CW,CH)*0.62);
+  vg.addColorStop(0,'rgba(40,20,5,0)'); vg.addColorStop(1,'rgba(40,20,5,0.38)');
+  g.fillStyle=vg; g.fillRect(0,0,CW,CH);
+  drawDishBack(g);
+}
+
+function drawDishBack(g){
+  // 机への影
+  g.save(); g.setTransform(R,0,0,R*TILT,cx+0.07*R,cy+0.08*R*TILT);
+  const sg=g.createRadialGradient(0,0,0.85,0,0,1.28);
+  sg.addColorStop(0,'rgba(45,24,8,0.32)'); sg.addColorStop(1,'rgba(45,24,8,0)');
+  g.fillStyle=sg; g.beginPath(); g.arc(0,0,1.28,0,TAU); g.fill();
+  g.restore();
+  // ガラスの底
+  g.save(); g.setTransform(R,0,0,R*TILT,cx,cy);
+  g.beginPath(); g.arc(0,0,DISH_R,0,TAU);
+  g.fillStyle='rgba(228,242,242,0.13)'; g.fill();
+  g.lineWidth=0.012; g.strokeStyle='rgba(255,255,255,0.30)'; g.stroke();
+  g.beginPath(); g.arc(0,0,DISH_R-0.014,0,TAU); g.lineWidth=0.005; g.strokeStyle='rgba(30,40,40,0.16)'; g.stroke();
+  g.restore();
+  // 奥の壁
+  const top=arcPts(DISH_R,DISH_H,Math.PI,TAU,64), bot=arcPts(DISH_R,0,TAU,Math.PI,64);
+  g.beginPath(); pathPts(g,top); pathPts(g,bot,false); g.closePath();
+  const yb=cy-DISH_R*TILT*R, yt=yb-DISH_H*ELEV*R;
+  const wg=g.createLinearGradient(0,yt,0,yb);
+  wg.addColorStop(0,'rgba(255,255,255,0.20)'); wg.addColorStop(1,'rgba(255,255,255,0.05)');
+  g.fillStyle=wg; g.fill();
+  g.beginPath(); pathPts(g,arcPts(DISH_R-0.012,DISH_H,Math.PI,TAU,64));
+  g.strokeStyle='rgba(255,255,255,0.38)'; g.lineWidth=1.2*dpr; g.stroke();
+}
+
+function buildFG(){
+  const pad=8*dpr;
+  fgX=Math.floor(cx-DISH_R*R-pad); fgY=Math.floor(cy-(DISH_R*TILT+DISH_H*ELEV)*R-pad);
+  const w=2*DISH_R*R+2*pad+2, h=(2*DISH_R*TILT+DISH_H*ELEV)*R+2*pad+2;
+  fgC=mkCanvas(w,h); const g=fgC.getContext('2d'); g.translate(-fgX,-fgY);
+  const top=arcPts(DISH_R,DISH_H,0,Math.PI,90), bot=arcPts(DISH_R,0,Math.PI,0,90);
+  g.beginPath(); pathPts(g,top); pathPts(g,bot,false); g.closePath();
+  const yb=cy+DISH_R*TILT*R, yt=yb-DISH_H*ELEV*R;
+  const wg=g.createLinearGradient(0,yt,0,yb);
+  wg.addColorStop(0,'rgba(255,255,255,0.24)'); wg.addColorStop(0.5,'rgba(220,236,236,0.10)'); wg.addColorStop(1,'rgba(255,255,255,0.22)');
+  g.fillStyle=wg; g.fill();
+  g.lineCap='round';
+  g.beginPath(); pathPts(g,arcPts(DISH_R,0,0,Math.PI,90)); g.strokeStyle='rgba(255,255,255,0.5)'; g.lineWidth=1.4*dpr; g.stroke();
+  g.beginPath(); pathPts(g,arcPts(DISH_R+0.004,0,0.04,Math.PI-0.04,90)); g.strokeStyle='rgba(40,28,16,0.28)'; g.lineWidth=1.1*dpr; g.stroke();
+  g.beginPath(); pathPts(g,arcPts(DISH_R,DISH_H,0,TAU,160)); g.closePath(); g.strokeStyle='rgba(255,255,255,0.72)'; g.lineWidth=1.6*dpr; g.stroke();
+  g.beginPath(); pathPts(g,arcPts(DISH_R-0.012,DISH_H,0,Math.PI,90)); g.strokeStyle='rgba(255,255,255,0.32)'; g.lineWidth=1.1*dpr; g.stroke();
+  // 壁の映り込み
+  const band=(a0,a1,amax)=>{
+    const n=16;
+    for (let i=0;i<n;i++){
+      const a=a0+(a1-a0)*i/(n-1), al=amax*Math.sin(i/(n-1)*Math.PI);
+      const p0=proj(Math.cos(a)*DISH_R,Math.sin(a)*DISH_R,0.01), p1=proj(Math.cos(a)*DISH_R,Math.sin(a)*DISH_R,DISH_H-0.008);
+      g.beginPath(); g.moveTo(p0[0],p0[1]); g.lineTo(p1[0],p1[1]);
+      g.strokeStyle=`rgba(255,255,255,${al})`; g.lineWidth=2.6*dpr; g.stroke();
+    }
+  };
+  band(Math.PI*0.60,Math.PI*0.80,0.42);
+  band(Math.PI*0.10,Math.PI*0.20,0.22);
+  g.beginPath(); pathPts(g,arcPts(DISH_R,DISH_H,1.12*Math.PI,1.30*Math.PI,24));
+  g.strokeStyle='rgba(255,255,255,0.95)'; g.lineWidth=2.4*dpr; g.stroke();
+  g.beginPath(); pathPts(g,arcPts(DISH_R,DISH_H,0.30*Math.PI,0.38*Math.PI,12));
+  g.strokeStyle='rgba(255,255,255,0.8)'; g.lineWidth=2*dpr; g.stroke();
+}
+
+function buildPaper(){
+  const Sz=Math.ceil(2*R); paperC=mkCanvas(Sz,Sz);
+  const g=paperC.getContext('2d'), r=Sz/2, k=Sz/1400;
+  const rng=mulberry32(99);
+  g.save(); g.beginPath(); g.arc(r,r,r-0.5,0,TAU); g.clip();
+  g.fillStyle='#f8f8f5'; g.fillRect(0,0,Sz,Sz);
+  g.imageSmoothingEnabled=true;
+  g.globalCompositeOperation='multiply';
+  [[36,0.07],[100,0.06],[240,0.04]].forEach(([n,a])=>{ g.globalAlpha=a; g.drawImage(noiseCanvas(n,rng,150,255),0,0,Sz,Sz); });
+  g.globalAlpha=1; g.globalCompositeOperation='source-over';
+  const nf=Math.round(3000*k*k);
+  g.lineCap='round';
+  for (let i=0;i<nf;i++){
+    const a=rng()*TAU, rr=Math.sqrt(rng())*r, x=r+Math.cos(a)*rr, y=r+Math.sin(a)*rr;
+    const len=(3+rng()*11)*k*2, ang=rng()*TAU, bend=(rng()-0.5)*len*0.6;
+    const x2=x+Math.cos(ang)*len, y2=y+Math.sin(ang)*len;
+    g.beginPath(); g.moveTo(x,y);
+    g.quadraticCurveTo((x+x2)/2+Math.cos(ang+1.57)*bend,(y+y2)/2+Math.sin(ang+1.57)*bend,x2,y2);
+    g.strokeStyle = rng()<0.6 ? `rgba(140,140,135,${0.04+rng()*0.05})` : `rgba(255,255,255,${0.25+rng()*0.3})`;
+    g.lineWidth=(0.5+rng()*0.9)*k*2; g.stroke();
+  }
+  const lg=g.createLinearGradient(0,0,Sz,Sz);
+  lg.addColorStop(0,'rgba(255,255,255,0)'); lg.addColorStop(1,'rgba(90,90,100,0.07)');
+  g.fillStyle=lg; g.fillRect(0,0,Sz,Sz);
+  const eg=g.createRadialGradient(r,r,r*0.93,r,r,r);
+  eg.addColorStop(0,'rgba(80,80,80,0)'); eg.addColorStop(1,'rgba(80,80,80,0.10)');
+  g.fillStyle=eg; g.fillRect(0,0,Sz,Sz);
+  g.restore();
+  g.beginPath(); g.arc(r,r,r-0.8,0,TAU); g.strokeStyle='rgba(150,150,145,0.55)'; g.lineWidth=1.3; g.stroke();
+}
+
+function buildBlob(){
+  blobC=mkCanvas(64,64); const g=blobC.getContext('2d');
+  const gr=g.createRadialGradient(32,32,0,32,32,32);
+  gr.addColorStop(0,'rgba(0,0,0,1)'); gr.addColorStop(0.45,'rgba(0,0,0,0.55)'); gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gr; g.fillRect(0,0,64,64);
+}
+
+/* ---------------- 音（WebAudio で合成） ---------------- */
+let AC=null, master=null;
+function audioInit(){
+  try{
+    if (!AC){
+      const C=window.AudioContext||window.webkitAudioContext; if (!C) return;
+      AC=new C(); master=AC.createGain(); master.gain.value=0.7; master.connect(AC.destination);
+      const b=AC.createBuffer(1,1,22050), s=AC.createBufferSource(); s.buffer=b; s.connect(master); s.start(0);
+    }
+    if (AC.state==='suspended') AC.resume();
+  }catch(e){}
+}
+function tone(freq,t,dur,gain,type,f2){
+  const o=AC.createOscillator(), gn=AC.createGain();
+  o.type=type||'sine'; o.frequency.setValueAtTime(freq,t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2,t+Math.min(dur,0.12));
+  gn.gain.setValueAtTime(0.0001,t); gn.gain.exponentialRampToValueAtTime(gain,t+0.008);
+  gn.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(gn); gn.connect(master); o.start(t); o.stop(t+dur+0.05);
+}
+function sPlip(){
+  if (!AC) return; const t=AC.currentTime+0.005;
+  const f=900+Math.random()*300;
+  tone(f,t,0.16,0.20,'sine',f*0.42);
+  tone(f*2.1,t,0.06,0.03,'sine',f);
+}
+function sChime(){
+  if (!AC) return; const t=AC.currentTime+0.02;
+  [1046.5,1318.5,1568,2093,2637].forEach((f,i)=>{ tone(f,t+i*0.11,1.6,0.05,'sine'); tone(f*2,t+i*0.11,0.6,0.012,'sine'); });
+}
+function sSoft(){
+  if (!AC) return; const t=AC.currentTime+0.02;
+  [784,1046.5,1318.5].forEach((f,i)=>tone(f,t+i*0.16,1.8,0.045,'sine'));
+}
+function sSlide(){
+  if (!AC) return; const t=AC.currentTime+0.01;
+  const n=AC.sampleRate*0.35|0, b=AC.createBuffer(1,n,AC.sampleRate), d=b.getChannelData(0);
+  for (let i=0;i<n;i++) d[i]=(Math.random()*2-1)*Math.sin(i/n*Math.PI);
+  const s=AC.createBufferSource(); s.buffer=b;
+  const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=2500; f.Q.value=0.7;
+  const gn=AC.createGain(); gn.gain.value=0.05;
+  s.connect(f); f.connect(gn); gn.connect(master); s.start(t);
+}
+
+/* ---------------- 入力 ---------------- */
+function canDrop(){ return W+pool+(inflight+pending+(dp.busy&&!dp.released?1:0))*VDROP+VDROP <= W_TARGET+0.03; }
+function requestDrop(){
+  if (state!=='ready' && state!=='water') return false;
+  if (!canDrop()) return false;
+  if (pending<2) pending++;
+  return true;
+}
+function onDown(e){
+  e.preventDefault();
+  audioInit();
+  lastInput=T;
+  holding++;
+  if (state==='done'){ if (doneT>1.2) startSwap(); return; }
+  if (state==='ready'||state==='water'){ requestDrop(); lastHold=T; }
+}
+function onUp(e){ holding=Math.max(0,holding-1); }
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointerup',onUp);
+window.addEventListener('pointercancel',onUp);
+document.addEventListener('gesturestart',e=>e.preventDefault());
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+
+/* ---------------- 新しい紙へ ---------------- */
+function startSwap(){
+  // 仕上がりのスナップショット
+  const sz=256, c=mkCanvas(sz,sz), g=c.getContext('2d');
+  g.save(); g.beginPath(); g.arc(sz/2,sz/2,sz/2-1,0,TAU); g.clip();
+  g.drawImage(paperC,0,0,sz,sz);
+  g.globalCompositeOperation='multiply'; g.imageSmoothingEnabled=true;
+  g.drawImage(texC,0,0,sz,sz); g.restore();
+  const spot = spots.length ? (gallery.length % spots.length) : -1;
+  fly={img:c, t:0, spot, rot:(Math.random()-0.5)*1.2};
+  sSlide();
+  state='swap'; stateT=0; paperIn=0;
+  paperSeed=(paperSeed*1664525+1013904223)>>>0;
+  newPaper(paperSeed);
+  dp.targetDy=0;
+}
+
+/* ---------------- 更新 ---------------- */
+function setState(s){ state=s; stateT=0; }
+
+function update(dt){
+  T+=dt; stateT+=dt;
+  // 押しっぱなし・放置で自動
+  if (state==='ready'||state==='water'){
+    if (holding>0 && T-lastHold>HOLD_INT){ requestDrop(); lastHold=T; }
+    if (holding===0 && T-lastInput>IDLE_AUTO && T-lastAuto>AUTO_INT){ if (requestDrop()) lastAuto=T; }
+  }
+  // スポイト
+  const atRest = Math.abs(dp.dy-dp.targetDy)<1;
+  if (!dp.busy && pending>0 && atRest && dp.targetDy===0){ dp.busy=true; dp.t=0; dp.released=false; pending--; }
+  let idleHang = (state==='ready'||state==='water') && canDrop() ? 0.32+0.04*Math.sin(T*2.2) : 0;
+  if (dp.busy){
+    dp.t+=dt;
+    const t=dp.t;
+    dp.sq = t<0.12 ? t/0.12 : t<0.42 ? 1-(t-0.12)/0.30 : 0;
+    dp.hang = t<0.14 ? idleHang+(1-idleHang)*(t/0.14) : Math.min(idleHang, (t-0.14)/0.5*idleHang);
+    if (!dp.released && t>=0.14){
+      dp.released=true; inflight++;
+      const tipY=cy-GAP*R+dp.dy;
+      falling.push({t:0, y0:tipY+0.03*R, y1:cy});
+    }
+    if (t>=0.36) dp.busy=false;
+  } else {
+    dp.sq=Math.max(0,dp.sq-dt*4);
+    dp.hang += (idleHang-dp.hang)*Math.min(1,dt*1.5);
+  }
+  dp.level += ((dp.busy?0.93:1)-dp.level)*Math.min(1,dt*6);
+  dp.dy += (dp.targetDy-dp.dy)*Math.min(1,dt*(dp.targetDy<dp.dy?2.2:3.0));
+  // 落下中のしずく
+  for (let i=falling.length-1;i>=0;i--){
+    const f=falling[i]; f.t+=dt;
+    if (f.t>=FALL){
+      falling.splice(i,1); inflight--; pool+=VDROP;
+      ripples.push({t:0});
+      sPlip();
+      if (state==='ready') setState('water');
+    }
+  }
+  for (let i=ripples.length-1;i>=0;i--){ ripples[i].t+=dt; if (ripples[i].t>0.6) ripples.splice(i,1); }
+  // 水たまりの見た目
+  const targetPool = pool>0.0015 ? 0.068*Math.sqrt(pool/VDROP) : 0;
+  poolVis += (Math.min(0.17,targetPool)-poolVis)*Math.min(1,dt*(targetPool>poolVis?18:6));
+  // 水と色素
+  if (state!=='dry' && state!=='done'){
+    const nsub=3;
+    let moved=false;
+    for (let s=0;s<nsub;s++) waterStep(dt/nsub);
+    if (maxFd>1e-5 || Q>1e-6) moved=true;
+    if (dyeStep(dt)) moved=true;
+    if (moved){ recomputeTot(); texDirty=true; }
+    if (!bloomed && meanF>RING_R+0.07){ bloomed=true; sChime(); }
+  }
+  const sh = state==='dry'||state==='done' ? 0 : clamp((S-SMIN)/(SMAX-SMIN)*1.6,0,1)*(meanF>0?1:0);
+  sheen += (sh-sheen)*Math.min(1,dt*3);
+  // 状態遷移
+  if (state==='water'){
+    if (!canDrop() && pending===0 && inflight===0 && !dp.busy){ setState('settle'); dp.targetDy=-(cy+0.4*R); }
+  } else if (state==='settle'){
+    if ((pool<0.001 && maxFd<0.004 && stateT>2.5) || stateT>9){ setState('dry'); addTideLine(); recomputeTot(); dryT=0.0001; }
+  } else if (state==='dry'){
+    dryT+=dt;
+    const e=easeIO(dryT/T_DRY);
+    for (let j=0;j<NT;j++) DRY[j]=(F[j]+0.06)*(1-e)*(1+0.14*DRYN[j]*Math.min(1,e*2.5));
+    texDirty=true;
+    if (dryT>=T_DRY){ for (let j=0;j<NT;j++) DRY[j]=-1; setState('done'); doneT=0; sSoft(); }
+  } else if (state==='done'){
+    doneT+=dt;
+  } else if (state==='swap'){
+    paperIn=clamp((stateT-0.35)/0.7,0,1);
+    if (fly){ fly.t+=dt; if (fly.t>=0.9){ if (fly.spot>=0) gallery.push({img:fly.img, spot:fly.spot, rot:fly.rot}); fly=null; } }
+    if (stateT>1.3){ setState('ready'); lastInput=T; lastAuto=T; }
+  }
+}
+
+/* ---------------- 描画 ---------------- */
+function drawPaperShadow(a){
+  ctx.globalAlpha=a;
+  const g=ctx.createRadialGradient(0.03,0.04,0.9,0.03,0.04,1.07);
+  g.addColorStop(0,'rgba(40,30,20,0.22)'); g.addColorStop(1,'rgba(40,30,20,0)');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0.03,0.04,1.07,0,TAU); ctx.fill();
+  ctx.globalAlpha=1;
+}
+
+function drawSheen(){
+  if (sheen<0.02 || meanF<=0) return;
+  ctx.save(); ctx.beginPath();
+  for (let j=0;j<NT;j+=2){ const th=j/NT*TAU, f=F[j]; const x=Math.cos(th)*f, y=Math.sin(th)*f; if (j===0) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+  ctx.closePath(); ctx.clip();
+  const g=ctx.createRadialGradient(-0.26,-0.36,0,-0.26,-0.36,0.8);
+  g.addColorStop(0,`rgba(255,255,255,${0.26*sheen})`); g.addColorStop(0.5,`rgba(255,255,255,${0.09*sheen})`); g.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle=g; ctx.fillRect(-1,-1,2,2);
+  ctx.restore();
+}
+
+function drawPool(){
+  const rp=poolVis;
+  if (rp>0.004){
+    const g=ctx.createRadialGradient(0,0,0,0,0,rp);
+    g.addColorStop(0,'rgba(150,175,200,0.10)'); g.addColorStop(0.75,'rgba(110,135,160,0.16)'); g.addColorStop(1,'rgba(70,92,115,0.30)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,rp,0,TAU); ctx.fill();
+    ctx.lineWidth=0.005; ctx.strokeStyle='rgba(255,255,255,0.40)'; ctx.beginPath(); ctx.arc(0,0,rp*0.95,0,TAU); ctx.stroke();
+    const hx=-rp*0.36, hy=-rp*0.40, hr=rp*0.38;
+    const hg=ctx.createRadialGradient(hx,hy,0,hx,hy,hr);
+    hg.addColorStop(0,'rgba(255,255,255,0.95)'); hg.addColorStop(0.35,'rgba(255,255,255,0.55)'); hg.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(hx,hy,hr,0,TAU); ctx.fill();
+    const kx=rp*0.38, ky=rp*0.42, kr=rp*0.30;
+    const kg=ctx.createRadialGradient(kx,ky,0,kx,ky,kr);
+    kg.addColorStop(0,'rgba(255,255,255,0.35)'); kg.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=kg; ctx.beginPath(); ctx.arc(kx,ky,kr,0,TAU); ctx.fill();
+  }
+  for (const rp2 of ripples){
+    const t=rp2.t/0.6, rr=0.015+easeOut(t)*Math.max(0.09,rp*1.25);
+    ctx.lineWidth=0.006*(1-t)+0.001; ctx.strokeStyle=`rgba(255,255,255,${0.6*(1-t)})`;
+    ctx.beginPath(); ctx.arc(0,0,rr,0,TAU); ctx.stroke();
+  }
+}
+
+const SHDIR=[0.78,0.62], SHCOT=0.5;
+function drawDropperShadow(){
+  if (dp.dy < -(cy+0.3*R)) return;
+  const lift=-dp.dy/(R*ELEV);
+  const h0=GAP/ELEV+lift, len=0.92/ELEV;
+  const fade=clamp(1-lift*0.6,0,1);
+  if (fade<=0) return;
+  for (let i=0;i<16;i++){
+    const t=i/15, h=h0+t*len;
+    const bulb=t>0.66;
+    const w=bulb?0.07:0.035, s=w+0.035*h;
+    const x=SHDIR[0]*h*SHCOT, y=SHDIR[1]*h*SHCOT;
+    ctx.globalAlpha=(bulb?0.10:0.045)*fade;
+    ctx.drawImage(blobC,x-s,y-s,2*s,2*s);
+  }
+  ctx.globalAlpha=1;
+}
+
+function drawDrop(x,y,rd,st){
+  ctx.save(); ctx.translate(x,y); ctx.scale(1/Math.sqrt(st),st);
+  const g=ctx.createRadialGradient(-rd*0.3,-rd*0.35,rd*0.04,0,0,rd);
+  g.addColorStop(0,'rgba(255,255,255,0.95)'); g.addColorStop(0.22,'rgba(230,242,250,0.55)');
+  g.addColorStop(0.8,'rgba(160,195,222,0.45)'); g.addColorStop(1,'rgba(70,100,130,0.65)');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,rd,0,TAU); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.ellipse(rd*0.12,rd*0.5,rd*0.36,rd*0.18,0,0,TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawDropper(){
+  const u=R, x=cx;
+  const bob = (state==='ready')?Math.sin(T*1.7)*0.010*u:0;
+  const tipY=cy-GAP*u+dp.dy+bob;
+  if (tipY < -1.0*u) return;
+  const tw=0.068*u, tipW=0.016*u, taper=0.19*u, tube=0.41*u;
+  const yT=tipY-taper, yTop=yT-tube;
+  const sq=dp.sq;
+  // ぶら下がったしずく
+  if (dp.hang>0.04){
+    const rd=0.030*u*Math.cbrt(dp.hang);
+    const dy=rd*0.82;
+    ctx.fillStyle='rgba(190,215,235,0.35)';
+    ctx.beginPath(); ctx.moveTo(x-tipW*0.45,tipY-1); ctx.quadraticCurveTo(x-rd*0.7,tipY+dy*0.3,x-rd,tipY+dy);
+    ctx.lineTo(x+rd,tipY+dy); ctx.quadraticCurveTo(x+rd*0.7,tipY+dy*0.3,x+tipW*0.45,tipY-1); ctx.fill();
+    drawDrop(x,tipY+dy,rd,1);
+  }
+  // ガラス管
+  const outer=new Path2D();
+  outer.moveTo(x-tipW/2,tipY);
+  outer.bezierCurveTo(x-tipW/2,tipY-taper*0.45,x-tw/2,yT+taper*0.35,x-tw/2,yT);
+  outer.lineTo(x-tw/2,yTop); outer.lineTo(x+tw/2,yTop); outer.lineTo(x+tw/2,yT);
+  outer.bezierCurveTo(x+tw/2,yT+taper*0.35,x+tipW/2,tipY-taper*0.45,x+tipW/2,tipY);
+  outer.quadraticCurveTo(x,tipY+tipW*0.3,x-tipW/2,tipY);
+  outer.closePath();
+  const gt=0.009*u, iw=tw-2*gt, itw=tipW*0.45;
+  const inner=new Path2D();
+  inner.moveTo(x-itw/2,tipY-1);
+  inner.bezierCurveTo(x-itw/2,tipY-taper*0.45,x-iw/2,yT+taper*0.35,x-iw/2,yT);
+  inner.lineTo(x-iw/2,yTop); inner.lineTo(x+iw/2,yTop); inner.lineTo(x+iw/2,yT);
+  inner.bezierCurveTo(x+iw/2,yT+taper*0.35,x+itw/2,tipY-taper*0.45,x+itw/2,tipY-1);
+  inner.closePath();
+  ctx.fillStyle='rgba(232,244,250,0.22)'; ctx.fill(outer);
+  // 中の水
+  const wl=yT-tube*0.52*dp.level;
+  ctx.save(); ctx.clip(inner);
+  const wg=ctx.createLinearGradient(x-iw/2,0,x+iw/2,0);
+  wg.addColorStop(0,'rgba(150,195,228,0.30)'); wg.addColorStop(0.5,'rgba(190,220,242,0.22)'); wg.addColorStop(1,'rgba(110,150,190,0.40)');
+  ctx.fillStyle=wg; ctx.fillRect(x-tw,wl,tw*2,tipY-wl+2);
+  ctx.beginPath(); ctx.ellipse(x,wl,iw/2,iw*0.12,0,0,TAU); ctx.fillStyle='rgba(120,160,195,0.35)'; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x,wl+iw*0.02,iw/2,iw*0.10,0,0,Math.PI); ctx.strokeStyle='rgba(255,255,255,0.55)'; ctx.lineWidth=1*dpr; ctx.stroke();
+  ctx.restore();
+  ctx.lineWidth=1.3*dpr; ctx.strokeStyle='rgba(55,75,90,0.55)'; ctx.stroke(outer);
+  ctx.lineWidth=0.9*dpr; ctx.strokeStyle='rgba(255,255,255,0.35)'; ctx.stroke(inner);
+  // ハイライト
+  const hg=ctx.createLinearGradient(x-tw*0.36,0,x-tw*0.12,0);
+  hg.addColorStop(0,'rgba(255,255,255,0)'); hg.addColorStop(0.5,'rgba(255,255,255,0.75)'); hg.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle=hg; ctx.fillRect(x-tw*0.36,yTop+0.02*u,tw*0.24,tube-0.03*u);
+  ctx.fillStyle='rgba(255,255,255,0.22)'; ctx.fillRect(x+tw*0.24,yTop+0.03*u,tw*0.06,tube-0.05*u);
+  ctx.beginPath(); ctx.moveTo(x-tw*0.22,yT+0.01*u); ctx.quadraticCurveTo(x-tw*0.14,yT+taper*0.5,x-tipW*0.2,tipY-0.012*u);
+  ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=1.6*dpr; ctx.stroke();
+  // 目盛り
+  ctx.strokeStyle='rgba(255,255,255,0.65)'; ctx.lineWidth=1*dpr;
+  for (let i=1;i<=4;i++){ const yy=yTop+tube*i/5; ctx.beginPath(); ctx.moveTo(x+tw*0.04,yy); ctx.lineTo(x+tw*(i%2?0.22:0.32),yy); ctx.stroke(); }
+  // ゴム球
+  const yB=yTop+0.035*u;
+  const neck=0.084*u, body=0.138*u*(1-0.22*sq), bh=0.30*u*(1-0.06*sq);
+  const bulb=new Path2D();
+  bulb.moveTo(x-neck/2,yB);
+  bulb.lineTo(x-neck/2,yB-0.05*u);
+  bulb.bezierCurveTo(x-neck/2,yB-0.08*u,x-body/2,yB-0.09*u,x-body/2,yB-0.15*u);
+  bulb.bezierCurveTo(x-body/2,yB-bh+0.02*u,x-body*0.3,yB-bh,x,yB-bh);
+  bulb.bezierCurveTo(x+body*0.3,yB-bh,x+body/2,yB-bh+0.02*u,x+body/2,yB-0.15*u);
+  bulb.bezierCurveTo(x+body/2,yB-0.09*u,x+neck/2,yB-0.08*u,x+neck/2,yB-0.05*u);
+  bulb.lineTo(x+neck/2,yB); bulb.closePath();
+  const bg=ctx.createLinearGradient(x-body/2,0,x+body/2,0);
+  bg.addColorStop(0,'#c54a3e'); bg.addColorStop(0.22,'#e0695b'); bg.addColorStop(0.5,'#b5322a'); bg.addColorStop(1,'#5a1410');
+  ctx.fillStyle=bg; ctx.fill(bulb);
+  ctx.lineWidth=1*dpr; ctx.strokeStyle='rgba(60,10,8,0.6)'; ctx.stroke(bulb);
+  ctx.save(); ctx.clip(bulb);
+  const sg=ctx.createRadialGradient(x-body*0.22,yB-bh*0.72,0,x-body*0.22,yB-bh*0.72,body*0.4);
+  sg.addColorStop(0,'rgba(255,230,225,0.55)'); sg.addColorStop(1,'rgba(255,230,225,0)');
+  ctx.fillStyle=sg; ctx.fillRect(x-body,yB-bh-0.02*u,body*2,bh);
+  // つまみの溝
+  for (let i=0;i<3;i++){ const yy=yB-0.012*u-i*0.012*u; ctx.beginPath(); ctx.moveTo(x-neck/2,yy); ctx.lineTo(x+neck/2,yy); ctx.strokeStyle='rgba(60,10,8,0.35)'; ctx.lineWidth=1*dpr; ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawFalling(){
+  for (const f of falling){
+    const t=f.t/FALL, y=f.y0+(f.y1-f.y0)*t*t;
+    drawDrop(cx,y,0.028*R,1+0.18*t);
+  }
+}
+
+function drawThumb(img,x,y,r,rot,alpha){
+  const c=Math.cos(rot), s=Math.sin(rot);
+  ctx.globalAlpha=alpha*0.5;
+  ctx.setTransform(r,0,0,r*TILT,x+0.06*r,y+0.08*r*TILT);
+  const g=ctx.createRadialGradient(0,0,0.8,0,0,1.15); g.addColorStop(0,'rgba(40,22,8,0.45)'); g.addColorStop(1,'rgba(40,22,8,0)');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,1.15,0,TAU); ctx.fill();
+  ctx.globalAlpha=alpha;
+  ctx.setTransform(c*r,TILT*s*r,-s*r,TILT*c*r,x,y);
+  ctx.drawImage(img,-1,-1,2,2);
+  ctx.globalAlpha=1;
+  ctx.setTransform(1,0,0,1,0,0);
+}
+
+function drawGallery(){
+  const tops={};
+  for (const it of gallery){ if (it.spot<spots.length) (tops[it.spot]=tops[it.spot]||[]).push(it); }
+  for (const k in tops){
+    const sp=spots[k]; const arr=tops[k];
+    const from=Math.max(0,arr.length-3);
+    for (let i=from;i<arr.length;i++){ const o=(i-from)*0.04*sp.r; drawThumb(arr[i].img,sp.x+o,sp.y-o,sp.r,arr[i].rot,1); }
+  }
+}
+
+function drawButton(){
+  if (state!=='done') return;
+  const a=clamp((doneT-0.8)/0.8,0,1); if (a<=0) return;
+  const p=1+0.06*Math.sin(T*3.2);
+  const r=btn.r*0.62*p, x=btn.x, y=btn.y;
+  ctx.globalAlpha=a;
+  for (let i=2;i>=0;i--){
+    const ox=i*0.10*r, oy=i*0.10*r;
+    ctx.setTransform(r,0,0,r*TILT,x+ox+0.08*r,y+oy+0.1*r);
+    ctx.fillStyle='rgba(40,22,8,0.25)'; ctx.beginPath(); ctx.arc(0,0,1.05,0,TAU); ctx.fill();
+    ctx.setTransform(r,0,0,r*TILT,x+ox,y+oy);
+    ctx.fillStyle=i===0?'#fbfbf8':'#ecece6'; ctx.beginPath(); ctx.arc(0,0,1,0,TAU); ctx.fill();
+    ctx.lineWidth=0.03; ctx.strokeStyle='rgba(120,120,110,0.6)'; ctx.stroke();
+  }
+  ctx.setTransform(r,0,0,r*TILT,x,y);
+  ctx.beginPath(); ctx.arc(0,0,0.34,0,TAU); ctx.lineWidth=0.11; ctx.strokeStyle='#161618'; ctx.stroke();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha=1;
+}
+
+function draw(){
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalCompositeOperation='source-over'; ctx.globalAlpha=1;
+  ctx.drawImage(bgC,0,0);
+  drawGallery();
+  // ろ紙
+  const pa = state==='swap' ? easeOut(paperIn) : 1;
+  if (pa>0){
+    const sc=1+0.04*(1-pa), oy=-0.10*R*(1-pa);
+    ctx.setTransform(R*sc,0,0,R*sc*TILT,cx,cy+oy);
+    drawPaperShadow(pa);
+    ctx.globalAlpha=pa;
+    ctx.drawImage(paperC,-1,-1,2,2);
+    ctx.globalCompositeOperation='multiply';
+    ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality='high';
+    ctx.drawImage(texC,-1,-1,2,2);
+    ctx.globalCompositeOperation='source-over';
+    ctx.globalAlpha=1;
+    drawSheen(); drawPool();
+    ctx.setTransform(R,0,0,R*TILT,cx,cy);
+    drawDropperShadow();
+  }
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.drawImage(fgC,fgX,fgY);
+  // 移動中のスナップショット
+  if (fly){
+    const t=easeIO(fly.t/0.9);
+    const sp = fly.spot>=0 ? spots[fly.spot] : {x:cx, y:-R, r:R*0.3};
+    const x=cx+(sp.x-cx)*t, y=cy+(sp.y-cy)*t - Math.sin(t*Math.PI)*0.25*R;
+    const r=R+(sp.r-R)*t;
+    drawThumb(fly.img,x,y,r,fly.rot*t,1);
+  }
+  drawDropper();
+  drawFalling();
+  drawButton();
+}
+
+/* ---------------- ループ ---------------- */
+const stats={upd:0,tex:0,draw:0,frame:0,n:0,maxFrame:0};
+let lastTs=0;
+function frame(ts){
+  const now=ts/1000; let dt=lastTs?now-lastTs:1/60; lastTs=now;
+  if (dt>0.05) dt=0.05; if (dt<0) dt=0;
+  const a=performance.now();
+  update(dt);
+  const b=performance.now();
+  if (texDirty){ renderTex(); texDirty=false; }
+  const c=performance.now();
+  draw();
+  const d=performance.now();
+  const k=0.05;
+  stats.upd+=(b-a-stats.upd)*k; stats.tex+=(c-b-stats.tex)*k; stats.draw+=(d-c-stats.draw)*k; stats.frame+=(d-a-stats.frame)*k; stats.n++;
+  if (stats.n>30 && d-a>stats.maxFrame) stats.maxFrame=d-a;
+  requestAnimationFrame(frame);
+}
+
+let rzT=0;
+window.addEventListener('resize',()=>{ clearTimeout(rzT); rzT=setTimeout(layout,150); });
+newPaper(paperSeed);
+layout();
+requestAnimationFrame(frame);
+
+// テスト・確認用（UI には出ない）
+window.__f65={
+  get state(){return state;}, get T(){return T;}, stats,
+  info(){ return {state, T:+T.toFixed(2), W:+W.toFixed(3), pool:+pool.toFixed(3), S:+S.toFixed(3), meanF:+meanF.toFixed(3), bloomed, dryT:+dryT.toFixed(2), gallery:gallery.length}; },
+  tap(){ onDown({preventDefault(){} }); onUp(); }
+};
+})();
+</script>
+</body>
+</html>
