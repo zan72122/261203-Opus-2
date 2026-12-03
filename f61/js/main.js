@@ -504,7 +504,8 @@
       const mid = (C.ty0 + C.ty1) / 2, half = (C.ty1 - C.ty0) * 0.38;
       if (!o.luminous && o.dark > 0.6) return ['up', a, C.bx, mid, half];
       if (o.white > 0.5) return ['down', a, C.bx, mid, half];
-      if (o.blurFo > 0.35 && o.deep < 0.5 && o.surf < 0.5) return ['spin', a, C.fx, C.fy, C.Rf * 0.62];
+      // show the way back to sharp: turn the focus knob the other way
+      if (o.blurFo > 0.35 && o.deep < 0.5 && o.surf < 0.5) return [S.fo > 0 ? 'back' : 'spin', a, C.fx, C.fy, C.Rf * 0.62];
     }
     const eff = PL.eff(S), th = PL.LAMPS[eff];
     const a0 = !S.everTouched ? smooth(1.2, 2.2, S.t) : smooth(5, 6, S.t - Math.max(S.lastInput, S.lastZoom || 0));

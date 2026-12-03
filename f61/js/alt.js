@@ -178,10 +178,12 @@
       }
     }
     // cuticle scales (like roof tiles), visible once they are a few pixels apart
-    const sp = 6, va = smooth(3.5, 8, sp * S);
-    if (va > 0) {
+    const sp = 6, va = smooth(4.2, 8.5, sp * S);
+    if (va > 0.03) {
       const k0 = Math.floor(s0 / sp) - 2, k1 = Math.ceil(s1 / sp) + 2;
-      const nU = 26;
+      // far away there are hundreds of tiny scales: fewer points, no shading, one path
+      const dense = k1 - k0 > 70;
+      const nU = dense ? 8 : 26;
       const edge = (k) => {
         const pts = [];
         const sk = k * sp + (hash(k, 0, 31) - 0.5) * 1.6;
@@ -191,49 +193,31 @@
         }
         return pts;
       };
+      const NG = 4, groups = [];
+      for (let m = 0; m < NG; m++) groups.push(new Path2D());
+      const all = new Path2D();
       let prev = edge(k0);
-      for (let k = k0; k < k1; k++) {
-        const cur = edge(k + 1);
-        // shingle shading between two edges
-        const a = prev[nU >> 1][0], b = cur[nU >> 1][0];
-        const sg = ctx.createLinearGradient(a, 0, b, 0);
-        sg.addColorStop(0, 'rgba(255,228,190,' + 0.2 * va + ')'); sg.addColorStop(0.35, 'rgba(255,228,190,0)'); sg.addColorStop(1, 'rgba(25,12,4,' + 0.22 * va + ')');
-        ctx.fillStyle = sg;
-        ctx.beginPath();
-        prev.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-        for (let i = cur.length - 1; i >= 0; i--) ctx.lineTo(cur[i][0], cur[i][1]);
-        ctx.closePath(); ctx.fill();
-        // fine striations on big scales
-        if (S > 14) {
-          ctx.strokeStyle = 'rgba(255,230,200,' + 0.06 * va + ')'; ctx.lineWidth = 0.12;
-          ctx.beginPath();
-          for (let u = -34; u <= 34; u += 1.7) { ctx.moveTo(a + 0.4, u); ctx.lineTo(b - 0.5, u + 0.2); }
-          ctx.stroke();
-        }
-        prev = cur;
-      }
-      ctx.lineJoin = 'round';
-      const lw = clamp(0.42 * S, 0.9, 4.5) / S;
       for (let k = k0; k <= k1; k++) {
-        const e = edge(k);
-        const p = new Path2D();
-        e.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1])));
-        ctx.save(); ctx.translate(0.5, 0);
-        ctx.strokeStyle = 'rgba(30,14,4,' + 0.42 * va + ')'; ctx.lineWidth = lw * 1.3; ctx.stroke(p);
-        ctx.restore();
-        ctx.strokeStyle = 'rgba(255,226,186,' + 0.6 * va + ')'; ctx.lineWidth = lw; ctx.stroke(p);
-        if (o.rainbow > 0.01) {
-          // thin-film colours: rainbow bands that follow each scale's edge
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          const bw = Math.min(0.45, 2.2 / Math.max(S, 1e-3) + 0.12);
-          for (let q = 0; q < SPEC.length; q++) {
-            ctx.translate(-bw, 0);
-            ctx.strokeStyle = N.rgba(spec(q + k), 0.2 * o.rainbow * va);
-            ctx.lineWidth = bw * 1.3;
-            ctx.stroke(p);
+        const e = k === k0 ? prev : edge(k);
+        const p = groups[((k % NG) + NG) % NG];
+        e.forEach((q, i) => { if (i) { p.lineTo(q[0], q[1]); all.lineTo(q[0], q[1]); } else { p.moveTo(q[0], q[1]); all.moveTo(q[0], q[1]); } });
+        if (!dense && k > k0) {
+          // shingle shading between two edges
+          const x0 = prev[nU >> 1][0], x1 = e[nU >> 1][0];
+          const sg = ctx.createLinearGradient(x0, 0, x1, 0);
+          sg.addColorStop(0, 'rgba(255,228,190,' + 0.2 * va + ')'); sg.addColorStop(0.35, 'rgba(255,228,190,0)'); sg.addColorStop(1, 'rgba(25,12,4,' + 0.22 * va + ')');
+          ctx.fillStyle = sg;
+          ctx.beginPath();
+          prev.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
+          for (let i = e.length - 1; i >= 0; i--) ctx.lineTo(e[i][0], e[i][1]);
+          ctx.closePath(); ctx.fill();
+          // fine striations on big scales
+          if (S > 14) {
+            ctx.strokeStyle = 'rgba(255,230,200,' + 0.06 * va + ')'; ctx.lineWidth = 0.12;
+            ctx.beginPath();
+            for (let u = -34; u <= 34; u += 1.7) { ctx.moveTo(x0 + 0.4, u); ctx.lineTo(x1 - 0.5, u + 0.2); }
+            ctx.stroke();
           }
-          ctx.restore();
         }
         // twinkles along the edges
         if (S > 2.5 && hash(k, Math.floor(t * 1.3), 5) < 0.12) {
@@ -241,6 +225,28 @@
           const q = e[Math.round(((uu - u0 + 1) / (u1 - u0 + 2)) * nU)] || e[0];
           twk.push([q[0], q[1], Math.sin(Math.PI * ph) * (o.rainbow > 0.3 ? 1 : 0.6)]);
         }
+        prev = e;
+      }
+      ctx.lineJoin = 'round';
+      const lw = clamp(0.42 * S, 0.9, 4.5) / S;
+      ctx.save(); ctx.translate(0.5, 0);
+      ctx.strokeStyle = 'rgba(30,14,4,' + 0.42 * va + ')'; ctx.lineWidth = lw * 1.3; ctx.stroke(all);
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,226,186,' + 0.6 * va + ')'; ctx.lineWidth = lw; ctx.stroke(all);
+      if (o.rainbow > 0.01) {
+        // thin-film colours: rainbow bands that follow each scale's edge
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const bw = Math.min(0.7, 3.6 / Math.max(S, 1e-3) + 0.2);
+        for (let q = 0; q < 4; q++) {
+          ctx.translate(-bw, 0);
+          for (let m = 0; m < NG; m++) {
+            ctx.strokeStyle = N.rgba(spec(q * 2 + m * 3), 0.22 * o.rainbow * va);
+            ctx.lineWidth = bw * 1.25;
+            ctx.stroke(groups[m]);
+          }
+        }
+        ctx.restore();
       }
     }
     ctx.restore(); // clip
