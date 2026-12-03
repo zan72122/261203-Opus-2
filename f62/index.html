@@ -1046,7 +1046,7 @@ const WS_MASK = mk(56, 39);
 const BLUR = mk(SW, SH), blc = BLUR.getContext('2d');
 const TB = mk(64, 44), tbc = TB.getContext('2d');
 const SHS = mk(214, 146), shs = SHS.getContext('2d');   // 形ボケの元（小さく）
-const SHP = mk(320, 218), shp = SHP.getContext('2d');   // 形ボケのたたみこみ
+const SHP = mk(256, 174), shp = SHP.getContext('2d');   // 形ボケのたたみこみ
 for (const c of [blc, ws1, ws2, wc, tbc, shs, shp]) { c.imageSmoothingEnabled = true; try { c.imageSmoothingQuality = 'medium'; } catch (e) {} }
 
 /* ---- 穴の形（丸・星・ハート） ---- */
@@ -1079,7 +1079,7 @@ function kernelPts(shape, n) {
   for (let i = 0; i < n; i++) out.push(inner[Math.floor((i + 0.5) * inner.length / n)]);
   return out;
 }
-const KER = [null, kernelPts(1, 15), kernelPts(2, 15)];
+const KER = [null, kernelPts(1, 11), kernelPts(2, 11)];
 const HLCOL = [[255, 252, 236], [255, 204, 128], [255, 104, 100], [255, 222, 110], [130, 236, 140], [125, 180, 255], [255, 140, 214], [255, 160, 84]];
 function bokehSprite(shape, col) {
   const S = 48, cv = mk(S, S), c = cv.getContext('2d');
@@ -1150,16 +1150,16 @@ function composeWall() {
   } else if (ap.shape) {
     // 穴の形でたたみこむ（像のふちがその形にぼける）
     shs.drawImage(scene, 0, 0, 214, 146);
-    const ker = KER[ap.shape], rad = 7.5;
+    const ker = KER[ap.shape], rad = 6;
     shp.globalCompositeOperation = 'copy'; shp.globalAlpha = 1;
-    shp.drawImage(SHS, 0, 0, 320, 218);
+    shp.drawImage(SHS, 0, 0, 256, 174);
     shp.globalCompositeOperation = 'source-over';
     for (let i = 0; i < ker.length; i++) {
       shp.globalAlpha = 1 / (i + 2);
-      shp.drawImage(SHS, ker[i][0] * rad, -ker[i][1] * rad, 320, 218);   // 上下反転後に正立した形になるよう縦を逆に
+      shp.drawImage(SHS, ker[i][0] * rad, -ker[i][1] * rad, 256, 174);   // 上下反転後に正立した形になるよう縦を逆に
     }
     shp.globalAlpha = 1;
-    src = SHP; sw = 320; sh = 218;
+    src = SHP; sw = 256; sh = 174;
   }
   wc.globalCompositeOperation = 'source-over'; wc.globalAlpha = 1;
   if (k === 'double') {     // 穴が2つ → 像が2つ重なる
@@ -1310,6 +1310,25 @@ function updateDust(dt, t) {
 let U = 1;                                   // 画面の短い辺（デバイス px）
 const HUD = { wheel: { x: 0, y: 0, r: 1 }, crank: { x: 0, y: 0, r: 1 }, lamp: { x: 0, s: 1 }, album: { x: 0, y: 0, r: 1 } };
 let uiA = 0, viewT = 0, hudL = 0.5;
+// 道具のヒント：しばらく触っていない道具を順番にそっと動かす（文字なし）
+const hudUsed = { wheel: -99, lamp: -99, crank: -99, album: -99 };
+let hintK = 0, hintNext = 3, hintFx = { wheel: 0, crank: 0, album: 0 };
+function updateHudHints(dt) {
+  for (const k in hintFx) hintFx[k] = Math.max(0, hintFx[k] - dt / 1.6);
+  if (uiA < 0.99 || albumOpen) return;
+  hintNext -= dt;
+  if (hintNext > 0) return;
+  const order = store.photos.length || cards.length ? ['wheel', 'lamp', 'crank', 'album'] : ['wheel', 'lamp', 'crank'];
+  for (let i = 0; i < order.length; i++) {
+    const k = order[(hintK + i) % order.length];
+    if (tAll - hudUsed[k] > 25) {
+      if (k === 'lamp') lamp.swingV += 2.2; else hintFx[k] = 1;
+      hintK = (hintK + i + 1) % order.length;
+      break;
+    }
+  }
+  hintNext = 7;
+}
 function layoutHud() {
   U = Math.min(cw, ch);
   const m = 0.022 * U;
@@ -1612,6 +1631,7 @@ function update(dt) {
   if (phase === 'view') viewT += dt;
   uiA = sstep(0.8, 2.2, viewT);
   hudL = clamp(0.4 + 0.55 * lit + 0.6 * lamp.level, 0, 1);
+  updateHudHints(dt);
   pollPointers();
   if (!dragging && tAll - lastInteract > 2.4) yawOffT *= Math.exp(-dt * 0.9);
   yawOff += (yawOffT - yawOff) * Math.min(1, dt * 6);
@@ -1631,6 +1651,7 @@ function update(dt) {
   if (endFx > 0) endFx = Math.max(0, endFx - dt / 6);
   if (AC && AC.state === 'running') {
     setAmbient(0.05 * lit);
+    if (RAING) { const v = 0.045 * W.rain * (0.3 + 0.7 * lit) * Math.min(1, Math.abs(sRate)); if (Math.abs(v - rainLevel) > 0.003) { rainLevel = v; RAING.gain.setTargetAtTime(v, AC.currentTime, 0.5); } }
     if (lit > 0.3) {
       evGull -= dt; evHorn -= dt; evBell -= dt;
       if (evGull < 0) { sGull(0.55 + R() * 0.3); evGull = 9 + R() * 14; }
@@ -2004,7 +2025,7 @@ function drawWheelHud() {
   if (wheel.off) {
     const wob = wheel.lie > 0 && wheel.lie < 1 ? Math.sin(tAll * 26) * 0.12 * (1 - wheel.lie) : 0;
     drawWheelDisc(wheel.ox, wheel.oy, r, -wheel.orot, wheel.lie, wob);
-  } else drawWheelDisc(W0.x, W0.y, r, wheel.ang, 0, 0);
+  } else drawWheelDisc(W0.x, W0.y, r, wheel.ang + Math.sin(hintFx.wheel * Math.PI * 3) * 0.18 * hintFx.wheel, 0, 0);
   c.strokeStyle = rgb(205 * hudL, 165 * hudL, 80 * hudL); c.lineWidth = r * 0.07;
   c.beginPath(); c.arc(wx, wy, r * 0.3, 0, TAU); c.stroke();
   c.fillStyle = rgb(205 * hudL, 165 * hudL, 80 * hudL);
@@ -2049,6 +2070,9 @@ function drawLampHud() {
 function drawCrankHud() {
   const c = ctx, C = crank, x = HUD.crank.x, y = HUD.crank.y, r = HUD.crank.r;
   c.fillStyle = 'rgba(0,0,0,0.35)'; c.beginPath(); c.arc(x + r * 0.07, y + r * 0.09, r * 1.02, 0, TAU); c.fill();
+  if (hintFx.crank > 0 && !C.broken) {      // 取っ手がひとまわり、ぐるっと
+    C.ang += frameDt * 4 * hintFx.crank;
+  }
   // 昼と夜の文字盤（外の時間がひと目でわかる）
   c.save(); c.translate(x, y);
   c.beginPath(); c.arc(0, 0, r, 0, TAU); c.clip();
@@ -2081,7 +2105,7 @@ function drawCrankHud() {
   c.restore();
 }
 function drawAlbumHud() {
-  const c = ctx, A = HUD.album, r = A.r * (1 + albumPulse * 0.25);
+  const c = ctx, A = HUD.album, r = A.r * (1 + albumPulse * 0.25 + Math.sin(hintFx.album * Math.PI * 4) * 0.12 * hintFx.album);
   c.save(); c.translate(A.x, A.y); c.rotate(-0.08);
   c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(-r * 0.85 + r * 0.08, -r * 0.62 + r * 0.1, r * 1.7, r * 1.24);
   c.fillStyle = rgb(170 * hudL + 20, 60 * hudL + 10, 50 * hudL + 10); c.fillRect(-r * 0.85, -r * 0.62, r * 1.7, r * 1.24);
@@ -2415,7 +2439,7 @@ function render() {
     ctx.drawImage(VIGF, cw - bw, bh, bw, ch - 2 * bh, cw - bw, bh, bw, ch - 2 * bh);
     ctx.globalAlpha = 1;
   }
-  drawHud();
+  if (!OFF.has('hud')) drawHud();
   if (DEBUG) {
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, 260 * DPR, 22 * DPR);
     ctx.fillStyle = '#0f0'; ctx.font = (13 * DPR) + 'px monospace';
@@ -2613,6 +2637,7 @@ cv.addEventListener('pointerdown', e => {
   const h = hitHud(px, py);
   if (h) {
     p.mode = h;
+    hudUsed[h === 'wheelfix' ? 'wheel' : h === 'bulb' || h === 'cord' ? 'lamp' : h] = tAll;
     if (h === 'wheel') { p.la = Math.atan2(py - HUD.wheel.y, px - HUD.wheel.x); }
     if (h === 'crank') { p.la = Math.atan2(py - HUD.crank.y, px - HUD.crank.x); }
     if (h === 'cord') lamp.pull = 1;
@@ -2694,7 +2719,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 /* =====================================================================
    音（Web Audio で合成。部屋の中なのでこもった音）
    ===================================================================== */
-let AC = null, MASTER = null, NOISE = null, AMB = null, ambLevel = -1;
+let AC = null, MASTER = null, NOISE = null, AMB = null, ambLevel = -1, RAING = null, rainLevel = -1;
 function audioUnlock() {
   try {
     if (!AC) {
@@ -2728,6 +2753,10 @@ function startAmbient() {
   src.connect(lp); lp.connect(swell); swell.connect(out); out.connect(MASTER);
   src.start(t); lfo.start(t);
   AMB = out;
+  const rs = AC.createBufferSource(); rs.buffer = NOISE; rs.loop = true;
+  const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1400;
+  RAING = AC.createGain(); RAING.gain.value = 0;
+  rs.connect(hp); hp.connect(RAING); RAING.connect(MASTER); rs.start(t, 0.7);
 }
 function setAmbient(v) {
   if (!AMB) return;
