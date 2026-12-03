@@ -1682,6 +1682,7 @@
     setQuality(q) { quality = q; },
     newSession(sd) { newSession(sd); },
     get G() { return G; },
+    get replay() { return { x: replay.x, y: replay.y, a: replay.a }; },
   };
 
   resize();
