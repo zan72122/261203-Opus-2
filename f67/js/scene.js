@@ -175,6 +175,12 @@
     return sh;
   }
 
+  // さかさま世界：空の物を自分の中心でくるりと回す
+  function flipM(m, S, cx, cy) {
+    var f = S.worldFlip || 0;
+    return f > 0.001 ? M.mul(m, M.piv(cx || 0, cy || 0, Math.PI * F.ease(f), 1)) : m;
+  }
+
   // ---------------------------------------------------------------- シーン構築
   F.buildScene = function () {
     var objs = [];
@@ -199,6 +205,7 @@
       }
       var mg = o.margin || 0.02;
       o.bb = [bb[0] - mg, bb[1] - mg, bb[2] + mg, bb[3] + mg];
+      if (o.pup) o.update = function (st, S, dt) { F.play.pupUpdate(o, st, S, dt); };
       if (o.holes) {
         var cp = new Path2D();
         cp.rect(o.bb[0] - 1, o.bb[1] - 1, o.bb[2] - o.bb[0] + 2, o.bb[3] - o.bb[1] + 2);
@@ -329,6 +336,9 @@
       });
       return obj({
         id: 'castle', z: z, parts: parts, holes: holes, sprite: true, bbx: [-0.45, 0, 0.45, 1.06],
+        windows: [[-0.05, 0.47], [0.07, 0.47], [0.01, 0.6], [-0.3275, 0.445], [-0.3275, 0.287], [0.335, 0.415],
+          [0.335, 0.267], [-0.19, 0.266], [0.21, 0.266], [-0.142, 0.682], [0.152, 0.682]],
+        door: [0.01, 0.23],
         sticks: [[-0.55, bottom], [0.6, bottom]], blocks: true, tableShadow: [AX - 1.0, AX + 1.05],
         update: function (st, S, dt) {
           st.t = S.t;
@@ -441,38 +451,48 @@
           { sh: lp, xf: lantXf }
         ],
         sticks: [[0.0, 0.03]],
-        update: function (st, S, dt) {
-          if (!st.init) {
-            st.init = 1; st.x = -0.86; st.mode = 'idle'; st.ph = 0; st.timer = 0; st.paused = false;
-            st.legA = 0; st.armA = 0; st.swing = 0;
-          }
+        // 操作用の情報：箱（足もとが y=0）、回転の中心、逆さまの時の棒の位置、ふだんの場所
+        pup: { kind: 'child', box: [-0.06, 0, 0.12, 0.23], ctr: [0.03, 0.115], stickAlt: [0.0, 0.2], homeX: -0.86, face: 1, h: 0.23 },
+        // おまかせの動き（もとの劇）：城の前で止まってランタンを掲げ、扉が開く
+        auto: function (st, S, dt) {
           var walking = false;
-          if (S.phase === 'play') {
-            if (st.mode === 'idle') { st.mode = 'wait'; st.timer = 0; }
-            if (st.mode === 'wait') { st.timer += dt; if (st.timer > 3) st.mode = 'walk'; }
-            else if (st.mode === 'walk') {
-              st.x += 0.066 * dt; walking = true;
-              if (!st.paused && st.x > 0.0) { st.mode = 'pause'; st.timer = 0; }
-              if (st.x > 1.62) { st.mode = 'away'; st.timer = 0; }
-            } else if (st.mode === 'pause') {
-              st.timer += dt;
-              if (st.timer > 6.5) { st.mode = 'walk'; st.paused = true; }
-            } else if (st.mode === 'away') {
-              st.timer += dt;
-              if (st.timer > 5) { st.x = -1.62; st.paused = false; st.mode = 'walk'; }
-            }
+          st.face = 1;
+          if (st.mode === 'idle') { st.mode = 'wait'; st.timer = 0; }
+          if (st.mode === 'wait') { st.timer += dt; if (st.timer > 3) st.mode = 'walk'; }
+          else if (st.mode === 'walk') {
+            st.x += 0.066 * dt; walking = true;
+            if (!st.paused && st.x > 0.0 && st.x < 0.12) { st.mode = 'pause'; st.timer = 0; }
+            if (st.x > 1.62) { st.mode = 'away'; st.timer = 0; }
+          } else if (st.mode === 'pause') {
+            st.timer += dt;
+            if (st.timer > 6.5) { st.mode = 'walk'; st.paused = true; }
+          } else if (st.mode === 'away') {
+            st.timer += dt;
+            if (st.timer > 2.5) { st.x = -1.62; st.paused = false; st.mode = 'walk'; }
           }
           st.walking = walking;
-          if (walking) st.ph += dt * 6.2;
-          var tl = walking ? 0.36 * Math.sin(st.ph) : 0;
+          // ランタンをゆっくり上げ下げ（いちばん高い時に触ると上手に入れる）
+          st.raise = st.mode === 'pause' ? F.sstep(0.3, 1.2, st.timer) * (1 - F.sstep(5.4, 6.3, st.timer)) * (0.6 + 0.4 * Math.sin((st.timer - 1.2) * 2.2)) : 0;
+          st.autoDoor = st.mode === 'pause' && st.timer > 1.2 && st.timer < 5.6;
+        },
+        // 再開する時の調整（いまの場所から劇に戻る）
+        resume: function (st) {
+          st.mode = 'wait'; st.timer = 2.0;
+          st.paused = st.x > 0.12;
+          if (st.x > 1.62) { st.mode = 'away'; st.timer = 0; }
+        },
+        anim: function (st, S, dt) {
+          if (st.walking) st.ph += dt * 6.2;
+          var tl = st.walking ? 0.36 * Math.sin(st.ph) : 0;
+          if (st.riding) tl = 0.55;
+          if (st.dance > 0.01) tl = F.lerp(tl, 0.3 * Math.sin(st.dph), st.dance);
+          if (st.kick) tl = 0.5 * Math.sin(S.t * 9);
           st.legA += (tl - st.legA) * Math.min(1, dt * 8);
-          var lift = st.mode === 'pause' ? F.sstep(0.3, 1.5, st.timer) * (1 - F.sstep(5.0, 6.2, st.timer)) : 0;
-          st.armA = -0.04 + 0.6 * lift + (walking ? 0.05 * Math.sin(st.ph * 2) : 0.02 * Math.sin(S.t * 0.9));
-          st.swing = -st.armA + (walking ? 0.16 : 0.05) * Math.sin(S.t * 2.7);
-          S.doorWant = st.mode === 'pause' && st.timer > 1.2 && st.timer < 5.6;
-          S.childPause = st.mode === 'pause' ? st.timer : -1;
-          var y = F.groundY(st.x) + (walking ? 0.004 * Math.abs(Math.sin(st.ph)) : 0) - 0.002;
-          st.m = M.tr(st.x, y);
+          var arm = -0.04 + 0.6 * (st.raise || 0) + (st.walking ? 0.05 * Math.sin(st.ph * 2) : 0.02 * Math.sin(S.t * 0.9));
+          if (st.dance > 0.01) arm = F.lerp(arm, 0.35 + 0.35 * Math.sin(st.dph * 0.5), st.dance);
+          st.armA += (arm - st.armA) * Math.min(1, dt * 10);
+          st.swing = -st.armA + (st.walking ? 0.16 : 0.05) * Math.sin(S.t * 2.7) + (st.swingK || 0);
+          st.yoff = st.walking ? 0.004 * Math.abs(Math.sin(st.ph)) - 0.002 : -0.002;
         }
       });
     })();
@@ -490,15 +510,16 @@
       var ears = new Shape();
       ears.ellipse(0.022, 0.093, 0.0078, 0.028, 0.32);
       ears.ellipse(0.035, 0.091, 0.0072, 0.027, 0.08);
-      obj({
+      var rabbit = obj({
         id: 'rabbit', z: Z.chr, margin: 0.02, bbx: [-0.06, -0.01, 0.07, 0.13],
         parts: [{ sh: sh }, { sh: ears, xf: function (st) { return M.piv(0.03, 0.07, st.ear, 1); } }],
         sticks: [[-0.004, 0.02]],
-        update: function (st, S, dt) {
+        pup: { kind: 'rabbit', box: [-0.055, 0, 0.06, 0.12], ctr: [0.0, 0.055], stickAlt: [-0.004, 0.09], homeX: -0.56, face: 1, h: 0.12 },
+        // おまかせ：女の子のあとをぴょんぴょんついていく
+        auto: function (st, S, dt) {
           var c = child.st;
-          if (!st.init) { st.init = 1; st.x = -0.56; st.hop = -1; st.rest = 0; st.ear = 0; st.tilt = 0; }
-          var target = c.x - 0.3;
-          if (S.phase !== 'play') target = -0.56;
+          st.face = 1;
+          var target = (c.x !== undefined ? c.x : -0.86) - 0.3;
           if (target - st.x > 0.9 || target - st.x < -0.9) { st.x = target; st.hop = -1; }
           var yoff = 0;
           if (st.hop < 0) {
@@ -516,8 +537,14 @@
             st.tilt = 0.25 * Math.cos(Math.PI * h) * Math.sin(Math.PI * h) * 2;
             if (st.hop >= 1) { st.hop = -1; st.rest = 0.12 + Math.random() * 0.2; }
           }
+          st.ayoff = yoff;
+        },
+        resume: function (st) { st.hop = -1; st.rest = 0.3; },
+        anim: function (st, S, dt) {
           st.ear = 0.12 * Math.max(0, Math.sin(S.t * 1.3)) * Math.max(0, Math.sin(S.t * 5.1));
-          st.m = M.mul(M.tr(st.x, F.groundY(st.x) + yoff - 0.002), M.trs(0, 0, st.tilt, 1, 1));
+          if (st.dance > 0.01) st.ear += st.dance * 0.25 * Math.sin(st.dph);
+          if (st.ctl !== 'auto') { st.ayoff = 0; st.tilt *= 0.85; }
+          st.yoff = (st.ayoff || 0) - 0.002;
         }
       });
     })();
@@ -549,34 +576,39 @@
           { sh: legH, xf: function (st) { return lg(-0.045, 0.12, Math.PI, st); } },
           { sh: legF, xf: function (st) { return lg(0.04, 0.12, 0, st); } },
           { sh: body },
-          { sh: head, xf: function (st) { return M.piv(0.05, 0.145, -1.3 * st.graze + 0.05 * st.look, 1); } },
+          { sh: head, xf: function (st) { return M.piv(0.05, 0.145, -1.3 * st.graze + 0.05 * st.look + (st.nod || 0), 1); } },
           { sh: legH, xf: function (st) { return lg(-0.055, 0.12, 0, st); } },
           { sh: legF, xf: function (st) { return lg(0.052, 0.12, Math.PI, st); } }
         ],
         sticks: [[0, 0.11]],
-        update: function (st, S, dt) {
-          if (!st.init) { st.init = 1; st.x = 0.86; st.face = -1; st.sx = -1; st.mode = 'idle'; st.timer = 0; st.ph = 0; st.walk = 0; st.graze = 0; st.look = 0; }
+        pup: { kind: 'deer', box: [-0.095, 0, 0.135, 0.3], ctr: [0.02, 0.15], stickAlt: [0.0, 0.2], homeX: 0.86, face: -1, h: 0.3 },
+        // おまかせ：草を食べる → きょろきょろ → 向きを変えて少し歩く（舞台の右半分をうろうろ）
+        auto: function (st, S, dt) {
           var walking = false, grazeT = 0;
-          if (S.phase === 'play') {
-            st.timer += dt;
-            if (st.mode === 'idle') { st.mode = 'graze'; st.timer = 0; }
-            if (st.mode === 'in') { st.x -= 0.05 * dt; walking = true; if (st.x < 0.78) { st.mode = 'graze'; st.timer = 0; } }
-            else if (st.mode === 'graze') { grazeT = F.sstep(0, 1.5, st.timer) * (1 - F.sstep(7, 8.5, st.timer)); if (st.timer > 9) { st.mode = 'look'; st.timer = 0; } }
-            else if (st.mode === 'look') { st.look = Math.sin(st.timer * 1.6); if (st.timer > 3) { st.mode = 'turn'; st.timer = 0; } }
-            else if (st.mode === 'turn') { if (st.timer > 1.4) { st.face = 1; st.mode = 'out'; st.timer = 0; } }
-            else if (st.mode === 'out') { st.x += 0.055 * dt; walking = true; if (st.x > 1.75) { st.mode = 'off'; st.timer = 0; } }
-            else if (st.mode === 'off') { if (st.timer > 14) { st.x = 1.75; st.face = -1; st.mode = 'in'; st.timer = 0; } }
+          st.timer += dt;
+          if (st.mode === 'idle') { st.mode = 'graze'; st.timer = 0; }
+          if (st.mode === 'graze') { grazeT = F.sstep(0, 1.5, st.timer) * (1 - F.sstep(7, 8.5, st.timer)); if (st.timer > 9) { st.mode = 'look'; st.timer = 0; } }
+          else if (st.mode === 'look') { st.look = Math.sin(st.timer * 1.6); if (st.timer > 3) { st.mode = 'turn'; st.timer = 0; st.face = -st.face; } }
+          else if (st.mode === 'turn') { if (st.timer > 1.2) { st.mode = 'stroll'; st.timer = 0; st.walkFor = 2 + Math.random() * 2; } }
+          else if (st.mode === 'stroll') {
+            st.x += 0.05 * dt * st.face; walking = true;
+            if ((st.face < 0 && st.x < 0.35) || (st.face > 0 && st.x > 1.12)) { st.face = -st.face; }
+            if (st.timer > st.walkFor) { st.mode = 'graze'; st.timer = 0; }
           }
           if (st.mode !== 'look') st.look *= 0.9;
-          st.graze += (grazeT - st.graze) * Math.min(1, dt * 3);
-          st.walk += ((walking ? 1 : 0) - st.walk) * Math.min(1, dt * 4);
-          if (walking) st.ph += dt * 5.5;
-          var sx = st.face;
-          if (st.mode === 'turn') sx = -Math.cos(Math.PI * F.sstep(0.1, 1.3, st.timer));
-          st.sx = sx;
-          var bob = walking ? 0.003 * Math.abs(Math.sin(st.ph)) : 0;
-          st.m = M.trs(st.x, F.groundY(st.x) + 0.0 + bob, 0, sx, 1);
-          st.vis = st.x < 1.72 || st.mode !== 'off';
+          st.grazeT = grazeT;
+          st.walking = walking;
+        },
+        resume: function (st) { st.mode = 'look'; st.timer = 1.5; },
+        anim: function (st, S, dt) {
+          var gT = st.ctl === 'auto' ? (st.grazeT || 0) : 0;
+          if (st.ctl !== 'auto') st.look *= 0.9;
+          st.graze += (gT - st.graze) * Math.min(1, dt * 3);
+          var w = st.walking ? 1 : st.paddle ? 1 : 0;
+          st.walk += (w - st.walk) * Math.min(1, dt * 4);
+          if (st.walking || st.paddle) st.ph += dt * (st.paddle ? 9 : 5.5);
+          st.nod = st.dance > 0.01 ? st.dance * 0.18 * Math.sin(st.dph) : 0;
+          st.yoff = st.walking ? 0.003 * Math.abs(Math.sin(st.ph)) : 0;
         }
       });
     })();
@@ -604,8 +636,8 @@
         thread: [0, R],
         update: function (st, S) {
           var d = S.revealT >= 0 ? F.ease((S.revealT - 1.4) / 5.5) : 0;
-          var y = F.lerp(3.6, 1.79, d), sw = 0.012 * Math.sin(S.t * 0.55) * d;
-          st.m = M.trs(0.6 + sw, y, sw * 0.4, 1, 1);
+          var y = F.lerp(3.6, 1.79, d) + (S.moonLift || 0), sw = 0.012 * Math.sin(S.t * 0.55) * d + (S.moonSwing || 0);
+          st.m = flipM(M.trs(0.6 + (S.moonDX || 0) + sw, y, sw * 0.4, 1, 1), S);
           st.vis = d > 0;
         }
       });
@@ -625,7 +657,7 @@
           var d = S.revealT >= 0 ? F.ease((S.revealT - c.d) / 5) : 0;
           var tp = Math.max(0, S.tp);
           var x = c.x + c.amp * Math.sin(tp * c.f + i);
-          st.m = M.tr(x, F.lerp(3.7, c.y, d));
+          st.m = flipM(M.tr(x, F.lerp(3.7, c.y, d)), S);
           st.vis = d > 0;
         }
       });
@@ -645,10 +677,12 @@
         thread: [0, s.r],
         update: function (st, S) {
           var d = S.revealT >= 0 ? F.ease((S.revealT - s.d) / 4.5) : 0;
-          var sx = Math.cos(S.t * s.sp + i * 1.9);
+          st.spinA = (st.spinA || 0) + (st.boost || 0) * 0.016;
+          if (st.boost) st.boost *= 0.97;
+          var sx = Math.cos(S.t * s.sp + i * 1.9 + st.spinA);
           sx = (sx >= 0 ? 1 : -1) * Math.max(0.06, Math.abs(sx));
           var y = F.lerp(3.5, s.y, d) + 0.008 * Math.sin(S.t * 0.8 + i);
-          st.m = M.trs(s.x, y, 0, sx, 1);
+          st.m = flipM(M.trs(s.x, y, 0, sx, 1), S);
           st.vis = d > 0;
         }
       });
@@ -669,7 +703,8 @@
           var x = 1.7 - (3.5 * u) / 14 + [0, 0.13, 0.24][k];
           var y = [1.74, 1.82, 1.69][k] + 0.035 * Math.sin(u * 0.9 + k * 2);
           st.flap = Math.sin(S.t * 8.5 + k * 1.3);
-          st.m = M.trs(x, y + 0.008 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1.45, 1.45);
+          st.m = flipM(M.trs(x, y + 0.008 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1.45, 1.45), S);
+          st.bx = x; st.by = y;
         }
       });
     });
