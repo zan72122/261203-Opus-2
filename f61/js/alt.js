@@ -336,22 +336,29 @@
     ctx.stroke(sil);
     // rainbow fringes and a fan of light when the lamp is strong
     if (o.prism > 0.01) {
-      ctx.globalCompositeOperation = 'lighter';
+      // on the bright field, colours are laid down like ink (multiply) so they stay vivid
+      ctx.globalCompositeOperation = 'multiply';
       const cx = X([0, 0]), cy = Y([0, 0]);
       for (let k = 0; k < SPEC.length; k++) {
-        ctx.save(); ctx.translate((k - 3) * px * 0.006, (k - 3) * px * 0.004);
-        ctx.strokeStyle = N.rgba(SPEC[k], 0.32 * o.prism); ctx.lineWidth = Math.max(1, px * 0.012);
+        ctx.save(); ctx.translate((k - 3) * px * 0.007, (k - 3) * px * 0.005);
+        ctx.strokeStyle = N.rgba(SPEC[k], 0.5 * o.prism); ctx.lineWidth = Math.max(1.2, px * 0.014);
         ctx.stroke(sil); ctx.restore();
       }
-      const ang = -0.35;
+      const ang = -0.35, wb = 0.05, L0 = px * 0.3, L1 = px * 3.6;
+      const ox = cx + px * 0.3, oy = cy - px * 0.05;
       for (let k = 0; k < SPEC.length; k++) {
-        const a0 = ang + (k - 3) * 0.045;
-        ctx.fillStyle = N.rgba(SPEC[k], 0.17 * o.prism);
-        ctx.beginPath(); ctx.moveTo(cx + px * 0.3, cy - px * 0.05);
-        ctx.lineTo(cx + px * 0.3 + Math.cos(a0) * px * 3.2, cy - px * 0.05 + Math.sin(a0) * px * 3.2);
-        ctx.lineTo(cx + px * 0.3 + Math.cos(a0 + 0.05) * px * 3.2, cy - px * 0.05 + Math.sin(a0 + 0.05) * px * 3.2);
+        const a0 = ang + (k - 3.5) * wb, a1 = a0 + wb;
+        const g = ctx.createRadialGradient(ox, oy, L0, ox, oy, L1);
+        g.addColorStop(0, N.rgba(SPEC[k], 0.75 * o.prism)); g.addColorStop(0.7, N.rgba(SPEC[k], 0.55 * o.prism)); g.addColorStop(1, N.rgba(SPEC[k], 0));
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(ox + Math.cos(a0) * L0 * 0.2, oy + Math.sin(a0) * L0 * 0.2);
+        ctx.lineTo(ox + Math.cos(a0) * L1, oy + Math.sin(a0) * L1);
+        ctx.lineTo(ox + Math.cos(a1) * L1, oy + Math.sin(a1) * L1);
         ctx.closePath(); ctx.fill();
       }
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = 'rgba(255,255,255,' + 0.25 * o.prism + ')';
+      ctx.beginPath(); ctx.arc(ox, oy, px * 0.06, 0, TAU); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
     }
     ctx.restore();
