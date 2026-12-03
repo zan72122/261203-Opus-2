@@ -1117,7 +1117,7 @@ function resetGame() {
   S.cur = (R() * NBALL) | 0; S.shCol = S.cur;
   S.yarn = CAP; S.yarnVis = CAP; S.emptyN = 0;
   S.queue = 0; S.queueTangle = false; S.lastInput = S.T; S.handPicks = 0;
-  S.handTarget = clamp(Math.round(S.maxRows * 0.24), 10, 16);
+  S.handTarget = clamp(Math.round(S.maxRows * 0.42), 12, 22);
   S.reedB = fell() - L.reedGap; S.reedA = 1; S.reedBonk = 0;
   S.heddle = 0; S.heddleKick = 0;
   S.plan = []; S.planPos = 0; S.override = null; S.turnK = 0; S.boost = 0; S.turnWait = 0; S.tangleNext = false;
@@ -1248,8 +1248,10 @@ function rowQuality(w) {
     q = S.turnNextQ >= 0 ? S.turnNextQ : 1;
     S.turnNextQ = -1;
     if (frenzyCount() >= 3) q = 0; // 速く織りすぎ: the cloth goes slack
-  } else q = w.hurried ? 0 : (w.careful || w.steady) ? 2 : 1;
-  // a slack cloth pulls the next rows out of line too, until it is beaten tight again
+    return q;
+  }
+  q = w.hurried ? 0 : (w.careful || w.steady) ? 2 : 1;
+  // a slack cloth pulls the next rows out of line too, until it is beaten tight again (筬でトントン)
   if (q > 0 && slackNear() >= 2) q--;
   return q;
 }
@@ -1564,6 +1566,7 @@ function fixTarget() {
   if (S.reedOff) return S.reedOff.fix ? null : reedEnd();
   if (S.broken) return S.broken.tie < 0 ? [warpX(S.broken.i), S.broken.y] : null;
   if (S.phase === 'hand' && S.yarn <= 0 && !S.sh.moving && !pendingSwap()) { const b = L.balls[(S.cur + 2) % NBALL]; return [b.x, b.y - L.br * 0.2]; }
+  if (S.phase === 'hand' && slackNear() >= 2 && !busy()) return [L.cx + L.warpW * 0.2, S.reedB - L.reedH * 0.5]; // beat it tight
   return null;
 }
 
@@ -1741,10 +1744,10 @@ function updateHand(dt) {
     const p = S.ptr[id];
     if (p.kind === 'ball' && !p.long && p.moved < 18 && S.T - p.t > 0.65) { p.long = true; rainbowYarn(); }
   }
-  const want = S.rows.length >= S.handTarget || S.pt >= 40;
+  const want = S.rows.length >= S.handTarget || S.pt >= 42;
   const stuck = blocked() || !!S.broken;
   if (want && stuck && S.pt >= 50) autoFix();
-  if (S.pt >= 40 && S.sh.drag) releaseDrag();
+  if (S.pt >= 42 && S.sh.drag) releaseDrag();
   if (want && !stuck && !S.sh.moving && !S.sh.drag && !S.beat.on && !S.weft.on) { S.queue = 0; startTurn(); }
 }
 function updateTurn(dt) {
@@ -2629,7 +2632,7 @@ function drawShuttle() {
 function drawTangle() {
   const tg = S.tangle;
   const rr = rng(tg.seed);
-  const sz = L.gap * (1.1 + tg.n * 0.42) * (1 + Math.sin(S.T * 3) * 0.04);
+  const sz = Math.max(L.gap, 9) * (1.6 + tg.n * 0.55) * (1 + Math.sin(S.T * 3) * 0.04);
   const cs = yarnCols(tg.c);
   const x = tg.x + Math.sin(S.T * 22) * tg.shake * 3, y = tg.y - L.gap * 0.3;
   ctx.globalAlpha = S.loomA * 0.2;
@@ -2671,12 +2674,14 @@ function drawBroken(y0, y1) {
   p.moveTo(x, y0); p.lineTo(x, b.y - g1 - gp); p.quadraticCurveTo(x, b.y - g1, x + curl + wob, b.y - g1 + gp * 0.4 * (1 - tie));
   p.moveTo(x, y1); p.lineTo(x, b.y + g1 + gp); p.quadraticCurveTo(x, b.y + g1, x - curl - wob, b.y + g1 - gp * 0.4 * (1 - tie));
   ctx.lineCap = 'round';
-  ctx.lineWidth = t * 1.3; ctx.strokeStyle = 'rgba(80,60,40,0.5)'; ctx.stroke(p);
-  ctx.lineWidth = t; ctx.strokeStyle = '#f8f4ea'; ctx.stroke(p);
-  if (tie < 0.9) { // fluffy tips
-    ctx.fillStyle = 'rgba(252,249,240,0.85)';
-    ctx.beginPath(); ctx.arc(x + curl + wob, b.y - g1 + gp * 0.4 * (1 - tie), t * 1.4, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.arc(x - curl - wob, b.y + g1 - gp * 0.4 * (1 - tie), t * 1.4, 0, TAU); ctx.fill();
+  ctx.lineWidth = t * 2.6; ctx.strokeStyle = 'rgba(70,46,24,0.45)'; ctx.stroke(p);
+  ctx.lineWidth = t * 1.4; ctx.strokeStyle = '#fbf8f0'; ctx.stroke(p);
+  if (tie < 0.9) { // fluffy frayed tips
+    for (const sgn of [1, -1]) {
+      const tx = x + sgn * (curl + wob), ty = b.y - sgn * (g1 - gp * 0.4 * (1 - tie));
+      ctx.fillStyle = 'rgba(70,46,24,0.3)'; ctx.beginPath(); ctx.arc(tx + 0.8, ty + 1, t * 2.8, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(253,250,242,0.95)'; ctx.beginPath(); ctx.arc(tx, ty, t * 2.5, 0, TAU); ctx.fill();
+    }
   }
   if (tie > 0) { // a knot being tied, with a little spinning loop
     ctx.fillStyle = '#fbf7ee';
@@ -2721,7 +2726,7 @@ function drawBasket(a) {
   ctx.globalAlpha = a;
   const wantYarn = S.phase === 'hand' && S.yarn <= 0 && !pendingSwap();
   let hold = null;
-  for (const id in S.ptr) { const p = S.ptr[id]; if (p.kind === 'ball' && !p.long && p.moved < 18) hold = p; }
+  if (S.phase === 'hand') for (const id in S.ptr) { const p = S.ptr[id]; if (p.kind === 'ball' && !p.long && p.moved < 18 && p.ball >= 0) hold = p; }
   for (let i = 0; i < NBALL; i++) {
     const b = L.balls[i], sp = A.balls[i];
     let lift = 0;
@@ -3139,7 +3144,7 @@ function onDown(e) {
     requestPass();
   } else if (S.phase === 'turn') {
     const bi = ballAt(x, y);
-    if (bi >= 0) { p.kind = 'ball'; S.override = { c: bi, n: 4 }; S.hop[bi] = 0.001; sNote(penta(bi + 5), 0.08, 1.0, x / W - 0.5); return; }
+    if (bi >= 0) { p.kind = 'ball'; p.ball = bi; p.long = true; S.override = { c: bi, n: 4 }; S.hop[bi] = 0.001; sNote(penta(bi + 5), 0.08, 1.0, x / W - 0.5); return; }
     if (onHeddle(x, y)) { p.kind = 'heddle'; S.override = { c: C_GAP, n: 1 }; S.heddleKick = 0.6; sClack(0.1); return; }
     if (blocked()) return;
     const tth = timeToHit();
@@ -3271,6 +3276,7 @@ function perfTick(raw) {
 // ============================================================
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame); // keep the loop alive whatever happens below
   const raw = Math.max(0, (now - last) / 1000);
   last = now;
   perfTick(raw);
@@ -3281,7 +3287,6 @@ function frame(now) {
   const js = performance.now() - t0;
   perf.js = perf.js === undefined ? js : perf.js * 0.95 + js * 0.05;
   if (js > (perf.jsMax || 0) && perf.frames > 30) perf.jsMax = js;
-  requestAnimationFrame(frame);
 }
 computeLayout();
 S.T = 0;
@@ -3305,5 +3310,7 @@ window.__f69 = {
   },
   skip: SKIP,
   get dpr() { return DPR; },
+  BOOK, RESULTS, timeToHit, fell, warpX,
+  clearBook() { for (const k in BOOK.found) delete BOOK.found[k]; for (const k in BOOK.shown) delete BOOK.shown[k]; BOOK.cloths.length = 0; BOOK.n = 0; saveBook(true); A.boardDirty = true; },
 };
 })();
