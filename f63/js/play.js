@@ -358,19 +358,19 @@ const PLAY = (function () {
     if (e > TEAR_V) {
       const allow = e > TEAR_V * 1.5 ? 3 : e > TEAR_V * 1.2 ? 2 : 1;
       if (op.tore + op.tough >= allow) return;
-      const fresh = cand.filter(p => !(p.st.tape && p.st.tape.length));
       op.last = now;
-      if (!fresh.length) {
-        // テープで補強した紙はやぶれない（「ぺちっ」と耐える）
-        const p = pick(cand); op.tough++; wobble(p, 8, 4); auPat();
-        const c = pcPoint(p, 0, ripV(p)); if (c) burst(c, 6, 'spark', 0.3, ['#ffe27a', '#ffffff']);
-        stamp('tough', c); return;
+      // 大きい紙・手前の紙ほどやぶれやすい（見てわかるように）。テープで直した紙はねらわれやすいが…
+      const taped = p => !!(p.st.tape && p.st.tape.length);
+      const wt = p => pieceH(p) * (p.bounds[2] - p.bounds[0]) * (p.y < 0 ? 4 : p.y < 0.25 ? 1.5 : 0.3) * (taped(p) ? 3 : 1);
+      let tot = 0; for (const p of cand) tot += wt(p);
+      let r = rnd() * tot, sel = cand[0];
+      for (const p of cand) { r -= wt(p); if (r <= 0) { sel = p; break; } }
+      if (taped(sel)) {
+        // …テープで補強した紙はやぶれない（「ぺちっ」と耐えてキラッ）
+        op.tough++; wobble(sel, 8, 4); auPat();
+        const c = pcPoint(sel, 0, ripV(sel)); if (c) burst(c, 6, 'spark', 0.3, ['#ffe27a', '#ffffff']);
+        ev('tough:' + sel.kind); stamp('tough', c); return;
       }
-      // 大きい紙・手前の紙ほどやぶれやすい（見てわかるように）
-      const wt = p => pieceH(p) * (p.bounds[2] - p.bounds[0]) * (p.y < 0 ? 4 : p.y < 0.25 ? 1.5 : 0.3);
-      let tot = 0; for (const p of fresh) tot += wt(p);
-      let r = rnd() * tot, sel = fresh[0];
-      for (const p of fresh) { r -= wt(p); if (r <= 0) { sel = p; break; } }
       tearPiece(sel, now); op.tore++;
     } else if (e > CROOK_V && op.tore === 0) {
       const allow = e > CROOK_V * 1.3 ? 2 : 1;
