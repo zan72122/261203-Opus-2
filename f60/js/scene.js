@@ -41,9 +41,11 @@
   }
 
   // マット上に羊毛を配置（ゆるい重なりを許す）
-  function layoutTufts(rect, n, R, r) {
+  function layoutTufts(rect, n, R, r, avoid) {
     let best = null, bestScore = -1;
     const pad = R * 0.85;
+    avoid = avoid || [];
+    const avoidPen = (c) => { let m = 1e9; for (const a of avoid) m = Math.min(m, Math.hypot(c[0] - a[0], c[1] - a[1]) - a[2]); return m; };
     for (let tries = 0; tries < 60; tries++) {
       const pts = [];
       for (let i = 0; i < n; i++) {
@@ -51,6 +53,7 @@
         for (let k = 0; k < 40; k++) {
           const c = [rect.x + pad + r() * (rect.w - pad * 2), rect.y + pad + r() * (rect.h - pad * 2)];
           let md = 1e9; for (const q of pts) md = Math.min(md, Math.hypot(q[0] - c[0], q[1] - c[1]));
+          md = Math.min(md, avoidPen(c) * 2.2);
           // 右上（水差しの入口）を少しあける
           if (md > bd) { bd = md; p = c; }
         }
@@ -58,14 +61,21 @@
       }
       let score = 1e9;
       for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) score = Math.min(score, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+      for (let i = 0; i < n; i++) score = Math.min(score, avoidPen(pts[i]) * 2.2);
       if (score > bestScore) { bestScore = score; best = pts; }
     }
     return best;
   }
 
   // ---------------------------------------------------------------- 水差し（ほうろう）
+  const JUGC = {
+    hot: { body: ['#fffefa', '#f2ede3', '#d6cfc1', '#a89f8f'], handle: '#e4ded2', rim: '#26375f', rim2: '#2a3b66', inner: ['#d9d4ca', '#f5f1ea'], water: ['rgba(236,242,242,0.97)', 'rgba(208,222,224,0.96)', 'rgba(178,196,200,0.95)'], stream: ['rgba(170,195,205,0.55)', 'rgba(240,248,250,0.8)', 'rgba(215,232,238,0.62)', 'rgba(150,180,195,0.5)'] },
+    cold: { body: ['#e3f0fb', '#8db5e3', '#5585c5', '#2f5591'], handle: '#a9c7ea', rim: '#f2f6fb', rim2: '#dfe9f5', inner: ['#c9dcef', '#eef5fc'], water: ['rgba(214,236,252,0.96)', 'rgba(170,210,240,0.95)', 'rgba(120,175,225,0.95)'], stream: ['rgba(120,170,220,0.6)', 'rgba(225,242,255,0.85)', 'rgba(170,210,245,0.66)', 'rgba(100,150,210,0.55)'] },
+  };
   class Jug {
-    constructor(U) {
+    constructor(U, kind) {
+      this.kind = kind || 'hot'; this.C = JUGC[this.kind];
+      this.mode = 'free'; this.parkX = 0; this.parkY = 0; this.parkDir = -0.75; this.wig = 0; this.wigT = 0;
       this.U = U; this.rb = U * 8.6;
       this.px = 0; this.py = 0; // 注ぎ先
       this.tx = 0; this.ty = 0; // 目標
@@ -87,14 +97,24 @@
       }
       return best;
     }
+    // すみに置く
+    park(bx, by, dir) { this.mode = 'park'; this.parkX = bx; this.parkY = by; this.parkDir = dir; this.pouring = false; }
+    isParked() { return this.mode === 'park'; }
     update(dt, W, H) {
       this.t += dt;
-      const k = 1 - Math.exp(-dt * 9);
+      if (this.mode === 'park') {
+        const L = this.streamLen * (0.6 + 0.4 * this.tilt) + this.rb * 1.16;
+        this.tx = this.parkX - Math.cos(this.parkDir) * L; this.ty = this.parkY - Math.sin(this.parkDir) * L;
+      }
+      const k = 1 - Math.exp(-dt * (this.mode === 'park' ? 6 : 9));
       this.px += (this.tx - this.px) * k; this.py += (this.ty - this.py) * k;
-      const want = this.place(W, H, this.px, this.py);
+      const want = this.mode === 'park' ? this.parkDir : this.place(W, H, this.px, this.py);
       this.dirA += angDiff(want, this.dirA) * (1 - Math.exp(-dt * 4));
+      if (this.wig > 0) { this.wig = Math.max(0, this.wig - dt * 0.8); this.wigT += dt; }
       this.tilt += ((this.pouring ? 1 : 0) - this.tilt) * (1 - Math.exp(-dt * 7));
       if (this.pouring) this.level = Math.max(0.35, this.level - dt * 0.012);
+      this.speed = Math.hypot(this.px - (this.lpx || this.px), this.py - (this.lpy || this.py)) / Math.max(dt, 1e-3);
+      this.lpx = this.px; this.lpy = this.py;
     }
     // 注ぎ口の先端
     spout() {
@@ -135,7 +155,8 @@
       for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
       ctx.closePath();
       const g = ctx.createLinearGradient(sp[0] + nx * U, sp[1] + ny * U, sp[0] - nx * U, sp[1] - ny * U);
-      g.addColorStop(0, 'rgba(170,195,205,0.55)'); g.addColorStop(0.35, 'rgba(240,248,250,0.8)'); g.addColorStop(0.55, 'rgba(215,232,238,0.62)'); g.addColorStop(1, 'rgba(150,180,195,0.5)');
+      const sc = this.C.stream;
+      g.addColorStop(0, sc[0]); g.addColorStop(0.35, sc[1]); g.addColorStop(0.55, sc[2]); g.addColorStop(1, sc[3]);
       ctx.fillStyle = g; ctx.fill();
       // 芯のハイライト
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = U * 0.22 * a; ctx.lineCap = 'round';
@@ -162,7 +183,8 @@
       if (this.vis <= 0) return;
       const b = this.body();
       const rb = this.rb * (1 + 0.04 * (1 - this.vis));
-      const ang = this.dirA + Math.PI; // 注ぎ口方向（ローカル +x）
+      const ang = this.dirA + Math.PI + (this.wig > 0 ? Math.sin(this.wigT * 18) * 0.12 * Math.min(1, this.wig * 2) : 0); // 注ぎ口方向（ローカル +x）
+      const C = this.C;
       const tilt = this.tilt;
       const la = -2.3 - ang; // 画面の光の向き（ローカル）
       const lx = Math.cos(la), ly = Math.sin(la);
@@ -186,32 +208,32 @@
       ctx.lineCap = 'round';
       ctx.strokeStyle = 'rgba(60,50,40,0.25)'; ctx.lineWidth = rb * 0.24;
       ctx.beginPath(); ctx.arc(-rb * 1.0, rb * 0.04, rb * 0.42, Math.PI * 0.55, Math.PI * 1.45); ctx.stroke();
-      ctx.strokeStyle = '#e4ded2'; ctx.lineWidth = rb * 0.19;
+      ctx.strokeStyle = C.handle; ctx.lineWidth = rb * 0.19;
       ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.42, Math.PI * 0.55, Math.PI * 1.45); ctx.stroke();
       ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = rb * 0.05;
       ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.44, Math.PI * 0.85, Math.PI * 1.2); ctx.stroke();
-      ctx.strokeStyle = '#2a3b66'; ctx.lineWidth = rb * 0.03;
+      ctx.strokeStyle = C.rim2; ctx.lineWidth = rb * 0.03;
       ctx.beginPath(); ctx.arc(-rb * 1.02, 0, rb * 0.515, Math.PI * 0.6, Math.PI * 1.4); ctx.stroke();
       // 本体（ほうろうの白）
       const sx = 1 - tilt * 0.06;
       let g = ctx.createRadialGradient(lx * rb * 0.45, ly * rb * 0.45, rb * 0.05, 0, 0, rb * 1.08);
-      g.addColorStop(0, '#fffefa'); g.addColorStop(0.55, '#f2ede3'); g.addColorStop(0.85, '#d6cfc1'); g.addColorStop(1, '#a89f8f');
+      g.addColorStop(0, C.body[0]); g.addColorStop(0.55, C.body[1]); g.addColorStop(0.85, C.body[2]); g.addColorStop(1, C.body[3]);
       ctx.fillStyle = g; lipPath(rb, 0.18, 0, 1); ctx.fill();
       // 口の紺のふち
       const ir = rb * 0.8;
       const ox = tilt * rb * 0.06;
-      ctx.fillStyle = '#26375f'; lipPath(ir + rb * 0.075, 0.36, ox, sx); ctx.fill();
+      ctx.fillStyle = C.rim; lipPath(ir + rb * 0.075, 0.36, ox, sx); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = rb * 0.02; ctx.stroke();
       // 中（内側の白い琺瑯と石けん水）
       ctx.save();
       lipPath(ir, 0.38, ox, sx); ctx.clip();
       g = ctx.createRadialGradient(ox - lx * ir * 0.4, -ly * ir * 0.4, ir * 0.2, ox, 0, ir * 1.1);
-      g.addColorStop(0, '#d9d4ca'); g.addColorStop(1, '#f5f1ea');
+      g.addColorStop(0, C.inner[0]); g.addColorStop(1, C.inner[1]);
       ctx.fillStyle = g; ctx.fillRect(-rb * 1.5, -rb * 1.5, rb * 3, rb * 3);
       const wl = this.level;
       const wx = ox + tilt * ir * 0.3;
       g = ctx.createRadialGradient(wx - lx * ir * 0.3, -ly * ir * 0.3, 0, wx, 0, ir * (0.7 + wl * 0.4));
-      g.addColorStop(0, 'rgba(236,242,242,0.97)'); g.addColorStop(0.7, 'rgba(208,222,224,0.96)'); g.addColorStop(1, 'rgba(178,196,200,0.95)');
+      g.addColorStop(0, C.water[0]); g.addColorStop(0.7, C.water[1]); g.addColorStop(1, C.water[2]);
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.ellipse(wx, 0, ir * (0.62 + wl * 0.4) * (1 + tilt * 0.25), ir * (0.62 + wl * 0.38), 0, 0, TAU); ctx.fill();
       const rr = rng(7);
@@ -222,6 +244,21 @@
         ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
         ctx.strokeStyle = 'rgba(150,165,175,0.32)'; ctx.lineWidth = 0.6; ctx.stroke();
         ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(bx - br * 0.35, by - br * 0.35, br * 0.25, 0, TAU); ctx.fill();
+      }
+      // 氷
+      if (this.kind === 'cold') {
+        const nIce = this.ice === undefined ? 4 : this.ice;
+        for (let i = 0; i < nIce; i++) {
+          const a = i * 1.9 + 0.4, d = ir * (0.25 + (i % 2) * 0.22);
+          const cx2 = wx + Math.cos(a) * d + Math.sin(this.t * 1.1 + i) * U * 0.25, cy2 = Math.sin(a) * d + Math.cos(this.t * 0.9 + i * 2) * U * 0.2;
+          const cs2 = ir * 0.3;
+          ctx.save(); ctx.translate(cx2, cy2); ctx.rotate(a + this.t * 0.2);
+          ctx.fillStyle = 'rgba(80,120,170,0.18)'; roundRect(ctx, -cs2 / 2 + cs2 * 0.08, -cs2 / 2 + cs2 * 0.1, cs2, cs2, cs2 * 0.25); ctx.fill();
+          ctx.fillStyle = 'rgba(245,252,255,0.75)'; roundRect(ctx, -cs2 / 2, -cs2 / 2, cs2, cs2, cs2 * 0.25); ctx.fill();
+          ctx.strokeStyle = 'rgba(150,190,230,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+          ctx.fillStyle = 'rgba(255,255,255,0.95)'; roundRect(ctx, -cs2 * 0.36, -cs2 * 0.36, cs2 * 0.34, cs2 * 0.16, cs2 * 0.08); ctx.fill();
+          ctx.restore();
+        }
       }
       // 注ぎ口へ流れる水
       if (tilt > 0.05) {

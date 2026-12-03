@@ -219,6 +219,16 @@ F60.S = (function () {
       return [Math.cos(t) * rr, Math.sin(t) * rr];
     },
     drop(t) { return [0.82 * Math.sin(t) * Math.sin(t / 2), -Math.cos(t) * 0.98 + 0.0]; },
+    // こっぺぱん（細長いカプセル）：縦長
+    capsule(t) {
+      const c = Math.cos(t), s = Math.sin(t), n = 2.7;
+      return [0.6 * Math.sign(s) * Math.pow(Math.abs(s), 2 / n), -Math.sign(c) * Math.pow(Math.abs(c), 2 / n) * 0.99];
+    },
+    // でこぼこ（いまいち）
+    lumpy(t) {
+      const rr = 0.93 + 0.05 * Math.sin(3 * t + 0.7) + 0.035 * Math.sin(5 * t + 2.1) + 0.02 * Math.sin(8 * t);
+      return [Math.cos(t) * rr, Math.sin(t) * rr];
+    },
   };
   function shapePath(ctx, shape, s) {
     const f = SHAPES[shape] || SHAPES.ball;
@@ -326,7 +336,9 @@ F60.S = (function () {
     const S = Math.ceil(cssSize * ss);
     const c = canvas(S, S), x = c.getContext('2d');
     const cx = S / 2, cy = S / 2, Rp = R * ss;
-    const isBall = !opts.shape || opts.shape === 'ball';
+    const isBall = (!opts.shape || opts.shape === 'ball') && !opts.profile;
+    const prof = opts.profile || 'dome';
+    const dense = !!opts.dense, bright = !!opts.bright;
     // マスク
     x.save(); x.translate(cx, cy); if (opts.rot) x.rotate(opts.rot);
     x.fillStyle = '#fff'; shapePath(x, opts.shape || 'ball', Rp); x.fill(); x.restore();
@@ -344,7 +356,12 @@ F60.S = (function () {
       for (let i = 0; i < S * S; i++) {
         if (!inside[i] && mask[i] < 8) continue;
         const t = 1 - Math.min((dist[i] + 0.5) / b, 1);
-        hgt[i] = b * Math.sqrt(Math.max(0, 1 - t * t));
+        if (prof === 'flat') hgt[i] = b * 0.4 * Math.sqrt(Math.max(0, 1 - Math.pow(t, 5)));
+        else if (prof === 'hat') {
+          const dome = t < 0.52 ? b * 0.95 * Math.sqrt(Math.max(0, 1 - (t / 0.52) * (t / 0.52))) : 0;
+          const brim = b * 0.2 * Math.sqrt(Math.max(0, 1 - Math.pow(t, 6))) * (1 - 0.35 * Math.exp(-Math.pow((t - 0.56) / 0.06, 2)));
+          hgt[i] = Math.max(dome, brim);
+        } else hgt[i] = b * Math.sqrt(Math.max(0, 1 - t * t));
       }
     }
     const rot = rotMat(r);
@@ -386,11 +403,12 @@ F60.S = (function () {
         const ndl = nxv * L[0] + nyv * L[1] + nzv * L[2];
         const diff = clamp((ndl + 0.42) / 1.42, 0, 1);
         let k = ambient + (1 - ambient) * diff * 1.08;
+        if (dense) k *= 0.84; else if (bright) k *= 1.04;
         // 縁の暗がり（繊維の重なり）と照り返し
         k *= 0.72 + 0.28 * Math.sqrt(nzv);
         const bounce = Math.max(0, nxv * 0.4 + nyv * 0.75) * (1 - nzv) * 0.18;
-        const grain = 1 + (nz(px * 0.55 + 31, py * 0.55 + 17) - 0.5) * (0.14 + fuzz * 0.1) + (r() - 0.5) * 0.06;
-        const sat = 1 + (1 - diff) * 0.22;
+        const grain = 1 + (nz(px * 0.55 + 31, py * 0.55 + 17) - 0.5) * (0.14 + fuzz * 0.1 + (dense ? 0.22 : 0)) + (r() - 0.5) * (dense ? 0.12 : 0.06);
+        const sat = (1 + (1 - diff) * 0.22) * (bright ? 1.08 : dense ? 0.9 : 1);
         col = saturate(col, sat);
         let R0 = col[0] * k * grain + 255 * bounce * 0.3, G0 = col[1] * k * grain + 230 * bounce * 0.25, B0 = col[2] * k * grain + 200 * bounce * 0.2;
         LC[i * 3] = R0; LC[i * 3 + 1] = G0; LC[i * 3 + 2] = B0;
@@ -406,7 +424,7 @@ F60.S = (function () {
         const fres = Math.pow(1 - nzv, 3) * Math.max(0, -nxv * 0.6 - nyv * 0.8) * 0.45;
         // 繊維でこまかく割れたサテンのつや（ぬれた羊毛の光り方）
         const glint = 0.35 + 1.1 * nz(px * 0.42 + 9, py * 0.42 + 5) * (0.5 + r());
-        const spec = (0.32 * Math.pow(ndh, 7) + 0.42 * Math.pow(ndh, 40) * glint) * (0.75 + 0.25 * glint) + fres;
+        const spec = ((0.32 * Math.pow(ndh, 7) + 0.42 * Math.pow(ndh, 40) * glint) * (0.75 + 0.25 * glint) + fres) * (dense ? 0.45 : bright ? 1.15 : 1);
         G[i * 4] = 255; G[i * 4 + 1] = 255; G[i * 4 + 2] = 255; G[i * 4 + 3] = clamp(spec * 255, 0, 255) * (ma / 255);
       }
     }
@@ -446,6 +464,18 @@ F60.S = (function () {
       x.moveTo(px - ex / 2, py - ey / 2);
       x.quadraticCurveTo(px - ty / tl * bend, py + tx / tl * bend, px + ex / 2, py + ey / 2);
       x.stroke();
+    }
+    // カチカチ：細かいしわ
+    if (dense) {
+      const nW = Math.floor(insideList.length / 40);
+      for (let n = 0; n < nW && insideList.length; n++) {
+        const i = insideList[Math.floor(r() * insideList.length)];
+        const px = i % S, py = (i / S) | 0, a = r() * TAU, l = Rp * (0.05 + r() * 0.08);
+        x.strokeStyle = css([LC[i * 3] * 0.55, LC[i * 3 + 1] * 0.55, LC[i * 3 + 2] * 0.55], 0.35);
+        x.lineWidth = 0.6 * ss;
+        x.beginPath(); x.moveTo(px - Math.cos(a) * l, py - Math.sin(a) * l);
+        x.quadraticCurveTo(px + Math.sin(a) * l * 0.5, py - Math.cos(a) * l * 0.5, px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke();
+      }
     }
     // 輪郭の毛羽
     x.globalCompositeOperation = 'source-over';
