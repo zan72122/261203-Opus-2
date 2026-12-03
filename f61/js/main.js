@@ -188,17 +188,33 @@
   }
 
   // ------------------------------------------------------------ draw
+  // pixels outside the eyepiece field are hidden, so stages only paint
+  // inside this box (device pixels)
+  const box = { x: 0, y: 0, w: 1, h: 1 };
+  function setBox(R) {
+    const x0 = Math.max(0, Math.floor((V.cx - R - 4) * V.rs)), y0 = Math.max(0, Math.floor((V.cy - R - 4) * V.rs));
+    const x1 = Math.min(cv.width, Math.ceil((V.cx + R + 4) * V.rs)), y1 = Math.min(cv.height, Math.ceil((V.cy + R + 4) * V.rs));
+    box.x = x0; box.y = y0; box.w = Math.max(1, x1 - x0); box.h = Math.max(1, y1 - y0);
+  }
+  function clipBox(c) {
+    c.beginPath();
+    c.rect(box.x / V.rs, box.y / V.rs, box.w / V.rs, box.h / V.rs);
+    c.clip();
+  }
   function withAlpha(a, fn) {
     if (a >= 0.999) { fn(ctx); return; }
     lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.clearRect(0, 0, layer.width, layer.height);
+    lctx.clearRect(box.x, box.y, box.w, box.h);
     lctx.setTransform(V.rs, 0, 0, V.rs, 0, 0);
     lctx.globalAlpha = 1; lctx.globalCompositeOperation = 'source-over';
+    lctx.save();
+    clipBox(lctx);
     fn(lctx);
+    lctx.restore();
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = a;
-    ctx.drawImage(layer, 0, 0);
+    ctx.drawImage(layer, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
     ctx.restore();
   }
 
@@ -215,6 +231,9 @@
     const aC = smooth(3.5, 4.3, z);
     const aE = smooth(7.2, 7.9, z), aF = smooth(9.25, 9.95, z), aG = smooth(11.3, 12.0, z);
     const info = [];
+    setBox(N.ui.eyeRadius(V, z));
+    ctx.save();
+    clipBox(ctx);
     if (aG < 1) {
       if (z < 4.35 && reveal < 1) { pyrA.render(ctx, V, z, P); info.push('A'); }
       if (aC > 0 && reveal < 1 && z < 6.4) { withAlpha(aC, (c) => pyrC.render(c, V, z, P)); info.push('C'); }
@@ -232,10 +251,12 @@
         N.cells.drawDOverlay(ctx, V, z, P, t, reveal);
         info.push('D');
       }
-      if (aE > 0 && z < 10.6) { withAlpha(aE, (c) => N.cells.drawE(c, V, z, P, t)); info.push('E'); }
+      const fCovers = aF >= 0.999 && N.deep.coversView(V, z, P, N.ui.eyeRadius(V, z));
+      if (aE > 0 && z < 10.6 && !fCovers) { withAlpha(aE, (c) => N.cells.drawE(c, V, z, P, t)); info.push('E'); }
       if (aF > 0) { withAlpha(aF, (c) => N.deep.drawF(c, V, z, P, t)); info.push('F'); }
     }
     if (aG > 0) { withAlpha(aG, (c) => N.deep.drawG(c, V, z, t)); info.push('G'); }
+    ctx.restore();
     // eyepiece + effects
     const dark = z > 5.3 ? 1 : 0;
     N.ui.drawEyepiece(ctx, V, z, dark);
@@ -317,6 +338,13 @@
     pump(ms) { const t0 = performance.now(); while (performance.now() - t0 < ms && sched.pending(S.z) > 0) sched.step(S.z, 1, 50); return sched.pending(S.z); },
     sched, S, V,
     info: () => lastDrawInfo,
+    // average cost of one fully rasterised frame (ms)
+    bench(n) {
+      ctx.getImageData(0, 0, 1, 1);
+      const t0 = performance.now();
+      for (let i = 0; i < n; i++) { S.t += 1 / 60; draw(); ctx.getImageData(0, 0, 1, 1); }
+      return (performance.now() - t0) / n;
+    },
   };
 
   // ------------------------------------------------------------ start

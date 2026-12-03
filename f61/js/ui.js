@@ -93,10 +93,30 @@
     return R;
   };
 
+  // the eyepiece mask only changes while the iris moves: keep it cached
+  const eye = { c: null, R: -1, dark: -1, w: 0, h: 0 };
   U.drawEyepiece = function (ctx, V, z, dark) {
     const R = U.eyeRadius(V, z);
     const Rfull = Math.hypot(V.W, V.H) * 0.53;
     if (R >= Rfull - 1) return R;
+    const cw = ctx.canvas.width, ch = ctx.canvas.height;
+    if (!eye.c) eye.c = N.mkCanvas(cw, ch);
+    if (eye.w !== cw || eye.h !== ch) { eye.c.width = cw; eye.c.height = ch; eye.w = cw; eye.h = ch; eye.R = -1; }
+    if (Math.abs(eye.R - R) > 0.4 || eye.dark !== dark) {
+      const g = eye.c.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, cw, ch);
+      g.setTransform(V.rs, 0, 0, V.rs, 0, 0);
+      paintEyepiece(g, V, R, Rfull, dark);
+      eye.R = R; eye.dark = dark;
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(eye.c, 0, 0);
+    ctx.restore();
+    return R;
+  };
+  function paintEyepiece(ctx, V, R, Rfull, dark) {
     const cx = V.cx, cy = V.cy;
     // inner vignette (lens falloff)
     const g = ctx.createRadialGradient(cx, cy, R * 0.8, cx, cy, R * 1.002);
@@ -119,8 +139,7 @@
     ctx.strokeStyle = 'rgba(120,125,135,0.18)';
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(cx, cy, R + 3, 0, TAU); ctx.stroke();
-    return R;
-  };
+  }
 
   U.hitDial = function (x, y) { return Math.hypot(x - U.dx, y - U.dy) < U.Rd * 1.75; };
   U.hitRestart = function (x, y) { return U.restartA > 0.5 && Math.hypot(x - U.bx, y - U.by) < U.Rb * 1.6; };

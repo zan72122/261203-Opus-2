@@ -125,23 +125,24 @@
       g.fillStyle = gg; g.fillRect(-w, -w, 2 * w, 2 * w);
       g.restore();
       const bg = g.createRadialGradient(-ax * 0.3, -ay * 0.4, 4, 0, 0, ax);
-      bg.addColorStop(0, '#efffc6'); bg.addColorStop(0.45, '#86de4f'); bg.addColorStop(0.85, '#2f9136'); bg.addColorStop(1, '#1d6c2b');
+      bg.addColorStop(0, '#d8fba8'); bg.addColorStop(0.45, '#72cf47'); bg.addColorStop(0.85, '#2c8a33'); bg.addColorStop(1, '#1d6c2b');
       g.fillStyle = bg;
       g.beginPath(); g.ellipse(0, 0, ax, ay, 0, 0, TAU); g.fill();
-      // grana seen from above
-      const rg = 0.173 * ay;
+      // thin stroma lamellae linking the grana
+      g.strokeStyle = 'rgba(210,255,170,0.28)'; g.lineWidth = 5; g.lineCap = 'round';
+      for (const e of CL.GEDGES) { const a = CL.GRANA[e[0]], b = CL.GRANA[e[1]]; g.beginPath(); g.moveTo(a[0] * ax, a[1] * ay); g.lineTo(b[0] * ax, b[1] * ay); g.stroke(); }
+      // grana seen from above: small raised glossy discs (never dark holes)
+      const rg = 0.15 * ay;
       for (const q of CL.GRANA) {
         const x = q[0] * ax, y = q[1] * ay;
-        const gr = g.createRadialGradient(x - rg * 0.3, y - rg * 0.3, rg * 0.1, x, y, rg);
-        gr.addColorStop(0, '#46b551'); gr.addColorStop(0.75, '#237a32'); gr.addColorStop(1, 'rgba(25,100,40,0.6)');
+        const sh = g.createRadialGradient(x + rg * 0.2, y + rg * 0.28, rg * 0.6, x + rg * 0.2, y + rg * 0.28, rg * 1.35);
+        sh.addColorStop(0, 'rgba(20,90,30,0.28)'); sh.addColorStop(1, 'rgba(20,90,30,0)');
+        g.fillStyle = sh; g.beginPath(); g.arc(x + rg * 0.2, y + rg * 0.28, rg * 1.35, 0, TAU); g.fill();
+        const gr = g.createRadialGradient(x - rg * 0.35, y - rg * 0.35, rg * 0.05, x, y, rg);
+        gr.addColorStop(0, '#f4ffd0'); gr.addColorStop(0.45, '#a9ec6e'); gr.addColorStop(1, '#5fbf46');
         g.fillStyle = gr;
         g.beginPath(); g.arc(x, y, rg, 0, TAU); g.fill();
-        g.strokeStyle = 'rgba(225,255,190,0.55)'; g.lineWidth = 2.2;
-        g.beginPath(); g.arc(x, y, rg * 0.86, Math.PI * 1.05, Math.PI * 1.7); g.stroke();
       }
-      // thin stroma lamellae hint
-      g.strokeStyle = 'rgba(200,255,170,0.18)'; g.lineWidth = 2;
-      for (const e of CL.GEDGES) { const a = CL.GRANA[e[0]], b = CL.GRANA[e[1]]; g.beginPath(); g.moveTo(a[0] * ax, a[1] * ay); g.lineTo(b[0] * ax, b[1] * ay); g.stroke(); }
       // envelope
       g.strokeStyle = 'rgba(235,255,205,0.85)'; g.lineWidth = 3.2;
       g.beginPath(); g.ellipse(0, 0, ax - 2, ay - 2, 0, 0, TAU); g.stroke();

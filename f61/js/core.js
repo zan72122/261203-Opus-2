@@ -187,6 +187,11 @@
   // tiles spread over frames so nothing blocks the animation.
   // ---------------------------------------------------------------
   const TILE = 256;
+  let _tc = null;
+  function tileCtx() {
+    if (!_tc) _tc = N.mkCanvas(TILE, TILE).getContext('2d');
+    return _tc;
+  }
   class Pyramid {
     constructor(opt) {
       Object.assign(this, opt); // name, z0, z1, draw(ctx, wrect, sc, lv), fullBase, fullBaseUntil
@@ -233,18 +238,24 @@
       }
       const ctx = lv.ctx;
       if (lv.next < lv.tiles.length) {
+        // each tile is drawn on a small scratch canvas (so clips, blurs and
+        // blend modes only ever touch tile-sized buffers), then copied in place
         const t = lv.tiles[lv.next++];
         const sc = lv.tw / (2 * lv.hw);
         const ox = lv.cx - lv.hw, oy = lv.cy - lv.hh;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(t[0], t[1], t[2], t[3]);
-        ctx.clip();
-        ctx.setTransform(sc, 0, 0, sc, -ox * sc, -oy * sc);
+        const tc = tileCtx();
+        tc.setTransform(1, 0, 0, 1, 0, 0);
+        tc.clearRect(0, 0, TILE, TILE);
+        tc.save();
+        tc.beginPath();
+        tc.rect(0, 0, t[2], t[3]);
+        tc.clip();
+        tc.setTransform(sc, 0, 0, sc, -ox * sc - t[0], -oy * sc - t[1]);
         const m = 2 / sc; // small overlap margin in world units
         const wrect = { x0: ox + t[0] / sc - m, y0: oy + t[1] / sc - m, x1: ox + (t[0] + t[2]) / sc + m, y1: oy + (t[1] + t[3]) / sc + m };
-        this.draw(ctx, wrect, sc, lv);
-        ctx.restore();
+        this.draw(tc, wrect, sc, lv);
+        tc.restore();
+        ctx.drawImage(tc.canvas, 0, 0, t[2], t[3], t[0], t[1], t[2], t[3]);
         return false;
       }
       if (lv.feather) {

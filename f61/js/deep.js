@@ -80,6 +80,15 @@
   };
 
   // ------------------------------------------------------------ stage F
+  // true when the eyepiece field lies wholly inside the chloroplast,
+  // so whatever is drawn beneath it cannot be seen
+  DP.coversView = function (V, z, P, Rpx) {
+    const S = V.k0 * Math.exp(z), k = N.cells.tchl;
+    const ax = k.l / 2, ay = k.w / 2, r = (Rpx + 6) / S;
+    const dx = P[0] - k.x, dy = P[1] - k.y, c = Math.cos(-k.a), s = Math.sin(-k.a);
+    const u = Math.abs(c * dx - s * dy) + r, v = Math.abs(s * dx + c * dy) + r;
+    return (u * u) / (ax * ax) + (v * v) / (ay * ay) <= 1;
+  };
   DP.drawF = function (ctx, V, z, P, t) {
     const S = V.k0 * Math.exp(z);
     const k = N.cells.tchl;

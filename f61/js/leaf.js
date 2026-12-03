@@ -20,18 +20,28 @@
     const ph = side > 0 ? 0 : 0.37;
     const p = ((t - T0) / (T1 - T0)) * NT + ph, k = Math.floor(p), x = p - k;
     const env = smooth(0.1, 0.24, t) * (1 - smooth(0.86, 0.975, t));
-    const d = 430 * env * (0.75 + 0.5 * hash(k, side > 0 ? 1 : 2, 3));
-    return -d * (1 - Math.pow(x, 1.6));
+    const d = 360 * env * (0.75 + 0.5 * hash(k, side > 0 ? 1 : 2, 3));
+    // convex back rising out of the sinus to a forward-pointing tip, short concave front
+    const XT = 0.78;
+    if (x < XT) return -d * Math.pow(1 - x / XT, 1.7);
+    return -d * Math.pow((x - XT) / (1 - XT), 0.75);
   }
-  function edgeV(t, side) { return mid(t) + side * (hw(t, side) + tooth(t, side)); }
+  function edgeV0(t, side) { return mid(t) + side * hw(t, side); }
+  // margin point with the tooth applied along the margin's normal
+  function edgeP(t, side) {
+    const y = (u) => mid(u) + side * hw(u, side);
+    const e = 2e-4, dy = (y(Math.min(1, t + e)) - y(Math.max(0, t - e))) / (2 * e * L);
+    const n = 1 / Math.hypot(1, dy), th = tooth(t, side);
+    return [t * L - side * dy * n * th, y(t) + side * n * th];
+  }
   LF.hw = hw; LF.mid = mid;
 
   function sideOutline(side) {
     const pts = [];
     const ph = side > 0 ? 0 : 0.37;
-    const push = (t) => pts.push([t * L, edgeV(t, side)]);
+    const push = (t) => pts.push(edgeP(t, side));
     for (let i = 0; i <= 30; i++) push(T0 * Math.pow(i / 30, 1.4));
-    const XS = [0.0005, 0.18, 0.36, 0.54, 0.7, 0.83, 0.92, 0.97, 0.995];
+    const XS = [0.0005, 0.04, 0.1, 0.18, 0.28, 0.4, 0.54, 0.68, 0.78, 0.82, 0.87, 0.93, 0.97, 0.995];
     for (let k = 0; k <= NT + 1; k++) for (const x of XS) {
       const t = T0 + ((k + x - ph) / NT) * (T1 - T0);
       if (t > T0 && t < T1) push(t);
@@ -194,6 +204,27 @@
       P.secGroove.addPath(ribbon(pts, (k) => wf(k) * 2.6));
       P.secHi.addPath(ribbon(pts, (k) => wf(k) * 0.25, (k, nx, ny) => toLight(k, nx, ny, wf(k) * 0.22)));
     }
+    // soft cast shadow of the whole leaf, pre-blurred once (world offset/blur
+    // are fixed, so every texture level shows the same shadow)
+    {
+      const b = LF.bbox, bw = b.x1 - b.x0 + 12000, bh = b.y1 - b.y0 + 12000;
+      const W = 1024, k = W / bw, H = Math.ceil(bh * k);
+      const c = LF.shadowC || N.mkCanvas(W, H);
+      c.width = W; c.height = H;
+      const g = c.getContext('2d');
+      const ow = [800, 1400], ox = Math.cos(-theta) * ow[0] - Math.sin(-theta) * ow[1], oy = Math.sin(-theta) * ow[0] + Math.cos(-theta) * ow[1];
+      const BIG = 4 * W;
+      g.setTransform(k, 0, 0, k, (-b.x0 + 6000) * k - BIG, (-b.y0 + 6000) * k);
+      g.shadowColor = 'rgba(55,30,8,0.72)';
+      g.shadowBlur = 2200 * k;
+      g.shadowOffsetX = ox * k + BIG;
+      g.shadowOffsetY = oy * k;
+      g.fillStyle = '#000';
+      g.fill(LF.path);
+      g.fill(LF.petPath);
+      LF.shadowC = c;
+      LF.shadowR = { x: b.x0 - 6000, y: b.y0 - 6000, w: bw, h: bh };
+    }
     // tertiary (stroked)
     P.ter = new Path2D();
     for (const tp of ter) tp.forEach((q, i) => (i ? P.ter.lineTo(q[0], q[1]) : P.ter.moveTo(q[0], q[1])));
@@ -244,6 +275,9 @@
       }
       A.blobPat = mips(c);
     }
+    // periodic stand-ins for vein meshes that are thinner than a pixel
+    A.q5Pat = netTile(16, 330, 0.9, 143, 512, [['rgba(20,50,12,0.2)', 46], ['rgba(150,200,100,0.5)', 18]]);
+    A.q4Pat = netTile(8, 820, 0.85, 141, 256, [['rgba(20,50,12,0.25)', 95], ['rgba(160,205,105,0.6)', 36]]);
     A.lens = N.radialSprite(64, [[0, 'rgba(250,255,240,0.55)'], [0.6, 'rgba(240,255,225,0.2)'], [1, 'rgba(240,255,225,0)']]);
   };
   const patCache = new WeakMap();
@@ -268,8 +302,19 @@
     return out;
   }
   LF.mips = mips;
+  function netTile(n, sp, jit, seed, px, layers) {
+    const P = n * sp, grid = new N.JGrid(sp, jit, seed), base = N.JGrid.prototype.site;
+    grid.site = function (i, j) {
+      const mi = ((i % n) + n) % n, mj = ((j % n) + n) % n, s0 = base.call(this, mi, mj);
+      return [s0[0] + (i - mi) * sp, s0[1] + (j - mj) * sp];
+    };
+    const c = N.mkCanvas(px, px), g = c.getContext('2d');
+    g.scale(px / P, px / P);
+    const net = netPath(grid, { x0: 0, y0: 0, x1: P, y1: P }, false)[0];
+    for (const l of layers) { g.strokeStyle = l[0]; g.lineWidth = l[1]; g.stroke(net); }
+    return mips(c);
+  }
   function noiseFill(ctx, la, chain, period, alpha, op, sc) {
-    const T0 = performance.now();
     let img = chain[chain.length - 1];
     for (const m of chain) if ((period * sc) / m.width >= 0.7) { img = m; break; }
     const k = period / img.width;
@@ -280,8 +325,6 @@
     ctx.fillStyle = pat(ctx, img);
     ctx.fillRect(la.x0 / k, la.y0 / k, (la.x1 - la.x0) / k, (la.y1 - la.y0) / k);
     ctx.restore();
-    const key = 'nf' + period + op + img.width;
-    N.prof = N.prof || {}; N.prof[key] = (N.prof[key] || 0) + performance.now() - T0;
   }
   function hit(a, b) { return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0; }
 
@@ -355,27 +398,33 @@
     noiseFill(ctx, la, A.noise, 3000, 0.18, 'soft-light', sc);
   }
 
+  function coveredByBlade(la) {
+    if (la.x1 - la.x0 > 4000 || la.y1 - la.y0 > 4000) return false;
+    const t0 = la.x0 / L, t1 = la.x1 / L;
+    if (t0 < 0.02 || t1 > 0.98) return false;
+    for (let k = 0; k <= 16; k++) {
+      const t = t0 + ((t1 - t0) * k) / 16;
+      if (edgeV0(t, 1) - 800 < la.y1 || edgeV0(t, -1) + 800 > la.y0) return false;
+    }
+    return true;
+  }
   function drawLeafA(ctx, wr, sc, lv) {
     const V = N.V;
-    drawTable(ctx, wr, sc);
+    const la = N.localAABB(wr, V.theta, LF.target[0], LF.target[1]);
+    const covered = coveredByBlade(la); // table and cast shadow hidden under the blade
+    if (!covered) drawTable(ctx, wr, sc);
+    const sr = LF.shadowR;
+    const inShadow = !covered && hit(la, { x0: sr.x, y0: sr.y, x1: sr.x + sr.w, y1: sr.y + sr.h });
+    if (!inShadow && !hit(la, LF.bbox)) return;
     ctx.save();
     ctx.rotate(V.theta);
     ctx.translate(-LF.target[0], -LF.target[1]);
-    const la = N.localAABB(wr, V.theta, LF.target[0], LF.target[1]);
-    if (!hit(la, LF.bbox)) { ctx.restore(); return; }
     const ll = LF.lightLocal;
     // --- cast shadow on the table
-    ctx.save();
-    ctx.shadowColor = 'rgba(60,35,10,0.55)';
-    ctx.shadowBlur = Math.min(70, 1500 * sc);
-    ctx.shadowOffsetX = 650 * sc;
-    ctx.shadowOffsetY = 1150 * sc;
-    ctx.fillStyle = '#1f3d16';
-    ctx.fill(LF.path);
-    ctx.fill(LF.petPath);
-    ctx.restore();
+    if (inShadow) ctx.drawImage(LF.shadowC, sr.x, sr.y, sr.w, sr.h);
+    if (!hit(la, LF.bbox)) { ctx.restore(); return; }
     // --- petiole
-    {
+    if (!covered) {
       const g = ctx.createLinearGradient(0, -1200, 0, 1200);
       g.addColorStop(0, '#8fb259');
       g.addColorStop(0.45, '#b9cf7c');
@@ -402,6 +451,7 @@
       ctx.fillStyle = g2;
       ctx.fillRect(la.x0, la.y0, la.x1 - la.x0, la.y1 - la.y0);
     }
+   
     // quilted panels between secondaries
     ctx.globalCompositeOperation = 'soft-light';
     for (const side of [1, -1]) {
@@ -419,15 +469,20 @@
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+   
+   
     // mottling
     noiseFill(ctx, la, A.noise, 26000, 0.3, 'soft-light', sc);
     noiseFill(ctx, la, A.noise, 4700, 0.22, 'soft-light', sc);
     noiseFill(ctx, la, A.noiseF, 870, 0.16, 'soft-light', sc);
 
+   
+   
     // --- veins (fine to coarse) ---
     const vis = (w) => w * sc > 0.12;
     // quinary + veinlets + quaternary networks
-    if (vis(18)) {
+    if (vis(18) && 18 * sc < 2) noiseFill(ctx, la, A.q5Pat, 5280, 1, 'source-over', sc);
+    else if (vis(18)) {
       const nets = netPath(Q5, la, vis(12));
       ctx.strokeStyle = 'rgba(20,50,12,0.2)';
       ctx.lineWidth = 46; ctx.stroke(nets[0]);
@@ -435,18 +490,23 @@
       ctx.lineWidth = 18; ctx.stroke(nets[0]);
       if (nets[1]) { ctx.strokeStyle = 'rgba(140,195,95,0.45)'; ctx.lineWidth = 12; ctx.stroke(nets[1]); }
     }
-    if (vis(36)) {
+   
+    if (vis(36) && 36 * sc < 1) noiseFill(ctx, la, A.q4Pat, 6560, 1, 'source-over', sc);
+    else if (vis(36)) {
       const n4 = netPath(Q4, la, false)[0];
       ctx.strokeStyle = 'rgba(20,50,12,0.25)';
       ctx.lineWidth = 95; ctx.stroke(n4);
       ctx.strokeStyle = 'rgba(160,205,105,0.6)';
       ctx.lineWidth = 36; ctx.stroke(n4);
     }
+   
+   
     // tertiaries
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(18,45,10,0.25)'; ctx.lineWidth = 170; ctx.stroke(P.ter); ctx.stroke(P.inter);
     ctx.strokeStyle = 'rgba(150,196,95,0.85)'; ctx.lineWidth = 66; ctx.stroke(P.ter);
     ctx.lineWidth = 110; ctx.stroke(P.inter);
+   
     // secondaries
     ctx.fillStyle = 'rgba(16,40,8,0.28)'; ctx.fill(P.secGroove);
     ctx.fillStyle = '#b3cf73'; ctx.fill(P.secBody);
@@ -457,6 +517,8 @@
     ctx.fillStyle = 'rgba(90,120,40,0.45)'; ctx.fill(P.midSh);
     ctx.fillStyle = 'rgba(250,255,225,0.7)'; ctx.fill(P.midHi);
 
+   
+   
     // --- epidermal cells as tiny glossy bumps
     const cellPx = 52 * sc;
     if (cellPx < 9) {
@@ -473,8 +535,8 @@
       });
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
-      if (cellPx >= 14) {
-        const ea = smooth(14, 26, cellPx);
+      const ea = smooth(14, 26, cellPx);
+      if (ea > 0.04) {
         const edges = new Path2D();
         EPI.forRange(la.x0 - 60, la.y0 - 60, la.x1 + 60, la.y1 + 60, (i, j) => {
           const Pp = EPI.cell(i, j).P;
@@ -482,6 +544,7 @@
           for (let k = 1; k < Pp.length; k++) edges.lineTo(Pp[k][0], Pp[k][1]);
           edges.closePath();
         });
+       
         ctx.strokeStyle = 'rgba(20,55,12,' + 0.28 * ea + ')';
         ctx.lineWidth = 2.4;
         ctx.stroke(edges);
@@ -498,6 +561,8 @@
       }
     }
 
+   
+   
     // sheen (waxy cuticle)
     {
       const sl = V.sheenLocal, r = L * 0.45;
@@ -510,11 +575,13 @@
       ctx.fillRect(la.x0, la.y0, la.x1 - la.x0, la.y1 - la.y0);
       ctx.globalCompositeOperation = 'source-over';
     }
+   
     // margin rim
     ctx.strokeStyle = 'rgba(25,55,15,0.5)';
     ctx.lineWidth = 170; ctx.stroke(LF.path);
     ctx.strokeStyle = 'rgba(200,228,140,0.4)';
     ctx.lineWidth = 55; ctx.stroke(LF.path);
+   
     ctx.restore(); // clip
     ctx.restore();
   }
