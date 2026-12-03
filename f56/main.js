@@ -107,7 +107,7 @@
   const GZ = 2.4;                      // 重力（板座標/s²）
   const HOPV = 0.14;                   // 跳ね上がり速度
   const DIFFV = 0.10;                  // 跳ねた時の横方向ランダム速度
-  const DRIFT = 0.42;                  // 節線に向かう流れの強さ
+  const DRIFT = 0.26;                  // 節線に向かう流れの強さ
   const RATE = 55;                     // 跳ねる頻度
   const MAX_FALLEN = Math.floor(N * 0.02);
   const fallen = [];                   // 板からこぼれて台に落ちた粒 [x,y,colorIndex]
@@ -184,7 +184,7 @@
     firstTap: -1, lastTap: -10, lastTouch: 0, charge: 0,
     turned: false, turnT: -1,
     cur: START_MODE, prev: -1, mix: 1,
-    Esing: 0, singTarget: 0, singUntil: 0, Etap: 0,
+    Esing: 0, singTarget: 0, singUntil: 0, Etap: 0, chaos: 0, riseTau: 0.55,
     revealT: -1, barTapped: false, lastBarTap: -100,
     air: 0, moving: false,
   };
@@ -636,7 +636,7 @@
     const gapT = T - S.lastTap;
     S.charge += clamp(gapT / 0.5, 0.25, 1);
     S.lastTap = T; S.lastTouch = T;
-    S.Etap = Math.min(0.55, S.Etap + 0.3);
+    S.Etap = Math.min(0.42, S.Etap + 0.24);
     waves.push({ x, y, r0: 0, r1: 0, a: 1, r0s: 0, r1s: 0 });
     if (waves.length > 6) waves.shift();
     ripples.push({ x: P.x + x * P.s, y: P.y + y * P.s, t: T });
@@ -658,6 +658,7 @@
       // 前の模様の場から新しい場へ。共鳴が外れる瞬間に一度振幅が落ちる。
       S.prev = S.cur; S.cur = i; S.mix = 0;
       S.Esing *= 0.45;
+      S.chaos = 1;   // 共鳴が移り変わる間、砂は激しく跳ねて板じゅうに広がる
       singGlide(MODES[i].f);
     }
     S.singTarget = 1; S.singUntil = Math.max(S.singUntil, T + 7);
@@ -698,8 +699,9 @@
   // ---------- シミュレーション ----------
   function turn() {
     S.turned = true; S.turnT = S.T;
-    S.singTarget = 1; S.singUntil = S.T + 9.5;
-    S.revealT = S.T + 3.4;
+    S.singTarget = 1; S.singUntil = S.T + 10;
+    S.riseTau = 1.5; // 最初の共鳴はゆっくり立ち上がる（砂が集まっていく様子が見える）
+    S.revealT = S.T + 4;
     singGlide(MODES[S.cur].f);
   }
 
@@ -715,7 +717,10 @@
 
     if (S.turned && T > S.singUntil) S.singTarget = 0;
     const tgt = S.singTarget;
-    const tau = tgt > S.Esing ? 0.55 : 1.3;
+    const tau = tgt > S.Esing ? S.riseTau : 1.3;
+    if (S.turned && T - S.turnT > 4) S.riseTau = 0.55;
+    S.chaos *= Math.exp(-dt / 0.45);
+    if (S.chaos < 0.01) S.chaos = 0;
     S.Esing += (tgt - S.Esing) * (1 - Math.exp(-dt / tau));
     if (S.Esing < 0.002 && tgt === 0) S.Esing = 0;
     S.Etap *= Math.exp(-dt / 0.42);
@@ -748,14 +753,18 @@
   function simulateSand(dt) {
     const E = S.Esing + S.Etap;
     const nw = waves.length;
-    const active = E > THR * 1.01 || nw > 0;
+    const active = E > THR * 1.01 || nw > 0 || S.chaos > 0;
     const mC = MODES[S.cur], Fc = mC.F;
     const two = S.prev >= 0 && S.mix < 0.999;
     const Fp = two ? MODES[S.prev].F : null, m = S.mix, m1 = 1 - m;
     FLD.Fc = Fc; FLD.Fp = Fp; FLD.two = two; FLD.m = m; FLD.E = E;
     const kn = two ? mC.kn * m + MODES[S.prev].kn * m1 : mC.kn;
     // 転機の前（叩いているだけ）は、模様へ向かう流れはごく弱い
-    const dk = DRIFT * Math.min(E, 1.2) / kn * (S.turned ? 1 : 0.22);
+    const ch = S.chaos;
+    const dk = DRIFT * Math.min(E, 1.2) / kn * (S.turned ? 1 : 0.05) * (1 - 0.85 * ch);
+    const diff = S.turned ? DIFFV : DIFFV * 0.2;
+    const chS = ch * 0.55 * Math.min(1, E + 0.3);   // 場所によらない激しい跳ね
+    const chV = ch * 0.32;
     const launchK = RATE * dt;
     const g = GZ * dt;
     let air = 0, moved = false;
@@ -782,12 +791,13 @@
         f = f * m + SF * m1; fx = fx * m + SX * m1; fy = fy * m + SY * m1;
       }
       const af = f < 0 ? -f : f;
-      const s = af * E - THR;
+      let s = af * E - THR;
+      if (chS > s) s = chS;
       if (s > 0 && rnd() < s * launchK) {
         const v = s / (1 - THR);
         const sv = Math.sqrt(v);
         gvz[i] = HOPV * (0.25 + 0.75 * sv) * (0.6 + 0.8 * rnd());
-        const ang = rnd() * TAU, sp = DIFFV * v * (0.3 + rnd());
+        const ang = rnd() * TAU, sp = (diff * v + chV) * (0.3 + rnd());
         gvx[i] = Math.cos(ang) * sp - dk * f * fx;
         gvy[i] = Math.sin(ang) * sp - dk * f * fy;
         lift(i);
@@ -840,7 +850,7 @@
         const n = SF / g2;               // 節線までの距離ベクトルの係数
         const dist = Math.abs(SF) / Math.sqrt(g2);
         if (dist < 0.025) {
-          const k = (S.turned ? 0.55 : 0.2) + 0.4 * rnd();
+          const k = (S.turned ? 0.55 + 0.4 * rnd() : 0.15 * rnd()) * (1 - S.chaos);
           x -= n * SX * k; y -= n * SY * k;
           x = clamp(x, 0.002, 0.998); y = clamp(y, 0.002, 0.998);
         }
@@ -1089,6 +1099,14 @@
       for (let k = 0; k < frames; k++) { step(1 / 60); renderSand(); }
       return (performance.now() - t0) / frames;
     },
+    audioProbe() {
+      if (!A.ok) return null;
+      if (!A.an) { A.an = A.ctx.createAnalyser(); A.an.fftSize = 2048; A.bus.connect(A.an); }
+      const d = new Float32Array(A.an.fftSize); A.an.getFloatTimeDomainData(d);
+      let s = 0; for (const v of d) s += v * v;
+      return { state: A.ctx.state, rms: Math.sqrt(s / d.length) };
+    },
+    unlock() { audioUnlock(); },
     layoutInfo() { return { W, H, DPR, P: { ...P }, L, bars: bars.map((b) => ({ cx: b.cx, cy: b.cy })) }; },
     stats() {
       let air = 0, dead = 0;
