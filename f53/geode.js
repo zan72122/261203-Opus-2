@@ -24,6 +24,9 @@
   const qs = new URLSearchParams(location.search);
   const DEBUG = qs.has('debug');
   const SPEED = parseFloat(qs.get('speed')) || 1; // test hook only
+  const PERF = qs.has('perf');
+  const SMQ = qs.get('smq') || 'low';
+  const SKIP = (qs.get('skip') || '').split(',');      // test hook: profile by switching parts off                // per-frame resampling quality (baking always uses 'high')                       // test hook: force raster each frame and time it
   let nextSeed = qs.has('seed') ? (parseInt(qs.get('seed'), 10) || 1) : ((Math.random() * 2147483646) | 0) + 1;
 
   // linear <-> sRGB
@@ -106,7 +109,7 @@
   const AUTO_START = 18;        // s: after this, the stone cracks by itself if left alone
   const AUTO_EVERY = 2.2;
 
-  const stats = { frames: 0, jsMs: 0, jsMax: 0, gen: {}, fpsT: 0, fpsN: 0, fps: 0, bgMs: 0 };
+  const stats = { byState: {}, stepMax: 0, frames: 0, jsMs: 0, jsMax: 0, gen: {}, fpsT: 0, fpsN: 0, fps: 0, bgMs: 0 };
 
   function computeR(w, h) { return Math.min(w * 0.225, h * 0.275); }
   function layout() {
@@ -126,7 +129,9 @@
     const j = jobs[0];
     const t0 = now();
     const r = j.it.next();
-    j.ms += now() - t0;
+    const dtj = now() - t0;
+    j.ms += dtj;
+    if (dtj > stats.stepMax) { stats.stepMax = dtj; stats.stepMaxJob = j.name; }
     if (r.done) { jobs.shift(); stats.gen[j.name] = Math.round(j.ms); }
   }
   function runJobs(budget) {
@@ -287,7 +292,7 @@
     const f = a * EN, i = f | 0;
     return arr[i] + (arr[i + 1] - arr[i]) * (f - i);
   }
-  const LAYER_EL_SIDE = 0.5, LAYER_EL_FRONT = 1.32, NLAY = 8;
+  const LAYER_EL_SIDE = 0.58, LAYER_EL_FRONT = 1.32, NLAY = 8;
   function lightVec(az, el) {
     const ce = Math.cos(el);
     return [Math.cos(az) * ce, Math.sin(az) * ce, Math.sin(el)];
@@ -533,7 +538,7 @@
     let tries = 0;
     const MAXT = 11000;
     while (tries < MAXT) {
-      for (let k = 0; k < 500 && tries < MAXT; k++, tries++) {
+      for (let k = 0; k < 250 && tries < MAXT; k++, tries++) {
         const z0 = -Math.pow(rnd(), 0.85);
         const ang = rnd() * TAU, rr = Math.sqrt(Math.max(0, 1 - z0 * z0));
         const x = rr * Math.cos(ang), y = rr * Math.sin(ang), z = z0 * DZ;
@@ -644,13 +649,13 @@
     const t = -mz / l[2];
     const ex = mx + t * l[0], ey = my + t * l[1];
     const rr = Math.sqrt(ex * ex + ey * ey);
-    return 1 - sstep(0.84, 1.08, rr);
+    return 1 - sstep(0.8, 1.15, rr);
   }
 
   function* genLayer(g, k) {
     while (!g.crys) yield;
     const C = g.crys, box = C.box;
-    const cvs = mk(box.w, box.h), x = cvs.getContext('2d');
+    const cvs = mk(box.w, box.h), x = cvs.getContext('2d', { willReadFrequently: true });
     x.translate(-box.x0, -box.y0);
     const l = layerLight(k);
     let hx = l[0], hy = l[1], hz = l[2] + 1; const hn = Math.hypot(hx, hy, hz); hx /= hn; hy /= hn; hz /= hn;
@@ -668,7 +673,8 @@
     const lw = Math.max(0.5, g.Rp / 520);
     let cnt = 0;
     for (const cr of C.list) {
-      const sh = bowlShadow(cr.mid[0], cr.mid[1], cr.mid[2], l);
+      const shHard = bowlShadow(cr.mid[0], cr.mid[1], cr.mid[2], l);
+      const sh = 0.2 + 0.8 * shHard;  // light scattered inside the bowl fills the rim shadow a little
       const ao = 0.35 + 0.65 * (1 - cr.deep * 0.85);
       const s = cr.sat;
       // albedo: pale/white at the root -> deep violet at the tip (colour zoning)
@@ -680,7 +686,7 @@
         const ndl = n[0] * l[0] + n[1] * l[1] + n[2] * l[2];
         const diff = Math.max(0, ndl) * sh;
         const ndh = Math.max(0, n[0] * hx + n[1] * hy + n[2] * hz);
-        const spec = (Math.pow(ndh, 60) * 1.1 + Math.pow(ndh, 10) * 0.05) * sh;
+        const spec = (Math.pow(ndh, 60) * 1.1 + Math.pow(ndh, 10) * 0.05) * shHard;
         if (spec > specMax) specMax = spec;
         const trans = (Math.max(0, -ndl) * 0.4 + 0.1) * sh;
         const amb = 0.045 * ao;
@@ -713,7 +719,7 @@
       const R2 = cr.ridges, A = cr.apex;
       for (let i = 0; i < 12; i += 2) { x.moveTo(A[0], A[1]); x.lineTo(R2[i], R2[i + 1]); }
       x.stroke();
-      if (++cnt % 80 === 0) yield;
+      if (++cnt % 50 === 0) { x.getImageData(0, 0, 1, 1); yield; } // rasterise in small slices
     }
     // inner shadow along the rim (the cut edge occludes the bowl)
     x.globalCompositeOperation = 'source-atop';
@@ -1286,6 +1292,7 @@
     a = ((a % NLAY) + NLAY) % NLAY;
     const i0 = Math.floor(a) % NLAY, i1 = (i0 + 1) % NLAY, f = a - Math.floor(a);
     let list = [[i0, (1 - wf) * (1 - f)], [i1, (1 - wf) * f], [NLAY, wf]];
+    for (const e of list) e[1] *= sstep(0.04, 0.14, e[1]);
     list = list.filter((e) => e[1] > 0.002 && g.layers[e[0]]);
     if (!list.length) {
       // fallback to whatever is ready (nearest available)
@@ -1298,27 +1305,29 @@
 
   const sparkBuf = [];
   function drawFaceContent(g, mirror, l3, az, el, k, alpha, sparkle) {
-    const fc = g.face, C = g.crys;
-    ctx.drawImage(fc.cvs, -fc.c * k, -fc.c * k, fc.S * k, fc.S * k);
+    const C = g.crys;
     if (C) {
       const lw = layerWeights(g, mirror ? Math.PI - az : az, el);
       let acc = 0;
       const b = C.box;
       for (const [idx, w] of lw) {
+        if (SKIP.indexOf('layers') >= 0) break;
         acc += w;
         ctx.globalAlpha = alpha * (w / acc);
         ctx.drawImage(g.layers[idx], (b.x0 - C.c) * k, (b.y0 - C.c) * k, b.w * k, b.h * k);
       }
       ctx.globalAlpha = 1;
-      // directional falloff across the whole broken face
+      // directional falloff across the whole broken face (only while turning; at rest it is baked in the cache)
       const lm = mirror ? [-l3[0], l3[1], l3[2]] : l3, R = LY.R;
-      const fl = 1 - lm[2] * 0.7;
-      const gr = ctx.createLinearGradient(lm[0] * R, lm[1] * R * SQ, -lm[0] * R, -lm[1] * R * SQ);
-      gr.addColorStop(0, 'rgba(255,236,214,' + (0.06 * fl).toFixed(3) + ')');
-      gr.addColorStop(0.5, 'rgba(0,0,0,0)');
-      gr.addColorStop(1, 'rgba(0,0,0,' + (0.34 * fl).toFixed(3) + ')');
-      ctx.fillStyle = gr; ctx.fill(g.outline);
-      if (sparkle > 0.01) drawSparkles(g, lm, k, sparkle);
+      if (!g.hc && SKIP.indexOf('grad') < 0) {
+        const fl = 1 - lm[2] * 0.7;
+        const gr = ctx.createLinearGradient(lm[0] * R, lm[1] * R * SQ, -lm[0] * R, -lm[1] * R * SQ);
+        gr.addColorStop(0, 'rgba(255,236,214,' + (0.06 * fl).toFixed(3) + ')');
+        gr.addColorStop(0.5, 'rgba(0,0,0,0)');
+        gr.addColorStop(1, 'rgba(0,0,0,' + (0.34 * fl).toFixed(3) + ')');
+        ctx.fillStyle = gr; ctx.fill(g.outline);
+      }
+      if (sparkle > 0.01 && SKIP.indexOf('spark') < 0) drawSparkles(g, lm, k, sparkle);
     }
   }
 
@@ -1354,36 +1363,31 @@
     return lim;
   }
 
-  // one half of the geode. side: -1 = left, +1 = right
-  function drawHalf(g, side, px, py, theta, tilt, gapOpen, sparkle) {
+  // static part of one half (exterior dome turned by theta + the broken face image), drawn into context x
+  function drawHalfBase(x, g, side, theta) {
     const R = LY.R, st = g.stone, k = R / st.Rp, c = st.c;
     const sinT = Math.sin(theta), cosT = Math.cos(theta);
     const s = cosT > 1e-3 ? (1 - sinT) / cosT : 0;
-    const bottom = R * SQ * g.eBot;
-    ctx.save();
-    ctx.translate(px, py + bottom); ctx.rotate(tilt); ctx.translate(0, -bottom);
     // ---- exterior dome, drawn in strips so it appears to turn away ----
-    ctx.save();
-    ctx.beginPath();
+    x.save();
+    x.beginPath();
     const op = g.outlinePts, N = op.length;
-    // outline on this side, top -> bottom
     const startI = Math.round(N * 0.25), endI = Math.round(N * 0.75); // top (-pi/2) and bottom (+pi/2)
     if (side < 0) {
-      for (let i = startI; i >= 0; i--) ctx.lineTo(op[i][0], op[i][1]);
-      for (let i = N - 1; i >= endI; i--) ctx.lineTo(op[i][0], op[i][1]);
+      for (let i = startI; i >= 0; i--) x.lineTo(op[i][0], op[i][1]);
+      for (let i = N - 1; i >= endI; i--) x.lineTo(op[i][0], op[i][1]);
     } else {
-      for (let i = startI; i <= endI; i++) ctx.lineTo(op[i][0], op[i][1]);
+      for (let i = startI; i <= endI; i++) x.lineTo(op[i][0], op[i][1]);
     }
-    // transformed fissure, bottom -> top
     const fp = g.fiss.pts;
     for (let i = fp.length - 1; i >= 0; i--) {
       const yy = fp[i][1] * R * SQ;
       const row = clamp(Math.round(c + yy / k), 0, st.S - 1);
       const Lr = (side < 0 ? st.rowL[row] : st.rowR[row]) * k;
-      ctx.lineTo(fp[i][0] * R * s + side * Lr * sinT, yy);
+      x.lineTo(fp[i][0] * R * s + side * Lr * sinT, yy);
     }
-    ctx.closePath();
-    ctx.clip();
+    x.closePath();
+    x.clip();
     const strips = 90, top = c - R * SQ * g.eTop / k - 2, bot = c + R * SQ * g.eBot / k + 2;
     const sh = (bot - top) / strips;
     const fx = g.fissMaxX * st.Rp + 3;
@@ -1394,11 +1398,54 @@
       let sx0, sw;
       if (side < 0) { sx0 = c - Lr - 5; sw = Lr + 5 + fx; } else { sx0 = c - fx; sw = Lr + 5 + fx; }
       const dx = (sx0 - c) * k * s + side * Lr * k * sinT;
-      ctx.drawImage(g.ext, sx0, y0, sw, sh + 1, dx, (y0 - c) * k, Math.max(0.01, sw * k * s), (sh + 1) * k);
+      x.drawImage(g.ext, sx0, y0, sw, sh + 1, dx, (y0 - c) * k, Math.max(0.01, sw * k * s), (sh + 1) * k);
     }
-    if (sinT > 0.01) { ctx.fillStyle = 'rgba(0,0,0,' + (0.35 * sinT).toFixed(3) + ')'; ctx.fillRect(-R * 1.3, -R * 1.3, R * 2.6, R * 2.6); }
-    ctx.restore();
-    // ---- broken face ----
+    if (sinT > 0.01) { x.fillStyle = 'rgba(0,0,0,' + (0.35 * sinT).toFixed(3) + ')'; x.fillRect(-R * 1.3, -R * 1.3, R * 2.6, R * 2.6); }
+    x.restore();
+    if (sinT > 0.004) {
+      const fc = g.face;
+      x.save();
+      x.scale(sinT * (side < 0 ? 1 : -1), 1);
+      x.drawImage(fc.cvs, -fc.c * k, -fc.c * k, fc.S * k, fc.S * k);
+      x.restore();
+    }
+  }
+
+  // once the halves rest, their static part is baked once and reused every frame
+  function halfCache(g, side) {
+    const key = W + 'x' + H + '@' + DPR.toFixed(3);
+    if (!g.hc || g.hc.key !== key) g.hc = { key, c: {} };
+    let e = g.hc.c[side];
+    if (!e) {
+      const R = LY.R, zs = DPR * 1.06;
+      const hw = R * Math.max(g.eTop, g.eBot, 1.0) * 1.16, top = R * SQ * g.eTop * 1.08, bot = R * SQ * g.eBot * 1.04;
+      const cvs = mk(hw * 2 * zs, (top + bot) * zs), x = cvs.getContext('2d');
+      x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+      x.setTransform(zs, 0, 0, zs, hw * zs, top * zs);
+      drawHalfBase(x, g, side, THETA_F);
+      // static light falloff across the broken face (key light from the upper left)
+      const l3 = lightVec(-2.3, 0.78), lm = side > 0 ? [-l3[0], l3[1], l3[2]] : l3, fl = 1 - lm[2] * 0.7;
+      x.save(); x.scale(Math.sin(THETA_F) * (side < 0 ? 1 : -1), 1);
+      const gr = x.createLinearGradient(lm[0] * R, lm[1] * R * SQ, -lm[0] * R, -lm[1] * R * SQ);
+      gr.addColorStop(0, 'rgba(255,236,214,' + (0.06 * fl).toFixed(3) + ')');
+      gr.addColorStop(0.5, 'rgba(0,0,0,0)');
+      gr.addColorStop(1, 'rgba(0,0,0,' + (0.3 * fl).toFixed(3) + ')');
+      x.fillStyle = gr; x.fill(g.outline);
+      x.restore();
+      e = g.hc.c[side] = { cvs, x0: -hw, y0: -top, w: hw * 2, h: top + bot };
+    }
+    return e;
+  }
+
+  // one half of the geode. side: -1 = left, +1 = right
+  function drawHalf(g, side, px, py, theta, tilt, useCache, sparkle) {
+    const R = LY.R, k = R / g.stone.Rp;
+    const sinT = Math.sin(theta);
+    const bottom = R * SQ * g.eBot;
+    ctx.save();
+    ctx.translate(px, py + bottom); ctx.rotate(tilt); ctx.translate(0, -bottom);
+    if (useCache) { const e = halfCache(g, side); if (SKIP.indexOf('cache') < 0) ctx.drawImage(e.cvs, e.x0, e.y0, e.w, e.h); }
+    else drawHalfBase(ctx, g, side, theta);
     if (sinT > 0.004) {
       ctx.save();
       ctx.scale(sinT * (side < 0 ? 1 : -1), 1);
@@ -1435,7 +1482,7 @@
     return { theta, d, lift, tilt };
   }
 
-  function drawHalves(g, pose, sparkle) {
+  function drawHalves(g, pose, sparkle, useCache) {
     const R = LY.R, cy = stoneCY(g);
     const { theta, d, lift, tilt } = pose;
     // shadows
@@ -1454,8 +1501,8 @@
       ctx.drawImage(SPR.glow, LY.cx - R * 0.35, cy - R * 0.9, R * 0.7, R * 1.8);
       ctx.restore();
     }
-    drawHalf(g, -1, LY.cx - d, cy - lift, theta, -tilt, 0, sparkle);
-    drawHalf(g, 1, LY.cx + d, cy - lift, theta, tilt, 0, sparkle);
+    drawHalf(g, -1, LY.cx - d, cy - lift, theta, -tilt, useCache, sparkle);
+    drawHalf(g, 1, LY.cx + d, cy - lift, theta, tilt, useCache, sparkle);
   }
 
   function drawRevealGlow(g, amt) {
@@ -1463,13 +1510,10 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const pulse = 0.85 + 0.15 * Math.sin(T * 0.9);
-    ctx.globalAlpha = 0.22 * amt * pulse;
+    ctx.globalAlpha = 0.26 * amt * pulse;
     for (const side of [-1, 1]) {
       const x0 = LY.cx + side * R * 1.12;
-      ctx.drawImage(SPR.glow, x0 - R * 1.5, LY.contactY - R * 0.45, R * 3, R * 0.9);
-      ctx.globalAlpha = 0.16 * amt * pulse;
-      ctx.drawImage(SPR.glow, x0 - R * 1.25, cy - R * 1.25, R * 2.5, R * 2.5);
-      ctx.globalAlpha = 0.22 * amt * pulse;
+      ctx.drawImage(SPR.glow, x0 - R * 1.4, LY.contactY - R * 0.4, R * 2.8, R * 0.8);
     }
     ctx.restore();
   }
@@ -1540,20 +1584,21 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     let zoom = 1;
     if (state === 'reveal') zoom = 1 + 0.05 * easeInOut(Math.min(1, revealT / 18));
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = SMQ;
+    // background stays put (1:1 blit); only the foreground dollies in -> cheap and gives depth
+    if (BG) ctx.drawImage(BG, 0, 0);
     const zx = LY.cx, zy = g ? stoneCY(g) : H / 2;
     ctx.setTransform(DPR * zoom, 0, 0, DPR * zoom, DPR * (zx - zx * zoom), DPR * (zy - zy * zoom));
-    if (BG) ctx.drawImage(BG, 0, 0, W, H);
     if (!g) return;
     if ((state === 'tap' || state === 'intro') && g.stone) drawStone(g);
     if (state === 'split') {
       if (splitT < 0.36) drawStone(g);
-      else drawHalves(g, splitPose(g, splitT), sstep(1.4, 2.0, splitT));
+      else drawHalves(g, splitPose(g, splitT), sstep(1.4, 2.0, splitT), false);
     }
     if (state === 'reveal' || state === 'outro') {
       const amt = sstep(0, 1.5, revealT);
-      drawRevealGlow(g, amt);
-      drawHalves(g, splitPose(g, 9), 1);
+      if (SKIP.indexOf('glow') < 0) drawRevealGlow(g, amt);
+      drawHalves(g, splitPose(g, 9), 1, true);
     }
     drawParts(ctx);
     // finger light spot
@@ -1622,7 +1667,10 @@
     const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
     pointer.x = e.clientX; pointer.y = e.clientY;
     lastInteract = T;
-    if (state === 'reveal' && Math.hypot(dx, dy) > 3 && Math.random() < 0.25) sSparkle(0.7);
+    if (state === 'reveal' && Math.hypot(dx, dy) > 3) {
+      if (Math.random() < 0.25) sSparkle(0.7);
+      if (Math.random() < 0.35) spawnGlints(pointer.x, pointer.y, 1, 16);
+    }
   }
   function onUp() { pointer.down = false; }
   cv.addEventListener('pointerdown', onDown, { passive: false });
@@ -1644,8 +1692,11 @@
     dt = clamp(dt, 0, 0.05) * SPEED;
     update(dt);
     draw();
+    if (PERF) ctx.getImageData(0, 0, 1, 1);
     const js = now() - t0;
-    runJobs(state === 'intro' ? 30 : state === 'tap' ? 7 : 4);
+    const bs = stats.byState[state] || (stats.byState[state] = { n: 0, sum: 0, max: 0 });
+    bs.n++; bs.sum += js; if (js > bs.max && bs.n > 5) bs.max = js;
+    runJobs(state === 'intro' ? 30 : state === 'tap' ? 9 : 4);
     stats.frames++;
     stats.jsMs = stats.jsMs * 0.95 + js * 0.05;
     if (stats.frames > 30) stats.jsMax = Math.max(stats.jsMax, js);
