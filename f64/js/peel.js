@@ -664,7 +664,7 @@
       // 熱くなりすぎると、巻いた花びらが順にくたっ
       if (h > 0.86) {
         this.hotT += dt;
-        if (this.hotT > 0.7) {
+        if (this.hotT > 0.9) {
           this.hotT = 0;
           const list = cd.petals.filter((p) => p.state === 3 && p.drT < 0.5);
           if (list.length) {
@@ -673,10 +673,10 @@
             p.q = 0;
             p.wob = 0.3;
             F.audio.droop();
-            F.discover('melt');
+            F.discover('wilt');
           }
         }
-      } else this.hotT = 0.35;
+      } else this.hotT = -0.3;
       // 冷えすぎると、細いヒビがピキッ（温めると消える）
       if (h < 0.1) {
         this.coldT += dt;
@@ -842,7 +842,8 @@
       const fanH = { kind: 'tap', x: this.fan.hx, y: this.fan.hy, tool: 'fan', auto: work };
       if (h >= H.failHot || (work && h >= H.mehHot) || (dp && !work && h >= H.mehHot)) return fanH;
       if (h < H.failCold || (work && h < H.mehCold) || (pc && !work && h < H.mehCold)) return lampH;
-      if (cd.flat < 0.5) return { kind: 'tap', x: v.cx, y: v.topY + v.sc * (F.CE + 0.02), trim: true, auto: true };
+      // 底の滴だまり（彫り終えたあとは自動では切らない＝切らずに終えると、灯したとき傾く）
+      if (cd.flat < 0.5) return { kind: 'tap', x: v.cx, y: v.topY + v.sc * (F.CE + 0.02), trim: true, auto: this.remaining() > 0 };
       if (this.remaining() > 0) {
         const p = this.pickPetal();
         const top = F.surfacePoint(cd, v, p.phi, p.yb + p.L * 0.97);
