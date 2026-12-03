@@ -24,7 +24,13 @@ var F58 = window.F58 || (window.F58 = {});
     var slope = (rnd() * 2 - 1) * 6 + (rnd() < 0.5 ? 4 : -4);
     if (thickBase < 50) slope *= 0.25;
     var tb = thickBase + faceSeedOff;
-    thick[0] = Math.max(6, tb);
+    // 膜厚 55〜110nm あたりは白っぽい淡い色になるので、実物でよく見る色の帯（金・赤紫・青・緑）に寄せる
+    var thin = thickBase < 50;
+    function fold(x) {
+      if (thin) return Math.max(6, Math.min(50, x));
+      return x < 112 ? 112 + (112 - x) * 0.6 : x;
+    }
+    thick[0] = fold(tb);
     jit[0] = (rnd() * 2 - 1) * 0.05; jit[1] = (rnd() * 2 - 1) * 0.05;
     // 渦を巻くような非対称：辺ごとに段の幅を変える（位相が少しずつ回る）
     var ph = rnd() * 6.283, dph = 0.5 + rnd() * 1.1, amp = 0.35 + rnd() * 0.5;
@@ -43,7 +49,7 @@ var F58 = window.F58 || (window.F58 = {});
       tau += Math.min(mnAbs * 0.97, kap * mnAbs * (0.8 + 0.4 * rnd())) / Rn;
       eta[k] = 1 - tau;
       rects[k * 4] = u0; rects[k * 4 + 1] = u1; rects[k * 4 + 2] = v0; rects[k * 4 + 3] = v1;
-      thick[k] = Math.max(5, tb + slope * k + (rnd() - 0.5) * 9);
+      thick[k] = fold(tb + slope * k + (rnd() - 0.5) * 9);
       jit[k * 2] = (rnd() * 2 - 1) * 0.055; jit[k * 2 + 1] = (rnd() * 2 - 1) * 0.055;
     }
     return { K: K, rects: rects, eta: eta, thick: thick, jit: jit };
@@ -61,7 +67,7 @@ var F58 = window.F58 || (window.F58 = {});
     var rnd = F58.rng(seed);
     var cubes = [];
     // 酸化膜の厚み（nm）。2次の干渉色（金→赤紫→青→緑）が中心、ときどき1次（銅→紫→青）。
-    var thickCenter = 140 + rnd() * 22;
+    var thickCenter = 146 + rnd() * 26;
     function newCube(Rv, cF, axis, sg, cp, parent) {
       var tb = rnd() < 0.18 ? 33 + rnd() * 11 : thickCenter + (rnd() * 2 - 1) * 34;
       if (!parent) tb = 122 + rnd() * 42; // いちばん大きな種結晶は、あざやかな2次の色に
