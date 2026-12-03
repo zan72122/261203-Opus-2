@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#5a3d26">
+<title>砂鉄と磁石</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #5a3d26;
+    touch-action: none; overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100%; touch-action: none; }
+  #stage canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  #dbg { position: fixed; left: 6px; top: 6px; color: #0f0; font: 11px monospace; background: rgba(0,0,0,.55); padding: 3px 5px; white-space: pre; display: none; pointer-events: none; z-index: 9; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv-bg"></canvas>
+  <canvas id="cv-main"></canvas>
+  <canvas id="cv-fg"></canvas>
+  <canvas id="cv-top"></canvas>
+</div>
+<div id="dbg"></div>
+<script src="js/view.js"></script>
+<script src="js/sand.js"></script>
+<script src="js/art.js"></script>
+<script src="js/render.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
