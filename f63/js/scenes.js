@@ -753,7 +753,7 @@ function scene3() {
   // ---- 夜空（背景）
   {
     const a = new Art();
-    const W = 0.97, Ht = 0.56;
+    const W = 0.97, Ht = 0.5;
     const top = curve([[W, Ht - 0.02], [0.5, Ht + 0.01], [0, Ht - 0.02], [-0.5, Ht + 0.01], [-W, Ht - 0.02]], 8);
     a.sil('#1c2752', [[-W, 0], [W, 0], ...top]);
     a.fill('#24336a', S.rect(-W, 0, 2 * W, 0.4));
@@ -763,12 +763,12 @@ function scene3() {
     a.fill('#5fd3a844', band(au, 0.07, 0.05));
     a.fill('#8fe6c033', band(au.map(([x, y]) => [x, y + 0.03]), 0.04, 0.03));
     // 月
-    const moon = S.circ(-0.55, 0.38, 0.085, 36);
+    const moon = S.circ(-0.55, 0.37, 0.08, 36);
     a.fill('#fbe9a8', moon, { em: 1 });
-    a.fill('#24336a', S.circ(-0.515, 0.405, 0.075, 32));
+    a.fill('#24336a', S.circ(-0.517, 0.394, 0.07, 32));
     // 星
     const st = []; const r2 = RNG(17);
-    for (let i = 0; i < 46; i++) { const x = -0.93 + r2() * 1.86, y = 0.18 + r2() * 0.35; if (Math.hypot(x + 0.55, y - 0.38) < 0.12) continue; const r = 0.006 + r2() * 0.012; st.push(S.star(x, y, r, r * 0.42, 5, r2())); }
+    for (let i = 0; i < 46; i++) { const x = -0.93 + r2() * 1.86, y = 0.18 + r2() * 0.29; if (Math.hypot(x + 0.55, y - 0.37) < 0.12) continue; const r = 0.006 + r2() * 0.012; st.push(S.star(x, y, r, r * 0.42, 5, r2())); }
     a.fill('#ffe58a', st, { em: 1 });
     // 雪山
     const mt = curve([[-W, 0.12], [-0.75, 0.22], [-0.6, 0.15], [-0.42, 0.26], [-0.22, 0.16], [0, 0.24], [0.2, 0.14], [0.42, 0.27], [0.62, 0.16], [0.8, 0.21], [W, 0.13]], 5);

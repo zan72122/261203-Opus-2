@@ -159,12 +159,18 @@ function pathPolys(ctx, sp, polys, close) {
     if (close) ctx.closePath();
   }
 }
-function paintArt(ctx, art, front, bright, scale, spec) {
+function paintArt(ctx, art, front, bright, scale, spec, edge) {
   const sp = art.sp;
   if (!front) {
     ctx.beginPath(); pathPolys(ctx, sp, art.outline, true);
     ctx.fillStyle = shade(PAPER_BACK, bright); ctx.fill();
     return;
+  }
+  if (edge) {
+    // 厚紙の切り口（白い芯がうっすら見える）：先に太めに描いて絵で覆い、外周にだけ細い縁を残す
+    ctx.beginPath(); pathPolys(ctx, sp, art.outline, true);
+    ctx.strokeStyle = shade(PAPER_BACK, Math.min(1.2, bright * 1.05));
+    ctx.lineWidth = Math.max(1.2, 0.0034 * scale); ctx.stroke();
   }
   const L = art.layers;
   for (let i = 0; i < L.length; i++) {
@@ -419,7 +425,7 @@ function drawWedge(ctx, k, now) {
   if (any) shadowComposite(ctx, 0.3, bb);
   // しかけ本体
   const order = sortFaces(faces);
-  for (const fc of order) paintArt(ctx, fc.art, fc.front, fc.b, fc.scale, 0);
+  for (const fc of order) paintArt(ctx, fc.art, fc.front, fc.b, fc.scale, 0, true);
 }
 
 /* ---------- 机に落ちる本の影 ---------- */
