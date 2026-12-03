@@ -10,8 +10,9 @@
     resize(W, H) {
       this.W = W; this.H = H;
       const free = (c) => { if (c) { c.width = 1; c.height = 1; } };
-      free(this.cv); free(this.cvW); free(this.cvD);
+      free(this.cv); free(this.cvW); free(this.cvD); free(this.cvC);
       this.cv = canvas(W * this.k, H * this.k); this.cvW = canvas(W * this.k, H * this.k); this.cvD = canvas(W * this.k, H * this.k);
+      this.cvC = canvas(W * this.k, H * this.k); // 3枚を重ねた完成形（毎フレームはこれを1回描くだけ）
       this.dirty = true;
     }
     clear() { this.blobs = []; this.total = 0; this.dirty = true; this.over = 0; }
@@ -54,7 +55,8 @@
         b.v = Math.max(0, b.v - dt * 0.012); // ゆっくり乾く
         const tr = U * (2 + Math.sqrt(b.v) * 5.2) * spread;
         const nr = lerp(b.r, tr, 1 - Math.exp(-dt * 2.5));
-        if (Math.abs(nr - b.r) > 0.05) this.dirty = true;
+        // 描き直しは見た目が変わるくらい変わったときだけ（毎フレーム描き直さない）
+        if (b.pr === undefined || Math.abs(nr - b.pr) > U * 0.12) this.dirty = true;
         b.r = nr; b.ph += dt; b.age += dt;
         if (b.v < 0.02 && b.r < U * 2.2 && b.age > 1) { this.blobs.splice(i, 1); this.dirty = true; }
       }
@@ -79,14 +81,17 @@
     render(ctx, dpr) {
       if (!this.blobs.length) return;
       const k = this.k, cw = this.cv.width, ch = this.cv.height;
-      if (this.dirty) {
-        this.dirty = false;
+      // 描き直しは多くても 1 秒に 20 回まで
+      const now = performance.now();
+      if (this.dirty && (!this.bb || now - (this.lastPaint || 0) > 50)) {
+        this.dirty = false; this.lastPaint = now;
         const paint = (cv, col) => {
           const x = cv.getContext('2d');
           x.setTransform(1, 0, 0, 1, 0, 0);
           x.clearRect(0, 0, cw, ch);
           x.globalCompositeOperation = 'source-over';
           for (const b of this.blobs) {
+            b.pr = b.r;
             const X = b.x * k, Y = b.y * k, R = b.r * k * (1 + Math.sin(b.ph * 1.3) * 0.015);
             const g = x.createRadialGradient(X, Y, 0, X, Y, R);
             g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.78, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -99,13 +104,21 @@
         paint(this.cv, 'rgb(175,208,222)');
         paint(this.cvW, 'rgb(255,255,255)');
         paint(this.cvD, 'rgb(60,85,100)');
+        const o = Math.max(2, Math.min(this.W, this.H) * 0.004) * k;
+        const x = this.cvC.getContext('2d');
+        x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.clearRect(0, 0, cw, ch);
+        x.globalAlpha = 0.2; x.drawImage(this.cvD, o, o * 1.3);
+        x.globalAlpha = 0.28; x.drawImage(this.cvW, -o, -o);
+        x.globalAlpha = 0.3; x.drawImage(this.cv, 0, 0);
+        x.globalAlpha = 1;
+        // 描く範囲（水たまりのあるところだけ）
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const b of this.blobs) { x0 = Math.min(x0, b.x - b.r); y0 = Math.min(y0, b.y - b.r); x1 = Math.max(x1, b.x + b.r); y1 = Math.max(y1, b.y + b.r); }
+        const pad = 6 / k;
+        this.bb = [clamp(x0 - pad, 0, this.W), clamp(y0 - pad, 0, this.H), clamp(x1 + pad, 0, this.W), clamp(y1 + pad, 0, this.H)];
       }
-      const W = this.W, H = this.H, o = Math.max(2, Math.min(W, H) * 0.004);
-      ctx.save();
-      ctx.globalAlpha = 0.2; ctx.drawImage(this.cvD, o, o * 1.3, W, H);
-      ctx.globalAlpha = 0.28; ctx.drawImage(this.cvW, -o, -o, W, H);
-      ctx.globalAlpha = 0.3; ctx.drawImage(this.cv, 0, 0, W, H);
-      ctx.restore();
+      const bb = this.bb; if (!bb || bb[2] <= bb[0] || bb[3] <= bb[1]) return;
+      ctx.drawImage(this.cvC, bb[0] * k, bb[1] * k, (bb[2] - bb[0]) * k, (bb[3] - bb[1]) * k, bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]);
     }
   }
 

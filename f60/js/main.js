@@ -246,7 +246,8 @@
       if (res.q < 0) nFail++;
       if (k === 'sheep') hasSheep = true;
       if (k === 'balloon') hasBalloon = true;
-      const cap = k === 'balloon' ? cs * 0.6 : cs * 0.45;
+      // ひつじは頭としっぽの分だけ小さめに（マスからはみ出さない）
+      const cap = k === 'balloon' ? cs * 0.5 : k === 'sheep' ? cs * 0.3 : k === 'disc' ? cs * 0.42 : cs * 0.45;
       const r = Math.min(cap, t.finalR * ts);
       const rec = RS.toRecord(Object.assign({}, res, { rr: r / (cs * 0.37) }));
       recs.push(rec);
@@ -258,7 +259,7 @@
         jobs.push(function* () { it.fixSprite = yield* S.renderFeltSteps(RS.spriteOpts(fres, t.seed + 93, G.ss)); });
       }
       if (k === 'sheep') it.sheep = { dir: 1, phase: Math.random() * 10, mode: 'sit', timer: 2.5, walk: 0, head: 1, blink: 0, nod: 0 };
-      if (k === 'balloon') it.bob = Math.random() * TAU;
+      if (k === 'balloon') { it.bob = Math.random() * TAU; it.float = 0; }
       list.push(it);
     }
     // 保存（新しい順）
@@ -274,9 +275,9 @@
       const it = { kind: 'past', rk: rec.k, hue: M.hue(rec.c[0] || [128, 128, 128]), gloss: 0.6 };
       if (ps.parts) { it.parts = ps.parts; it.r = cs * 0.4; }
       else if (ps.pile) { it.pileSpr = ps.spr; it.r = cs * 0.34; }
-      else { it.sprite = ps.spr; it.r = ps.spr.r; }
+      else { it.sprite = ps.spr; it.r = rec.k === 'sheep' ? Math.min(ps.spr.r, cs * 0.3) : ps.spr.r; }
       if (rec.k === 'sheep') it.sheep = { dir: Math.random() < 0.5 ? -1 : 1, phase: Math.random() * 10, mode: 'sit', timer: 4 + Math.random() * 4, walk: 0, head: 1, blink: 0, nod: 0 };
-      if (rec.k === 'balloon') it.bob = Math.random() * TAU;
+      if (rec.k === 'balloon') { it.bob = Math.random() * TAU; it.float = 0; }
       list.push(it);
     });
     dispSpecs.forEach((sp, i) => {
@@ -549,7 +550,12 @@
     }
     if (player && w > 0.5) {
       // ごしごし強すぎ ↔ やさしく
-      if (sp > U * 110) t.rough = Math.min(1, t.rough + dt * 0.5);
+      if (sp > U * 85) {
+        t.rough = Math.min(1, t.rough + dt * 0.6);
+        // ごしごし強すぎると毛羽が立って飛ぶ
+        if (Math.random() < dt * 6 * t.rough) fx.addWisp(t.x + (Math.random() - 0.5) * t.visR() * 2, t.y + (Math.random() - 0.5) * t.visR() * 2, t.colors[Math.floor(Math.random() * t.nC)], U, vx * 0.3, vy * 0.3);
+        if (t.rough > 0.6 && !t.roughLogged) { t.roughLogged = true; ev('rough'); }
+      }
       else if (sp > U * 20) t.rough = Math.max(0, t.rough - dt * 0.22);
       // こすった向き：ぐるぐる → まる、いったりきたり → のびる
       const ux = vx / spRaw, uy = vy / spRaw, dk = Math.exp(-dt * 1.1);
@@ -1335,6 +1341,12 @@
         if (g.length) { const o = g[Math.floor(Math.random() * g.length)]; fx.addGlint(o.x + (Math.random() - 0.5) * o.r, o.y - o.r * 0.4, U * 3, 0); }
         if (Math.random() < 0.3) fx.addSoap(trayLay.x + Math.random() * trayLay.w, trayLay.y + trayLay.h, U * (1.5 + Math.random() * 2));
         if (stateT < 3.2) Snd.shimmer();
+      } else if (ending === 'balloon' && endFxT > 2.6) {
+        // ふうせんが順番にふわーっと浮かぶ
+        endFxT = 0;
+        const g = items.filter((o) => o.bob !== undefined && !(o.float > 0));
+        if (g.length) { const o = g[Math.floor(Math.random() * g.length)]; o.float = 1; Snd.boyon(); }
+        fx.addSoap(trayLay.x + Math.random() * trayLay.w, trayLay.y + trayLay.h * (0.3 + Math.random() * 0.7), U * (1.5 + Math.random() * 2.5));
       } else if (ending === 'fluffy' && endFxT > 1.1) {
         endFxT = 0;
         const g = items.filter((o) => o.fixable === 'broken');
@@ -1364,8 +1376,16 @@
         s.nod = Math.max(0, s.nod - dt * 2);
         s.timer -= dt;
         if (s.mode === 'sit' && s.timer < 0 && stateT > 3) {
-          const c = trayLay.cells[Math.floor(Math.random() * trayLay.cells.length)];
-          s.tx = c.x + (Math.random() - 0.5) * cs * 0.3; s.ty = c.y + (Math.random() - 0.5) * cs * 0.3; s.mode = 'walk';
+          // 箱の外（テーブルの上）へお散歩して、また自分のマスへ帰る
+          const L = trayLay, gapT = L.y, gapB = G.H - (L.y + L.h), gapL = L.x, gapR = G.W - (L.x + L.w);
+          const opts = [];
+          if (gapT > o.r * 0.9) opts.push([L.x + o.r * 1.5 + Math.random() * (L.w - o.r * 3), gapT * 0.5]);
+          if (gapB > o.r * 0.9) opts.push([L.x + o.r * 1.5 + Math.random() * Math.max(1, L.w - o.r * 3 - U * 14), L.y + L.h + gapB * 0.5]);
+          if (gapL > o.r * 1.6) opts.push([gapL * 0.5, L.y + o.r * 1.5 + Math.random() * (L.h - o.r * 3)]);
+          if (gapR > o.r * 1.6) opts.push([L.x + L.w + gapR * 0.5, L.y + o.r * 1.5 + Math.random() * Math.max(1, L.h - o.r * 3 - U * 14)]);
+          if (!opts.length) opts.push([o.cx + (Math.random() - 0.5) * cs * 0.2, o.cy + (Math.random() - 0.5) * cs * 0.2]);
+          const pick = opts[Math.floor(Math.random() * opts.length)];
+          s.tx = pick[0]; s.ty = pick[1]; s.mode = 'walk';
           if (Math.random() < 0.5) Snd.mee(330 + Math.random() * 60);
         } else if (s.mode === 'sit' && s.timer < 0) s.timer = 1;
         if (s.mode === 'walk') {
@@ -1376,9 +1396,10 @@
           const v = cs * 0.7;
           if (d < v * dt * 1.5) {
             if (s.going === 'home') { s.mode = 'sit'; s.going = null; s.timer = 4 + Math.random() * 4; o.x = o.cx; o.y = o.cy; }
-            else { s.going = 'home'; s.wait = 1; }
+            else if ((s.wait = (s.wait === undefined ? 1.6 + Math.random() * 1.5 : s.wait) - dt) < 0) { s.going = 'home'; s.wait = undefined; }
+            else { s.walk = Math.max(0, s.walk - dt * 8); s.nod = Math.max(s.nod, Math.sin(s.phase * 3) > 0.6 ? 1 : 0); }
           } else { o.x += dx / d * v * dt; o.y += dy / d * v * dt; }
-          o.hop = Math.abs(Math.sin(s.phase * 9)) * 0.06;
+          o.hop = Math.abs(Math.sin(s.phase * 9)) * 0.06 * s.walk;
           for (const q of items) if (q !== o && q.landed && q.sq === 0 && Math.hypot(q.x - o.x, q.y - o.y) < cs * 0.55) q.sq = 0.1;
         } else { s.walk = Math.max(0, s.walk - dt * 4); o.hop = 0; }
       }
@@ -1417,12 +1438,16 @@
       ctx.globalAlpha = 1;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let r0 = performance.now();
+    prof('r:bg', r0); r0 = performance.now();
     if (state !== 'after') {
       puddles.render(ctx, dpr);
+      prof('r:puddle', r0); r0 = performance.now();
       fx.drawUnder(ctx);
       sponge.drawDish(ctx);
       for (const t of tufts) if (t.alpha > 0.01) t.drawShadow(ctx);
       pieces.draw(ctx);
+      prof('r:under', r0); r0 = performance.now();
       const order = tufts.slice().sort((a, b) => (a.held - b.held) || (a.F - b.F) || (a.y - b.y));
       if (!FLAGS.noTufts) for (const t of order) {
         const sheep = t.res && t.res.kind === 'sheep' && (t.sheepA || 0) > 0.01;
@@ -1431,6 +1456,7 @@
         t.draw(ctx, quality);
         if (sheep) RS.sheepFront(ctx, t.x, t.y, t.sphereR(), so);
       }
+      prof('r:tufts', r0); r0 = performance.now();
       ice.draw(ctx, U);
       if (!FLAGS.noFX) fx.drawFoam(ctx);
     } else {
@@ -1442,7 +1468,9 @@
     }
     if (state !== 'after') sponge.draw(ctx);
     needles.draw(ctx, U);
+    prof('r:tools', r0); r0 = performance.now();
     if (!FLAGS.noFX) fx.drawOver(ctx);
+    prof('r:fx', r0);
     drawGuide();
     drawReplay();
     if (fade > 0.002) {
@@ -1460,7 +1488,8 @@
   function itemR(o) { return o.r * (o.kind === 'mine' && o.fly < 1 ? lerp(o.scale0, 1, M.easeInOut(o.fly)) : 1); }
   function drawItems() {
     const sh = S.shared.shadow;
-    const list = items.slice().sort((a, b) => (a.sheep && a.sheep.mode === 'walk') - (b.sheep && b.sheep.mode === 'walk') || (a.bob !== undefined) - (b.bob !== undefined));
+    const top = (o) => (o.sheep && o.sheep.mode === 'walk' ? 2 : 0) + (o.bob !== undefined ? 1 : 0);
+    const list = items.slice().sort((a, b) => top(a) - top(b));
     // 影
     for (const o of list) {
       if (o.alpha <= 0) continue;
@@ -1627,6 +1656,7 @@
     down(id, x, y) { pDown(id, x, y); },
     move(id, x, y) { pMove(id, x, y); },
     up(id) { pUp(id); },
+    pointer(id) { const p = pointers.get(id); return p ? { kind: p.kind, vx: p.vx, vy: p.vy, still: p.still } : null; },
     touch(id, x, y, down) { if (down === false) { pUp(id); return; } if (!pointers.has(id)) pDown(id, x, y); else pMove(id, x, y); },
     // 指定時間ぶんを即座に進める（描画なし）
     advance(sec, step) { step = step || 1 / 60; for (let t = 0; t < sec; t += step) update(step); render(); },

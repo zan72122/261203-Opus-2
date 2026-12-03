@@ -34,6 +34,8 @@
     };
     if (q === 0 && (kind === 'ball' || kind === 'marble')) { o.shape = 'lumpy'; o.fuzz = 0.65; o.r = B * 1.04; }
     if (q === 1 && f > 1.12) o.r = B * 0.9;
+    // ごしごし強すぎ：けばけば
+    if (t.rough > 0.6 && o.fuzz < 0.55) { o.fuzz = 0.55; o.gloss = Math.min(o.gloss, 0.8); }
     switch (kind) {
       case 'hard': o.r = B * 0.6; o.dense = true; o.bright = false; o.gloss = 0.45; break;
       case 'sheep': o.r = B * 1.05; o.fuzz = Math.max(o.fuzz, 0.35); break;
