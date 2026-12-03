@@ -191,10 +191,14 @@ var F58 = window.F58 || (window.F58 = {});
     g.save();
     g.beginPath(); ellPath(g, liq); g.clip();
     // 映り込んだ鍋の内壁
+    // 奥の内壁と同じ縦すじが液面の下へ続く（鏡らしさ）。ふち近くは内壁の暗い根元が映る
     var iw = g.createLinearGradient(liq.x - liq.rx, 0, liq.x + liq.rx, 0);
-    iw.addColorStop(0, '#3e4045'); iw.addColorStop(0.2, '#6c7077'); iw.addColorStop(0.32, '#35373b');
-    iw.addColorStop(0.6, '#26272a'); iw.addColorStop(0.85, '#55585e'); iw.addColorStop(1, '#333539');
+    iw.addColorStop(0, '#4a4d52'); iw.addColorStop(0.18, '#767a82'); iw.addColorStop(0.3, '#3c3e42');
+    iw.addColorStop(0.55, '#2a2b2e'); iw.addColorStop(0.78, '#4c4e53'); iw.addColorStop(0.9, '#666970'); iw.addColorStop(1, '#3b3d41');
     g.fillStyle = iw; g.fillRect(liq.x - liq.rx, liq.y - liq.ry, liq.rx * 2, liq.ry * 2);
+    var ivg = g.createLinearGradient(0, liq.y - liq.ry, 0, refl.y - refl.ry);
+    ivg.addColorStop(0, 'rgba(0,0,0,0.5)'); ivg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = ivg; g.fillRect(liq.x - liq.rx, liq.y - liq.ry, liq.rx * 2, refl.y - refl.ry - liq.y + liq.ry);
     // 映り込んだ部屋（壁と灯り）
     g.beginPath(); ellPath(g, refl);
     var rg = g.createLinearGradient(0, refl.y - refl.ry, 0, refl.y + refl.ry);

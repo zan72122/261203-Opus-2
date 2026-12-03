@@ -108,6 +108,9 @@
     var tb = F.ell(potCam, POT.Ro, POT.H), gl = F.ell(potCam, POT.Ro * 1.45, POT.stoveZ);
     var fx0 = Math.max(0, Math.floor(gl.x - gl.rx - 4)), fy0 = Math.max(0, Math.floor(tb.y - 6));
     frontBox = { x: fx0, y: fy0, w: W - fx0, h: Math.min(H, Math.ceil(gl.y + gl.ry + 6)) - fy0 };
+    // 作り直す前に古いオフスクリーンの画素を手放す（iPad の Safari は canvas のメモリ上限がきびしい）
+    if (frontL) frontL.width = frontL.height = 0;
+    if (fxL) fxL.width = fxL.height = 0;
     frontL = mkCanvas(frontBox.w * dpr, frontBox.h * dpr);
     g = frontL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, -frontBox.x * dpr, -frontBox.y * dpr);
     F.drawPotFront(g, potCam);
