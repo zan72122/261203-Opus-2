@@ -11,7 +11,7 @@
   const G = F60.G = { W: 0, H: 0, dpr: 1, U: 10, ss: 1 };
   const N_TUFT = 7;
   // 時間設計（秒）：どんなに放っておいても転機は 47 秒前後で必ず来る
-  const T = { fluffMin: 4.5, fluffMax: 8.5, pourMin: 4.5, pourMax: 15, rollMin: 7, rollMax: 24, turnBy: 46 };
+  const T = { fluffMin: 4.5, fluffMax: 8.5, pourMin: 4.5, pourMax: 15, rollMin: 7, rollMax: 20, turnBy: 46 };
 
   let seed = params.has('seed') ? (parseInt(params.get('seed'), 10) || 1) : ((Date.now() % 100000) + 1);
   let mat = null, bgCanvas = null, wetTmp = null, wetQueue = [];
@@ -22,7 +22,7 @@
   let state = 'fluff', stateT = 0, sessT = 0, frame = 0;
   let quality = 1, emaDt = 1 / 60, perfAcc = 0, fpsShow = 60;
   const pointers = new Map();
-  let lastInput = 99, touchAmt = 0;
+  let lastInput = 99, touchAmt = 0, pourHold = 0, lastDrag = 0;
   let jobs = [];
   let tmpCanvas = null;
   let fade = 1, fadeTarget = 0, onFaded = null;
@@ -108,7 +108,7 @@
     items = []; trayA = 0;
     resetBg();
     replay.a = 0; guide.a = 0; turnInfo = null;
-    sessT = 0; touchAmt = 0; lastInput = 0; pourTotal = 0;
+    sessT = 0; touchAmt = 0; lastInput = 0; pourTotal = 0; pourHold = 0; lastDrag = 0;
     for (const k in marks) delete marks[k];
     setState('fluff');
   }
@@ -123,7 +123,7 @@
       jug.tx = G.W * 0.62; jug.ty = G.H * 0.4;
       Snd.whoosh();
     } else if (s === 'roll') {
-      jug.pouring = false;
+      jug.pouring = false; lastDrag = 0;
       Snd.setPour(0);
     } else if (s === 'turn') {
       Snd.setRoll(0);
@@ -295,7 +295,10 @@
       touchAmt += 0.6;
     } else if (state === 'roll') {
       const [t] = nearestTuft(x, y);
-      if (t) { t.spin += (Math.random() - 0.5) * 6; t.F = Math.min(0.97, t.F + 0.01); t.squash = 0.6; Snd.blip(0.06); }
+      if (t) {
+        t.spin += (Math.random() - 0.5) * 6; t.F = Math.min(0.97, t.F + 0.02); t.squash = 0.6; Snd.blip(0.06);
+        for (let k = 0; k < 3; k++) fx.addFoam(x + (Math.random() - 0.5) * U * 4, y + (Math.random() - 0.5) * U * 4, U * (1.4 + Math.random() * 1.6), Math.hypot(t.x - x, t.y - y) < t.visR() ? t : null);
+      }
     } else if (state === 'after') {
       if (replay.a > 0.6 && Math.hypot(x - replay.x, y - replay.y) < replay.r * 1.6) {
         Snd.note(523, 0.15);
@@ -369,7 +372,7 @@
     fade += (fadeTarget - fade) * fk;
     if (fadeTarget === 1 && fade > 0.985 && onFaded) { const f = onFaded; onFaded = null; f(); }
     // ヒント
-    const wantGuide = (state === 'fluff' && lastInput > 2.5 && stateT > 1.5) || (state === 'roll' && lastInput > 2.2);
+    const wantGuide = (state === 'fluff' && lastInput > 2.5 && stateT > 1.5) || (state === 'roll' && lastDrag > 2.2);
     guide.a += ((wantGuide ? 1 : 0) - guide.a) * (1 - Math.exp(-dt * 3));
     guide.t += dt;
     replay.a += ((state === 'after' && stateT > 6.5 ? 1 : 0) - replay.a) * (1 - Math.exp(-dt * 2.5));
@@ -429,6 +432,10 @@
     if (anyDown && jug.vis > 0.4) {
       const p = pointers.values().next().value;
       jug.tx = p.x; jug.ty = p.y; manual = true; jug.pouring = true;
+      pourHold = 0.9;
+    } else if (pourHold > 0) {
+      // 指を離しても少しのあいだ注ぎつづける（タップだけでも水がかかる）
+      pourHold -= dt; manual = true; jug.pouring = true;
     } else if (lastInput > 2.0 && stateT > 1.4) {
       // 自動で注ぐ：いちばん乾いている羊毛へ
       if (autoTarget < 0 || !tufts[autoTarget] || tufts[autoTarget].wet > 0.96) {
@@ -501,9 +508,10 @@
     let maxSp = 0;
     const K = U * 290;
     const rollers = [];
-    for (const p of pointers.values()) rollers.push({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, k: 1 });
-    // 見本の指（放っておくと自分で転がす）
-    if (!anyDown && lastInput > 2.2) {
+    lastDrag += dt;
+    for (const p of pointers.values()) { rollers.push({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, k: 1 }); if (Math.hypot(p.vx, p.vy) > U * 25) lastDrag = 0; }
+    // 見本の指（放っておく・トントンするだけのときは自分で転がす）
+    if (!anyDown && lastDrag > 2.2) {
       const t = tufts[guide.idx % tufts.length];
       guide.ang += dt * 5.2;
       const rr = t.visR() * 0.45;
@@ -547,7 +555,7 @@
     for (const t of tufts) { sum += t.F; mn = Math.min(mn, t.F); }
     const avg = sum / tufts.length;
     for (const t of tufts) {
-      let inc = dt * 0.012;
+      let inc = dt * (lastDrag > 2.2 ? 0.04 : 0.012);
       if (t.F < avg - 0.08) inc += dt * 0.05;
       if (stateT > T.rollMax - 6 || sessT > T.turnBy - 6) inc += dt * 0.2;
       t.F = Math.min(0.97, t.F + inc);
