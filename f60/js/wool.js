@@ -87,6 +87,7 @@
       this.breath = Math.random() * TAU;
       this.blobs = []; this.compDirty = false; this.comp = null; this.wetDone = false;
       this.hop = 0; // 余韻での跳ね
+      this.pullX = 0; this.pullY = 0; this.pullVX = 0; this.pullVY = 0; this.time = Math.random() * 10;
       this.alpha = 1;
       const r = rng(o.seed);
       this.r = r;
@@ -262,7 +263,7 @@
       let best = null, bd = 1e9;
       for (const b of this.blobs) { const dd = Math.hypot(b.x - lx, b.y - ly); if (dd < bd) { bd = dd; best = b; } }
       if (best && bd < Math.max(0.22, best.r * 0.55)) {
-        best.r = Math.min(1.7, best.r + amount * 1.6);
+        best.r = Math.min(2.0, best.r + amount * 1.6);
         best.x = lerp(best.x, lx, 0.04); best.y = lerp(best.y, ly, 0.04);
         best.wick = 1;
       } else if (this.blobs.length < 14) {
@@ -275,7 +276,7 @@
       // 自然に染みわたる
       let any = false;
       for (const b of this.blobs) {
-        if (b.wick > 0 && b.r < 1.25) { b.r += dt * 0.16 * b.wick; b.wick = Math.max(0, b.wick - dt * 0.25); any = true; }
+        if (b.wick > 0 && b.r < 1.3) { b.r += dt * 0.22 * b.wick; b.wick = Math.max(0, b.wick - dt * 0.25); any = true; }
       }
       if (any) this.compDirty = true;
     }
@@ -349,6 +350,12 @@
           hit++;
         }
       }
+      // かたまり全体もやわらかく伸びる（ばねで戻る）
+      const dc = Math.hypot(px - this.x, py - this.y);
+      if (dc < R * 1.15 && this.F < 0.3) {
+        const w = (1 - dc / (R * 1.15)) * (1 - this.wet * 0.5);
+        this.pullVX += vx * dt * 2.2 * w; this.pullVY += vy * dt * 2.2 * w;
+      }
       return hit;
     }
 
@@ -392,7 +399,13 @@
     }
 
     update(dt, time) {
-      this.breath += dt * 1.3;
+      this.breath += dt * 1.3; this.time += dt;
+      // 伸びのばね（少しはずんで戻る）
+      const kS = 38, dS = 7.5;
+      this.pullVX += (-kS * this.pullX - dS * this.pullVX) * dt; this.pullVY += (-kS * this.pullY - dS * this.pullVY) * dt;
+      this.pullX += this.pullVX * dt; this.pullY += this.pullVY * dt;
+      const pm = Math.hypot(this.pullX, this.pullY), pmax = this.R * 0.45;
+      if (pm > pmax) { this.pullX *= pmax / pm; this.pullY *= pmax / pm; }
       const kd = Math.exp(-dt * 1.7);
       const fb = this.fibers;
       for (let i = 0; i < fb.length; i++) { this.dispX[i] *= kd; this.dispY[i] *= kd; }
@@ -441,6 +454,16 @@
       ctx.save();
       ctx.translate(X, Y);
       if (sq || qv) ctx.scale(sx, sy);
+      // 引っぱられた伸び
+      const pm = Math.hypot(this.pullX, this.pullY);
+      let stretched = false;
+      if (pm > 0.5) {
+        stretched = true;
+        const pa = Math.atan2(this.pullY, this.pullX), e = pm / R;
+        ctx.save();
+        ctx.translate(this.pullX * 0.4, this.pullY * 0.4);
+        ctx.rotate(pa); ctx.scale(1 + e * 0.7, 1 - e * 0.18); ctx.rotate(-pa);
+      }
       // 1) ふわふわ雲
       const cloudA = (1 - smooth(0.12, 0.62, F)) * A;
       if (cloudA > 0.01) {
@@ -450,6 +473,7 @@
         ctx.globalAlpha = cloudA;
         if (img) ctx.drawImage(img, -hs, -hs, hs * 2, hs * 2);
       }
+      if (stretched) ctx.restore();
       // 2) ふわ玉
       const fuzzA = smooth(0.18, 0.62, F) * (1 - this.finalA) * A;
       if (fuzzA > 0.01 && this.fuzzy) {
@@ -498,6 +522,10 @@
       const dispK = 1 - w;
       const pxs = new Float32Array(NP * 2);
       const scaleU = this.U / 10;
+      const sway = this.U * 0.35 * (1 - this.wet) * (1 - w);
+      const pmg = Math.hypot(this.pullX, this.pullY) || 1;
+      const pX = this.pullX * (1 - w), pY = this.pullY * (1 - w);
+      const pDirX = this.pullX / pmg * 0.7, pDirY = this.pullY / pmg * 0.7;
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.globalAlpha = alpha;
       const uniformWet = this.wetDone ? 2 : -1;
@@ -524,7 +552,11 @@
               if (z < zCut) continue;
             }
             const wetK = 1 - this.fwet[i] * (f.fly ? 0.28 : 0.1);
-            const ddx = dX[i] * dispK, ddy = dY[i] * dispK;
+            let ddx = dX[i] * dispK, ddy = dY[i] * dispK;
+            // そよぐ飛び毛＋かたまりの伸びに追従
+            let swx = 0, swy = 0;
+            if (f.fly && sway > 0) { swx = Math.sin(this.time * 1.7 + i) * sway; swy = Math.cos(this.time * 1.3 + i * 1.7) * sway; }
+            ddx += pX * (0.5 + f.cx * pDirX); ddy += pY * (0.5 + f.cy * pDirY);
             for (let k = 0; k < NP; k++) {
               const fx = f.pts[k * 2] * Rc * wetK, fy = f.pts[k * 2 + 1] * Rc * wetK;
               let x = fx, y = fy;
@@ -536,7 +568,7 @@
                 x = fx + (px - fx) * w; y = fy + (py - fy) * w;
               }
               const kw = 0.45 + k * 0.09;
-              pxs[k * 2] = x + ddx * kw; pxs[k * 2 + 1] = y + ddy * kw;
+              pxs[k * 2] = x + ddx * kw + swx * kw; pxs[k * 2 + 1] = y + ddy * kw + swy * kw;
             }
             if (!started) { ctx.beginPath(); started = true; }
             ctx.moveTo(pxs[0], pxs[1]);

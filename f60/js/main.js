@@ -11,7 +11,7 @@
   const G = F60.G = { W: 0, H: 0, dpr: 1, U: 10, ss: 1 };
   const N_TUFT = 7;
   // 時間設計（秒）：どんなに放っておいても転機は 47 秒前後で必ず来る
-  const T = { fluffMin: 3, fluffMax: 8, pourMin: 4.5, pourMax: 15, rollMin: 7, rollMax: 24, turnBy: 46 };
+  const T = { fluffMin: 4.5, fluffMax: 8.5, pourMin: 4.5, pourMax: 15, rollMin: 7, rollMax: 24, turnBy: 46 };
 
   let seed = params.has('seed') ? (parseInt(params.get('seed'), 10) || 1) : ((Date.now() % 100000) + 1);
   let mat = null, bgCanvas = null, wetTmp = null, wetQueue = [];
@@ -30,7 +30,7 @@
   let guide = { a: 0, x: 0, y: 0, ang: 0, idx: 0, t: 0, vx: 0, vy: 0, px: 0, py: 0 };
   let timeScale = params.has('speed') ? parseFloat(params.get('speed')) || 1 : 1;
   let splashAcc = 0, rippleAcc = 0, foamAcc = 0, soapAcc = 0, fluffSnd = 0, autoTarget = -1, autoAng = 0;
-  let turnInfo = null, compRR = 0, pourTotal = 0;
+  let turnInfo = null, compRR = 0, pourTotal = 0, idleT = 0;
   let paused = false;
   let workMs = 0;
   const FLAGS = {};
@@ -420,7 +420,7 @@
       }
     }
     if (anyDown) touchAmt += dt * 0.5;
-    if (stateT > T.fluffMax || (stateT > T.fluffMin && touchAmt > 2.2)) setState('pour');
+    if (stateT > T.fluffMax || (stateT > T.fluffMin && touchAmt > 3)) setState('pour');
   }
 
   function updatePour(dt, anyDown) {
@@ -453,10 +453,10 @@
       for (const t of tufts) {
         const dx = ix - t.x, dy = iy - t.y, d = Math.hypot(dx, dy);
         if (d < t.R * 1.4) continue;
-        const reach = U * 38 + pourTotal * U * 4;
+        const reach = U * 50 + pourTotal * U * 9;
         if (d > reach) continue;
-        const ex = t.x + dx / d * t.R * 0.85, ey = t.y + dy / d * t.R * 0.85;
-        t.pour(ex, ey, dt * 0.3 * (1 - d / reach));
+        const ex = t.x + dx / d * t.R * 0.45, ey = t.y + dy / d * t.R * 0.45;
+        t.pour(ex, ey, dt * 0.45 * Math.sqrt(1 - d / reach));
       }
       addMatWet(ix, iy, U * 7, 0.18);
       splashAcc += dt; rippleAcc += dt; foamAcc += dt; soapAcc += dt;
@@ -478,7 +478,7 @@
       if (Math.random() < dt * 8) Snd.blip(0.035);
     } else Snd.setPour(0);
     // 進み具合
-    const allWet = tufts.every((t) => t.wet > 0.93);
+    const allWet = tufts.every((t) => t.wet > 0.9);
     if (stateT > T.pourMax - 3 || sessT > T.turnBy - T.rollMin - 4) {
       // 保険：残りを一気に染み込ませる
       for (const t of tufts) {
@@ -599,6 +599,13 @@
   function updateAfter(dt) {
     const U = G.U;
     trayA = Math.min(1, trayA + dt / 1.3);
+    // ときどき、どれかがふるっと揺れる（余韻）
+    idleT += dt;
+    if (stateT > 4 && idleT > 1.8 + Math.random() * 1.5) {
+      idleT = 0;
+      const cand = items.filter((o) => o.landed && o.h === 0 && o.sq === 0);
+      if (cand.length) cand[Math.floor(Math.random() * cand.length)].sq = 0.06;
+    }
     for (const o of items) {
       if (o.kind === 'mine' && o.fly >= 0 && o.fly < 1) {
         if (stateT > o.delay) {
@@ -802,6 +809,13 @@
     tufts: () => tufts.map((t) => ({ x: t.x, y: t.y, F: t.F, wet: t.wet, shrink: t.shrink })),
     speed(k) { timeScale = k; },
     // 指定時間ぶんを即座に進める（描画なし）
+    // 検証用：指を入れる（down=false で離す）
+    touch(id, x, y, down) {
+      if (down === false) { pointers.delete(id); return; }
+      const p = pointers.get(id);
+      if (!p) { pointers.set(id, { x, y, fx: x, fy: y, vx: 0, vy: 0, t0: 0, moved: 0, sx: x, sy: y }); lastInput = 0; tap(x, y); }
+      else { p.x = x; p.y = y; lastInput = 0; }
+    },
     advance(sec, step) { step = step || 1 / 60; for (let t = 0; t < sec; t += step) update(step); render(); },
     goto(s) { setState(s); },
     setQuality(q) { quality = q; },
