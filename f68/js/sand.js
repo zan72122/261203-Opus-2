@@ -1,0 +1,555 @@
+/* f68 枯山水の砂紋 — 白砂利の高さ場・陰影・粒テクスチャ・熊手の彫り込み */
+'use strict';
+(function () {
+  var F = window.F68, U = F.U;
+
+  // 低い太陽で砂利の稜線に落ちる影を見るためのステップ数
+  var SHK = 6;
+
+  function Sand(L, G) {
+    this.L = L; this.G = G;
+    var c = this.c = L.cell;
+    var gw = this.gw = Math.ceil(L.gW / c) + 1;
+    var gh = this.gh = Math.ceil(L.gH / c) + 1;
+    var n = this.n = gw * gh;
+    this.H = new Float32Array(n);
+    this.alb = new Float32Array(n);
+    this.rough = new Float32Array(n);
+    this.mask = new Uint8Array(n);
+    this.phi = new Float32Array(n);
+    this.ideal = new Float32Array(n);
+    this.raked = new Uint8Array(n);
+    this.rakedCount = 0; this.sandCount = 0;
+
+    // 砂紋の寸法（セル単位）
+    this.sC = G.s / c;
+    this.A = this.sC * 0.105;          // 砂紋の振幅
+    this.halfWc = 3 * this.sC;         // 熊手半幅（6本歯）
+    this.fallC = 0.7 * this.sC;
+    this.mossC = 5.5 / c;              // 苔山の高さ
+
+    this.shCv = U.makeCanvas(gw, gh);
+    this.shCtx = this.shCv.getContext('2d');
+    this.img = this.shCtx.createImageData(gw, gh);
+    this.d32 = new Uint32Array(this.img.data.buffer);
+
+    var k = L.k;
+    this.ck = c * k;
+    this.cv = U.makeCanvas(Math.round(L.gW * k), Math.round(L.gH * k));
+    this.ctx = this.cv.getContext('2d', { alpha: false });
+    this.ctx.imageSmoothingEnabled = true;
+
+    this.TS = 24;
+    this.tx = Math.ceil(gw / this.TS); this.ty = Math.ceil(gh / this.TS);
+    this.tiles = new Uint8Array(this.tx * this.ty);
+    this.anyDirty = false;
+
+    this.shOx = new Int32Array(SHK); this.shOy = new Int32Array(SHK); this.shRise = new Float32Array(SHK);
+    this.lut = new Uint8Array(2048);
+    for (var i = 0; i < 2048; i++) {
+      var v = i / 512;
+      var t = v < 0.74 ? v : 1 - 0.26 * Math.exp(-(v - 0.74) / 0.26);
+      this.lut[i] = Math.round(U.clamp(t, 0, 1) * 255);
+    }
+
+    this.grainCv = makeGrain(L, 7);
+    this.grainPat = this.ctx.createPattern(this.grainCv, 'repeat');
+
+    this.initStatic();
+  }
+
+  // ---- 粒（白川砂の粒）テクスチャ：ボロノイで一粒ずつ ----
+  function makeGrain(L, seed) {
+    var k = L.k;
+    var T = 640;
+    var g0 = Math.max(2.4, 2.25 * k);
+    var n = Math.max(16, Math.round(T / g0));
+    var g = T / n;
+    var rnd = U.rng(seed * 7919 + 13);
+    var N = n * n;
+    var ox = new Float32Array(N), oy = new Float32Array(N);
+    var cr = new Float32Array(N), cg = new Float32Array(N), cb = new Float32Array(N);
+    for (var i = 0; i < N; i++) {
+      ox[i] = (0.12 + 0.76 * rnd()) * g;
+      oy[i] = (0.12 + 0.76 * rnd()) * g;
+      var p = rnd(), br = 0.93 + 0.07 * rnd(), r, gg, b;
+      if (p < 0.60) { r = 1.0; gg = 0.985; b = 0.95; }
+      else if (p < 0.80) { br *= 0.9; r = 0.93; gg = 0.93; b = 0.925; }
+      else if (p < 0.88) { r = 1.0; gg = 0.93; b = 0.85; }
+      else if (p < 0.95) { br *= 0.88; r = 0.86; gg = 0.88; b = 0.9; }
+      else if (p < 0.985) { br *= 0.7; r = 0.85; gg = 0.84; b = 0.83; }
+      else { br = 0.42 + 0.1 * rnd(); r = 0.95; gg = 0.95; b = 1.0; }
+      cr[i] = r * br; cg[i] = gg * br; cb[i] = b * br;
+    }
+    var cv = U.makeCanvas(T, T);
+    var ctx = cv.getContext('2d');
+    var img = ctx.createImageData(T, T);
+    var d = img.data;
+    var lx = -0.70, ly = -0.71;
+    var invg = 1 / g;
+    for (var y = 0; y < T; y++) {
+      var gy = Math.floor((y + 0.5) * invg);
+      for (var x = 0; x < T; x++) {
+        var gx = Math.floor((x + 0.5) * invg);
+        var b1 = 1e9, b2 = 1e9, bi = 0, bx = 0, by = 0;
+        for (var yy = -1; yy <= 1; yy++) {
+          var cy = gy + yy, wy = (cy + n) % n;
+          for (var xx = -1; xx <= 1; xx++) {
+            var cx = gx + xx, wx = (cx + n) % n;
+            var id = wy * n + wx;
+            var px = cx * g + ox[id], py = cy * g + oy[id];
+            var dx = x + 0.5 - px, dy = y + 0.5 - py;
+            var dd = dx * dx + dy * dy;
+            if (dd < b1) { b2 = b1; b1 = dd; bi = id; bx = dx; by = dy; }
+            else if (dd < b2) b2 = dd;
+          }
+        }
+        var e = Math.sqrt(b2) - Math.sqrt(b1);
+        var rx = bx * invg * 1.6, ry = by * invg * 1.6;
+        var sh = 0.95 - 0.16 * (rx * lx + ry * ly) - 0.06 * (rx * rx + ry * ry);
+        var gap = e < 1.3 ? 0.6 + 0.4 * (e / 1.3) : 1;
+        var m = sh * gap;
+        var o = (y * T + x) * 4;
+        d[o] = U.clamp(cr[bi] * m * 255, 0, 255);
+        d[o + 1] = U.clamp(cg[bi] * m * 255, 0, 255);
+        d[o + 2] = U.clamp(cb[bi] * m * 255, 0, 255);
+        d[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return cv;
+  }
+
+  // ---- 静的な場：島からの距離 phi、マスク、粗さ、アルベド、理想の砂紋 ----
+  Sand.prototype.initStatic = function () {
+    var gw = this.gw, gh = this.gh, c = this.c, G = this.G;
+    var phi = this.phi, mask = this.mask, rough = this.rough, alb = this.alb;
+    var f1 = U.noiseField(gw, gh, 1.7, 91), f2 = U.noiseField(gw, gh, 60 / c, 92), f3 = U.noiseField(gw, gh, 14 / c, 93);
+    var rnd = U.rng(5);
+    var cnt = 0, maxPhi = 0;
+    for (var y = 0; y < gh; y++) {
+      for (var x = 0; x < gw; x++) {
+        var i = y * gw + x;
+        var wx = (x + 0.5) * c, wy = (y + 0.5) * c;
+        var p = G.phiAt(wx, wy);
+        phi[i] = p;
+        if (p >= 0) { mask[i] = 1; cnt++; if (p > maxPhi) maxPhi = p; }
+        rough[i] = f1[i] * 0.16 + (rnd() - 0.5) * 0.1;
+        alb[i] = 0.985 + f2[i] * 0.022 + f3[i] * 0.012;
+      }
+    }
+    this.sandCount = cnt; this.maxPhi = maxPhi;
+    this.buildIdeal();
+    this.buildBuckets();
+  };
+
+  Sand.prototype.mossHeight = function (p) {
+    return this.mossC * U.smooth(0, 16, -p);
+  };
+
+  Sand.prototype.buildIdeal = function () {
+    var gw = this.gw, gh = this.gh, c = this.c, G = this.G;
+    var phi = this.phi, ideal = this.ideal, rough = this.rough;
+    var A = this.A, s = G.s, Wz = G.Wz, tp = Math.PI * 2 / s;
+    var y0 = G.cy;
+    for (var y = 0; y < gh; y++) {
+      var wy = (y + 0.5) * c;
+      var line = A * Math.cos(tp * (wy - y0));
+      for (var x = 0; x < gw; x++) {
+        var i = y * gw + x, p = phi[i];
+        if (p < 0) { ideal[i] = this.mossHeight(p); continue; }
+        var v;
+        if (p <= Wz) v = A * Math.cos(tp * p);
+        else {
+          var w = U.smooth(Wz, Wz + 0.75 * s, p);
+          v = A * (1 - w) + line * w;
+        }
+        // 苔の縁はわずかに砂が寄る
+        if (p < 0.3 * s) v = v * U.smooth(0, 0.3 * s, p) + A * 0.7 * (1 - U.smooth(0, 0.3 * s, p));
+        ideal[i] = v + rough[i];
+      }
+    }
+  };
+
+  // 波の伝播用に phi でセルをバケツ分け
+  Sand.prototype.buildBuckets = function () {
+    var n = this.n, phi = this.phi, mask = this.mask, c = this.c;
+    var nb = Math.floor(this.maxPhi / c) + 2;
+    var start = new Int32Array(nb + 1), i, b;
+    for (i = 0; i < n; i++) if (mask[i]) start[Math.floor(phi[i] / c) + 1]++;
+    for (b = 0; b < nb; b++) start[b + 1] += start[b];
+    var fill = start.slice(0, nb);
+    var idx = new Int32Array(this.sandCount);
+    for (i = 0; i < n; i++) if (mask[i]) { b = Math.floor(phi[i] / c); idx[fill[b]++] = i; }
+    this.bStart = start; this.bIdx = idx; this.nb = nb;
+  };
+
+  // ---- 乱れた庭（デコボコ）の生成 ----
+  Sand.prototype.genMessy = function (seed) {
+    var gw = this.gw, gh = this.gh, c = this.c, H = this.H, rough = this.rough, mask = this.mask, phi = this.phi;
+    var S = this.L.S / c, A = this.A, sC = this.sC;
+    var rnd = U.rng(seed);
+    var n1 = U.noiseField(gw, gh, S * 0.1, seed + 1);
+    var n2 = U.noiseField(gw, gh, S * 0.035, seed + 2);
+    var n3 = U.noiseField(gw, gh, 4.2, seed + 3);
+    var n4 = U.noiseField(gw, gh, S * 0.06, seed + 4);
+    var i, x, y;
+    for (i = 0; i < this.n; i++) {
+      H[i] = n1[i] * 2.1 + n2[i] * 1.0 + n3[i] * 0.45 + rough[i] * 1.6;
+    }
+    // 昔の砂紋のなごり（崩れかけ）
+    var np = 7;
+    for (var pI = 0; pI < np; pI++) {
+      var pcx = rnd() * gw, pcy = rnd() * gh, pr = S * (0.1 + rnd() * 0.16);
+      var arc = rnd() < 0.45, ang = rnd() * Math.PI, ca = Math.cos(ang), sa = Math.sin(ang);
+      var acx = pcx + Math.cos(ang) * pr * 1.6, acy = pcy + Math.sin(ang) * pr * 1.6;
+      var x0 = Math.max(0, Math.floor(pcx - pr)), x1 = Math.min(gw - 1, Math.ceil(pcx + pr));
+      var y0 = Math.max(0, Math.floor(pcy - pr)), y1 = Math.min(gh - 1, Math.ceil(pcy + pr));
+      for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) {
+        i = y * gw + x;
+        var dd = Math.hypot(x - pcx, y - pcy) / pr;
+        if (dd >= 1) continue;
+        var er = U.smooth(-0.15, 0.45, n4[i] + 0.25 - dd * 0.6);
+        var m = U.smooth(1, 0.45, dd) * er;
+        if (m <= 0.01) continue;
+        var q = arc ? Math.hypot(x - acx, y - acy) : (x * -sa + y * ca);
+        var pat = A * 0.9 * Math.cos(2 * Math.PI * q / sC);
+        H[i] += (pat + n1[i] * 1.2 + rough[i] - H[i]) * m * 0.85;
+      }
+    }
+    // 引きずった跡と、その先の小山
+    for (var sI = 0; sI < 6; sI++) {
+      var sx = rnd() * gw, sy = rnd() * gh, sa2 = rnd() * Math.PI * 2;
+      var len = S * (0.08 + rnd() * 0.14), wid = S * (0.012 + rnd() * 0.02), bend = (rnd() - 0.5) * 0.02;
+      var steps = Math.ceil(len);
+      for (var st = 0; st <= steps; st++) {
+        var t = st / steps;
+        sa2 += bend;
+        sx += Math.cos(sa2); sy += Math.sin(sa2);
+        var depth = 1.3 * Math.sin(Math.PI * Math.min(1, t * 1.3)) * (t < 0.92 ? 1 : 0);
+        var pile = t > 0.9 ? 1.8 * U.smooth(0.9, 1, t) : 0;
+        this._dab(sx, sy, wid, -depth * 0.35, pile * 0.35);
+      }
+    }
+    // 小さなくぼみと盛り上がり
+    for (var kI = 0; kI < 60; kI++) {
+      this._bump(rnd() * gw, rnd() * gh, 2 + rnd() * 6, (rnd() - 0.55) * 2.4);
+    }
+    // ねこの足あと（庭を横切る）
+    this._pawTrail(rnd);
+    // 島（苔）の高さ
+    for (i = 0; i < this.n; i++) if (!mask[i]) H[i] = this.mossHeight(phi[i]);
+    for (i = 0; i < this.n; i++) this.raked[i] = 0;
+    this.rakedCount = 0;
+  };
+
+  Sand.prototype._dab = function (cx, cy, r, d, pile) {
+    var gw = this.gw, gh = this.gh, H = this.H;
+    var x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(gw - 1, Math.ceil(cx + r));
+    var y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(gh - 1, Math.ceil(cy + r));
+    for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+      var q = Math.hypot(x - cx, y - cy) / r;
+      if (q >= 1) continue;
+      var f = 1 - q * q;
+      H[y * gw + x] += d * f + pile * f;
+    }
+  };
+
+  Sand.prototype._bump = function (cx, cy, r, amp) {
+    var gw = this.gw, gh = this.gh, H = this.H;
+    var x0 = Math.max(0, Math.floor(cx - r * 1.4)), x1 = Math.min(gw - 1, Math.ceil(cx + r * 1.4));
+    var y0 = Math.max(0, Math.floor(cy - r * 1.4)), y1 = Math.min(gh - 1, Math.ceil(cy + r * 1.4));
+    for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+      var q = Math.hypot(x - cx, y - cy) / r;
+      if (q >= 1.4) continue;
+      // くぼみの縁は少し盛り上がる
+      var f = q < 1 ? (1 - q * q) * (1 - q * q) : 0;
+      var rim = amp < 0 ? -amp * 0.35 * Math.exp(-Math.pow((q - 1.05) / 0.2, 2)) : 0;
+      H[y * gw + x] += amp * f + rim;
+    }
+  };
+
+  Sand.prototype._pawTrail = function (rnd) {
+    var c = this.c, gw = this.gw, gh = this.gh;
+    var stride = 30 / c * (this.L.S / 900) + 8;
+    var pad = Math.max(1.6, 4.2 / c * (this.L.S / 900));
+    var x = -5, y = gh * (0.15 + rnd() * 0.2);
+    var ang = 0.25 + rnd() * 0.3;
+    var side = 1;
+    for (var i = 0; i < 40; i++) {
+      ang += (rnd() - 0.5) * 0.12;
+      x += Math.cos(ang) * stride * 0.5; y += Math.sin(ang) * stride * 0.5;
+      if (x > gw + 5 || y > gh + 5) break;
+      var nx = -Math.sin(ang), ny = Math.cos(ang);
+      var px = x + nx * side * pad * 1.3, py = y + ny * side * pad * 1.3;
+      side = -side;
+      if (this.G.phiAt(px * c, py * c) < 6) continue;
+      // 肉球と指
+      this._bump(px, py, pad * 1.05, -1.1);
+      for (var t = 0; t < 4; t++) {
+        var a2 = ang + (t - 1.5) * 0.42;
+        this._bump(px + Math.cos(a2) * pad * 1.55, py + Math.sin(a2) * pad * 1.55, pad * 0.48, -0.9);
+      }
+    }
+  };
+
+  Sand.prototype.applyIdealAll = function () {
+    this.H.set(this.ideal);
+  };
+
+  Sand.prototype.resetRaked = function () {
+    this.raked.fill(0); this.rakedCount = 0;
+  };
+
+  // ---- 光 ----
+  Sand.prototype.setLight = function (Lt) {
+    var ce = Math.cos(Lt.elev), se = Math.sin(Lt.elev);
+    var hx = Math.cos(Lt.az), hy = Math.sin(Lt.az);
+    this.Lx = hx * ce; this.Ly = hy * ce; this.Lz = se;
+    var tanE = se / ce;
+    var m = Math.max(Math.abs(hx), Math.abs(hy));
+    for (var kk = 0; kk < SHK; kk++) {
+      var d = (kk + 1) / m;
+      var ox = Math.round(hx * d), oy = Math.round(hy * d);
+      this.shOx[kk] = ox; this.shOy[kk] = oy;
+      this.shRise[kk] = Math.sqrt(ox * ox + oy * oy) * tanE;
+    }
+    this.sunR = Lt.sun[0]; this.sunG = Lt.sun[1]; this.sunB = Lt.sun[2];
+    this.skyR = Lt.sky[0]; this.skyG = Lt.sky[1]; this.skyB = Lt.sky[2];
+  };
+
+  // ---- 陰影計算（セル矩形） ----
+  Sand.prototype.shadeRect = function (x0, y0, x1, y1) {
+    var H = this.H, gw = this.gw, gh = this.gh, d32 = this.d32, alb = this.alb, lut = this.lut;
+    var Lx = this.Lx, Ly = this.Ly, Lz = this.Lz;
+    var sr = this.sunR, sg = this.sunG, sb = this.sunB, kr = this.skyR, kg = this.skyG, kb = this.skyB;
+    var ox = this.shOx, oy = this.shOy, rise = this.shRise;
+    var NS = 0.5;
+    for (var y = y0; y < y1; y++) {
+      var up = y > 0 ? gw : 0, dn = y < gh - 1 ? gw : 0;
+      var up2 = y > 1 ? 2 * gw : up, dn2 = y < gh - 2 ? 2 * gw : dn;
+      for (var x = x0; x < x1; x++) {
+        var i = y * gw + x;
+        var h = H[i];
+        var l = x > 0 ? 1 : 0, r = x < gw - 1 ? 1 : 0;
+        var nx = -(H[i + r] - H[i - l]) * NS, ny = -(H[i + dn] - H[i - up]) * NS;
+        var inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
+        var ndl = (nx * Lx + ny * Ly + Lz) * inv;
+        if (ndl < 0) ndl = 0;
+        var sh = 0;
+        for (var kk = 0; kk < SHK; kk++) {
+          var sx = x + ox[kk], sy = y + oy[kk];
+          if (sx < 0 || sy < 0 || sx >= gw || sy >= gh) break;
+          var t = H[sy * gw + sx] - h - rise[kk];
+          if (t > sh) sh = t;
+        }
+        var sf = sh >= 0.9 ? 0.12 : 1 - sh * 0.977;
+        var l2 = x > 1 ? 2 : l, r2 = x < gw - 2 ? 2 : r;
+        var lap = (H[i - l2] + H[i + r2] + H[i - up2] + H[i + dn2]) * 0.25 - h;
+        var ao = 1 - lap * 0.16;
+        if (ao < 0.74) ao = 0.74; else if (ao > 1.07) ao = 1.07;
+        var a = alb[i];
+        var dif = ndl * sf, amb = (0.55 + 0.45 * inv) * ao;
+        var ri = (a * (sr * dif + kr * amb) * 512) | 0;
+        var gi = (a * (sg * dif + kg * amb) * 512) | 0;
+        var bi = (a * (sb * dif + kb * amb) * 512) | 0;
+        if (ri > 2047) ri = 2047; if (gi > 2047) gi = 2047; if (bi > 2047) bi = 2047;
+        d32[i] = 0xff000000 | (lut[bi] << 16) | (lut[gi] << 8) | lut[ri];
+      }
+    }
+  };
+
+  // ---- ダーティタイル管理 ----
+  Sand.prototype.markDirty = function (x0, y0, x1, y1) {
+    var m = SHK + 2, TS = this.TS;
+    x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m);
+    x1 = Math.min(this.gw - 1, x1 + m); y1 = Math.min(this.gh - 1, y1 + m);
+    if (x0 > x1 || y0 > y1) return;
+    var tx0 = (x0 / TS) | 0, tx1 = (x1 / TS) | 0, ty0 = (y0 / TS) | 0, ty1 = (y1 / TS) | 0;
+    for (var ty = ty0; ty <= ty1; ty++) for (var tx = tx0; tx <= tx1; tx++) this.tiles[ty * this.tx + tx] = 1;
+    this.anyDirty = true;
+  };
+  Sand.prototype.markAll = function () { this.tiles.fill(1); this.anyDirty = true; };
+  Sand.prototype.markRows = function (y0, y1) { this.markDirty(0, y0, this.gw - 1, y1); };
+
+  Sand.prototype.flush = function () {
+    if (!this.anyDirty) return 0;
+    var TS = this.TS, tx = this.tx, ty = this.ty, tiles = this.tiles, gw = this.gw, gh = this.gh;
+    var bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, cnt = 0;
+    var X, Y;
+    for (Y = 0; Y < ty; Y++) for (X = 0; X < tx; X++) {
+      if (!tiles[Y * tx + X]) continue;
+      var cx0 = X * TS, cy0 = Y * TS, cx1 = Math.min(gw, cx0 + TS), cy1 = Math.min(gh, cy0 + TS);
+      this.shadeRect(cx0, cy0, cx1, cy1);
+      if (cx0 < bx0) bx0 = cx0; if (cy0 < by0) by0 = cy0; if (cx1 > bx1) bx1 = cx1; if (cy1 > by1) by1 = cy1;
+      cnt++;
+    }
+    this.shCtx.putImageData(this.img, 0, 0, bx0, by0, bx1 - bx0, by1 - by0);
+    for (Y = 0; Y < ty; Y++) {
+      X = 0;
+      while (X < tx) {
+        if (!tiles[Y * tx + X]) { X++; continue; }
+        var s0 = X;
+        while (X < tx && tiles[Y * tx + X]) { tiles[Y * tx + X] = 0; X++; }
+        this.drawRun(s0 * TS, Y * TS, Math.min(gw, X * TS), Math.min(gh, (Y + 1) * TS));
+      }
+    }
+    this.anyDirty = false;
+    return cnt;
+  };
+
+  Sand.prototype.drawRun = function (cx0, cy0, cx1, cy1) {
+    var ck = this.ck, ctx = this.ctx, gw = this.gw, gh = this.gh;
+    var X0 = Math.round(cx0 * ck), X1 = Math.round(cx1 * ck), Y0 = Math.round(cy0 * ck), Y1 = Math.round(cy1 * ck);
+    var sx0 = Math.max(0, cx0 - 2), sy0 = Math.max(0, cy0 - 2), sx1 = Math.min(gw, cx1 + 2), sy1 = Math.min(gh, cy1 + 2);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(X0, Y0, X1 - X0, Y1 - Y0); ctx.clip();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(this.shCv, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0 * ck, sy0 * ck, (sx1 - sx0) * ck, (sy1 - sy0) * ck);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = this.grainPat;
+    ctx.fillRect(X0, Y0, X1 - X0, Y1 - Y0);
+    ctx.restore();
+  };
+
+  // ---- 熊手の彫り込み ----
+  // t*: 歯の並ぶ線の中心（CSS px）、a*: 歯の並ぶ向き（単位ベクトル）
+  // g: 理想の砂紋へのガイド率（0..1）、phiLim: これより外は彫らない
+  Sand.prototype.stamp = function (t0x, t0y, a0x, a0y, t1x, t1y, a1x, a1y, g, phiLim) {
+    var ic = 1 / this.c;
+    t0x *= ic; t0y *= ic; t1x *= ic; t1y *= ic;
+    var gw = this.gw, gh = this.gh, H = this.H, mask = this.mask, ideal = this.ideal, rough = this.rough, phi = this.phi, raked = this.raked;
+    var hw = this.halfWc, fall = this.fallC, A = this.A, kk = 2 * Math.PI / this.sC;
+    var dx = t1x - t0x, dy = t1y - t0y, dist = Math.sqrt(dx * dx + dy * dy);
+    var dang = Math.abs(Math.atan2(a0x * a1y - a0y * a1x, a0x * a1x + a0y * a1y));
+    var R = hw + fall;
+    var n = Math.max(1, Math.ceil(dist / 1.0), Math.ceil(dang * R / 0.9));
+    if (n > 600) n = 600;
+    var ht = 0.5 * dist / n + 0.72;
+    var minX = 1e9, minY = 1e9, maxX = -1, maxY = -1, newly = 0;
+    for (var s = 1; s <= n; s++) {
+      var t = s / n;
+      var px = t0x + dx * t, py = t0y + dy * t;
+      var ax = a0x + (a1x - a0x) * t, ay = a0y + (a1y - a0y) * t;
+      var al = Math.sqrt(ax * ax + ay * ay);
+      if (al < 1e-6) { ax = a1x; ay = a1y; } else { ax /= al; ay /= al; }
+      var nx = -ay, ny = ax;
+      var ex = Math.abs(ax) * R + Math.abs(nx) * ht, ey = Math.abs(ay) * R + Math.abs(ny) * ht;
+      var x0 = Math.max(0, Math.floor(px - ex)), x1 = Math.min(gw - 1, Math.ceil(px + ex));
+      var y0 = Math.max(0, Math.floor(py - ey)), y1 = Math.min(gh - 1, Math.ceil(py + ey));
+      if (x0 > x1 || y0 > y1) continue;
+      for (var y = y0; y <= y1; y++) {
+        var ry = y + 0.5 - py, row = y * gw;
+        for (var x = x0; x <= x1; x++) {
+          var rx = x + 0.5 - px;
+          var v = rx * nx + ry * ny;
+          if (v > ht || v < -ht) continue;
+          var u = rx * ax + ry * ay, au = u < 0 ? -u : u;
+          if (au > R) continue;
+          var i = row + x;
+          if (!mask[i] || phi[i] > phiLim) continue;
+          var w, tg;
+          if (au <= hw) { w = 1; tg = A * Math.cos(kk * u); }
+          else { var q = (au - hw) / fall; w = 1 - q * q * (3 - 2 * q); tg = A * 1.05; }
+          tg += rough[i];
+          if (g > 0) tg += (ideal[i] - tg) * g;
+          H[i] += (tg - H[i]) * w;
+          if (w > 0.5 && !raked[i]) { raked[i] = 1; newly++; }
+        }
+      }
+      if (x0 < minX) minX = x0; if (y0 < minY) minY = y0; if (x1 > maxX) maxX = x1; if (y1 > maxY) maxY = y1;
+    }
+    this.rakedCount += newly;
+    if (maxX >= 0) this.markDirty(minX, minY, maxX, maxY);
+  };
+
+  // 歯の先で砂利がわずかに押し出される（動いている間だけの小さな盛り上がり）
+  Sand.prototype.push = function (tx, ty, ax, ay, rx, ry, amt) {
+    var ic = 1 / this.c;
+    tx *= ic; ty *= ic;
+    var gw = this.gw, gh = this.gh, H = this.H, mask = this.mask;
+    var hw = this.halfWc, sC = this.sC;
+    var R = hw + 1;
+    var cx = tx + rx * 1.6, cy = ty + ry * 1.6;
+    var ex = Math.abs(ax) * R + 2.5, ey = Math.abs(ay) * R + 2.5;
+    var x0 = Math.max(0, Math.floor(cx - ex)), x1 = Math.min(gw - 1, Math.ceil(cx + ex));
+    var y0 = Math.max(0, Math.floor(cy - ey)), y1 = Math.min(gh - 1, Math.ceil(cy + ey));
+    var lim = this.A * 1.9;
+    for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+      var px = x + 0.5 - cx, py = y + 0.5 - cy;
+      var v = px * rx + py * ry;
+      if (v < -1.2 || v > 1.2) continue;
+      var u = px * ax + py * ay;
+      if (u > hw || u < -hw) continue;
+      var i = y * gw + x;
+      if (!mask[i]) continue;
+      var tine = Math.cos(2 * Math.PI * u / sC);   // -1 で歯の位置
+      var b = (0.5 - 0.5 * tine) * (1 - Math.abs(v) / 1.2) * amt;
+      if (H[i] < lim) H[i] += b;
+    }
+    this.markDirty(x0, y0, x1, y1);
+  };
+
+  // ---- 整う波：phi が f0-band .. f1 のセルを理想形へ ----
+  Sand.prototype.wave = function (f0, f1, band) {
+    var c = this.c, H = this.H, ideal = this.ideal, phi = this.phi, gw = this.gw;
+    var TS = this.TS, tiles = this.tiles, tx = this.tx;
+    var b0 = Math.max(0, Math.floor((f0 - band) / c)), b1 = Math.min(this.nb - 1, Math.floor(f1 / c));
+    var st = this.bStart, idx = this.bIdx;
+    for (var b = b0; b <= b1; b++) {
+      for (var j = st[b], je = st[b + 1]; j < je; j++) {
+        var i = idx[j], p = phi[i];
+        if (p > f1) continue;
+        var w = (f1 - p) / band;
+        if (w >= 1) H[i] = ideal[i];
+        else H[i] += (ideal[i] - H[i]) * w * 0.35;
+        var y = (i / gw) | 0, x = i - y * gw;
+        tiles[((y / TS) | 0) * tx + ((x / TS) | 0)] = 1;
+      }
+    }
+    this.anyDirty = true;
+    // 影のにじみ分の余白
+    this._growDirty();
+  };
+
+  Sand.prototype._growDirty = function () {
+    var tx = this.tx, ty = this.ty, t = this.tiles;
+    var cp = t.slice();
+    for (var Y = 0; Y < ty; Y++) for (var X = 0; X < tx; X++) {
+      if (!cp[Y * tx + X]) continue;
+      for (var yy = -1; yy <= 1; yy++) for (var xx = -1; xx <= 1; xx++) {
+        var a = X + xx, b = Y + yy;
+        if (a >= 0 && b >= 0 && a < tx && b < ty) t[b * tx + a] = 1;
+      }
+    }
+  };
+
+  // 光が動くときの少しずつの再描画（行の帯）
+  Sand.prototype.refreshBand = function (cursor, rows) {
+    var gh = this.gh;
+    var y0 = cursor % gh, y1 = Math.min(gh, y0 + rows);
+    var TS = this.TS;
+    var ty0 = (y0 / TS) | 0, ty1 = ((y1 - 1) / TS) | 0;
+    for (var Y = ty0; Y <= ty1; Y++) for (var X = 0; X < this.tx; X++) this.tiles[Y * this.tx + X] = 1;
+    this.anyDirty = true;
+    return (ty1 + 1) * TS >= gh ? 0 : (ty1 + 1) * TS;
+  };
+
+  // 指定点の砂の明るさ（きらめきの判定用）
+  Sand.prototype.litAt = function (wx, wy) {
+    var x = (wx / this.c) | 0, y = (wy / this.c) | 0, gw = this.gw;
+    if (x < 1 || y < 1 || x >= gw - 1 || y >= this.gh - 1) return 0;
+    var i = y * gw + x, H = this.H;
+    var nx = -(H[i + 1] - H[i - 1]) * 0.5, ny = -(H[i + gw] - H[i - gw]) * 0.5;
+    var inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
+    var ndl = (nx * this.Lx + ny * this.Ly + this.Lz) * inv;
+    for (var kk = 0; kk < SHK; kk++) {
+      var sx = x + this.shOx[kk], sy = y + this.shOy[kk];
+      if (sx < 0 || sy < 0 || sx >= gw || sy >= this.gh) break;
+      if (H[sy * gw + sx] - H[i] - this.shRise[kk] > 0.2) return 0;
+    }
+    return ndl;
+  };
+
+  F.Sand = Sand;
+})();
