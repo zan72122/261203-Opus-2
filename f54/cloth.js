@@ -7,25 +7,22 @@
 // 液に浸すと L が増え、空気に触れると L → I に変わる（黄緑 → 緑 → 青 → 藍）。
 'use strict';
 (function (F) {
-  const BASE_R = 0.948, BASE_G = 0.934, BASE_B = 0.892; // 生成りの木綿
-  const FLOOR = 0.032;
+  const clamp255 = (v) => (v > 255 ? 255 : v < 0 ? 0 : v | 0);
+  const BASE_R = 0.955, BASE_G = 0.947, BASE_B = 0.918; // さらしの木綿
+  const FR = 0.09, FG = 0.09, FB = 0.11; // 濃く染まっても残る表面の反射
 
-  // 染料量 → 反射率（ベール＝ランベルトの近似）。out は [r,g,b] 0..1
+  // 染料量 → 反射率（ベール＝ランベルトの近似。濃くなるほど青も吸って紺に沈む）。out は [r,g,b] 0..1
   F.dyeColor = function (I, L, W, out) {
-    const ar = 1.55 * I + 0.28 * L;
-    const ag = 1.15 * I + 0.09 * L;
-    const ab = 0.45 * I + 0.80 * L;
-    let r = FLOOR + (BASE_R - FLOOR) * Math.exp(-ar);
-    let g = FLOOR + (BASE_G - FLOOR) * Math.exp(-ag);
-    let b = FLOOR + (BASE_B - FLOOR) * Math.exp(-ab);
-    // 濡れ：暗く、彩度が上がる
-    if (W > 0) {
-      const lum = 0.3 * r + 0.55 * g + 0.15 * b;
-      const s = 1 + 0.22 * W;
-      r = lum + (r - lum) * s; g = lum + (g - lum) * s; b = lum + (b - lum) * s;
-      const k = 1 - 0.24 * W;
-      r *= k; g *= k; b *= k;
-    }
+    const ir = I > 0 ? Math.pow(I, 0.63) : 0, ig = I > 0 ? Math.pow(I, 0.81) : 0, ib = I > 0 ? Math.pow(I, 1.1) : 0;
+    // 濡れると表面の白っぽい散乱が減り、色が深く沈む（白い布はほとんど変わらない）
+    const wk = 1 + 0.35 * W, fk = 1 - 0.4 * W;
+    const ar = (2.02 * ir + 0.2 * L) * wk;
+    const ag = (1.29 * ig + 0.08 * L) * wk;
+    const ab = (0.578 * ib + 0.72 * L) * wk;
+    const dk = 1 - 0.07 * W;
+    let r = (FR * fk + (BASE_R - FR * fk) * Math.exp(-ar)) * dk;
+    let g = (FG * fk + (BASE_G - FG * fk) * Math.exp(-ag)) * dk;
+    let b = (FB * fk + (BASE_B - FB * fk) * Math.exp(-ab)) * dk;
     out[0] = r < 0 ? 0 : r; out[1] = g < 0 ? 0 : g; out[2] = b < 0 ? 0 : b;
     return out;
   };
@@ -44,6 +41,7 @@
       this.upN = new Float32Array(n);
       this.oxN = new Float32Array(n);
       this.air = new Float32Array(n);
+      this.E = new Float32Array(n); // 液から出てからの時間
       this.sub = new Uint8Array(n);
       this.im = new Float32Array(n); // 1/質量（0＝固定）
       this.cr = new Float32Array(n); this.cg = new Float32Array(n); this.cb = new Float32Array(n);
@@ -136,7 +134,7 @@
     }
 
     whiten() {
-      this.L.fill(0); this.I.fill(0); this.W.fill(0); this.U.fill(0); this.air.fill(0);
+      this.L.fill(0); this.I.fill(0); this.W.fill(0); this.U.fill(0); this.air.fill(0); this.E.fill(0);
     }
 
     beginDip() { this.U.fill(0); }
@@ -245,12 +243,16 @@
       const airDecay = Math.exp(-dt * 0.9);
       for (let i = 0; i < n; i++) {
         if (sub[i]) {
+          this.E[i] = 0;
           W[i] = Math.min(1, W[i] + dt * 5);
           const target = env.dipCap * upN[i];
           if (U[i] < target) { const du = (target - U[i]) * kUp; U[i] += du; L[i] += du; }
         } else {
+          const e = (this.E[i] += dt);
           if (L[i] > 1e-4) {
-            const k = env.ox * oxN[i] * (1 + 3.0 * air[i]);
+            // 出てすぐは黄緑のまま。酸素が染み込むにつれて速くなる
+            let ramp = (e - 0.5) / 2.6; ramp = ramp < 0 ? 0 : ramp > 1 ? 1 : ramp * ramp * (3 - 2 * ramp);
+            const k = env.ox * oxN[i] * (ramp + 2.6 * air[i]);
             const d = L[i] * (1 - Math.exp(-k * dt));
             L[i] -= d; I[i] += d;
           }
@@ -354,15 +356,92 @@
       this.drawn = q;
       ctx.lineJoin = 'round';
       ctx.lineWidth = view.seam || 1;
-      const cr = this.cr, cg = this.cg, cb = this.cb;
+      if (this._texOK(ctx) && view.smooth !== false) this._drawTextured(ctx, view, q);
+      else this._drawGradient(ctx, view, q);
+    }
+
+    // 頂点の色を小さな画像にして、四角ごとにアフィン変換で貼る（なめらかな陰影）
+    _texOK(ctx) {
+      if (this._tex === undefined) {
+        try {
+          const t = document.createElement('canvas'); t.width = 2; t.height = 2;
+          const p = ctx.createPattern(t, 'no-repeat');
+          this._tex = !!(p && p.setTransform && window.DOMMatrix);
+          if (this._tex) {
+            const K = this.K = 8;
+            this.tc = F.canvas(this.nx, this.ny); this.tcx = this.tc.getContext('2d');
+            this.img = this.tcx.createImageData(this.nx, this.ny);
+            this.big = F.canvas(this.nx * K, this.ny * K); this.bcx = this.big.getContext('2d');
+            this.bcx.imageSmoothingEnabled = true;
+            this.mat = new DOMMatrix();
+          }
+        } catch (e) { this._tex = false; }
+      }
+      return this._tex;
+    }
+
+    _drawTextured(ctx, view, q) {
+      const nx = this.nx, n = this.n, d8 = this.img.data, K = this.K;
+      const cr = this.cr, cg = this.cg, cb = this.cb, sx = this.sx, sy = this.sy, qa = this.qa, order = this.order;
+      for (let i = 0; i < n; i++) {
+        const o = i * 4;
+        d8[o] = clamp255(cr[i] * 255); d8[o + 1] = clamp255(cg[i] * 255); d8[o + 2] = clamp255(cb[i] * 255); d8[o + 3] = 255;
+      }
+      this.tcx.putImageData(this.img, 0, 0);
+      this.bcx.clearRect(0, 0, this.big.width, this.big.height);
+      this.bcx.drawImage(this.tc, 0, 0, this.big.width, this.big.height);
+      const pat = ctx.createPattern(this.big, 'no-repeat');
+      const M = this.mat, iK = 1 / K;
+      ctx.fillStyle = pat; ctx.strokeStyle = pat;
       for (let t = 0; t < q; t++) {
         const c = order[t];
         const i = c % (nx - 1), j = (c - i) / (nx - 1);
         const a = j * nx + i, b = a + 1, d = a + nx, e = d + 1;
-        let r = (cr[a] + cr[b] + cr[d] + cr[e]) * 63.75;
-        let g = (cg[a] + cg[b] + cg[d] + cg[e]) * 63.75;
-        let bl = (cb[a] + cb[b] + cb[d] + cb[e]) * 63.75;
-        const col = 'rgb(' + (r > 255 ? 255 : r | 0) + ',' + (g > 255 ? 255 : g | 0) + ',' + (bl > 255 ? 255 : bl | 0) + ')';
+        // 四隅に最もよく合うアフィン変換（テクスチャ座標 → 画面）
+        const ux = (sx[b] - sx[a] + sx[e] - sx[d]) * 0.5 * iK, uy = (sy[b] - sy[a] + sy[e] - sy[d]) * 0.5 * iK;
+        const vx = (sx[d] - sx[a] + sx[e] - sx[b]) * 0.5 * iK, vy = (sy[d] - sy[a] + sy[e] - sy[b]) * 0.5 * iK;
+        const cx = (sx[a] + sx[b] + sx[d] + sx[e]) * 0.25, cy = (sy[a] + sy[b] + sy[d] + sy[e]) * 0.25;
+        const tx = (i + 1) * K, ty = (j + 1) * K; // 四角の中心（テクスチャ上）
+        M.a = ux; M.b = uy; M.c = vx; M.d = vy;
+        M.e = cx - (ux * tx + vx * ty); M.f = cy - (uy * tx + vy * ty);
+        pat.setTransform(M);
+        ctx.beginPath();
+        if (qa[c] === 1) {
+          ctx.moveTo(sx[a], sy[a]); ctx.lineTo(sx[b], sy[b]); ctx.lineTo(sx[e], sy[e]); ctx.lineTo(sx[d], sy[d]);
+        } else {
+          this._clipPath(ctx, view, a, b, e, d);
+        }
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+    }
+
+    _drawGradient(ctx, view, q) {
+      const nx = this.nx, sx = this.sx, sy = this.sy, qa = this.qa, order = this.order;
+      const cr = this.cr, cg = this.cg, cb = this.cb, smooth = view.flat !== true;
+      for (let t = 0; t < q; t++) {
+        const c = order[t];
+        const i = c % (nx - 1), j = (c - i) / (nx - 1);
+        const a = j * nx + i, b = a + 1, d = a + nx, e = d + 1;
+        // 左右（または上下）の色の違いが大きい面は、なめらかにつなぐ
+        const lr = (cr[a] + cr[d]) * 127.5, lg = (cg[a] + cg[d]) * 127.5, lb = (cb[a] + cb[d]) * 127.5;
+        const rr = (cr[b] + cr[e]) * 127.5, rg = (cg[b] + cg[e]) * 127.5, rb = (cb[b] + cb[e]) * 127.5;
+        const tr = (cr[a] + cr[b]) * 127.5, tg = (cg[a] + cg[b]) * 127.5, tb = (cb[a] + cb[b]) * 127.5;
+        const br = (cr[d] + cr[e]) * 127.5, bg = (cg[d] + cg[e]) * 127.5, bb = (cb[d] + cb[e]) * 127.5;
+        const dh = Math.abs(lr - rr) + Math.abs(lg - rg) + Math.abs(lb - rb);
+        const dv = Math.abs(tr - br) + Math.abs(tg - bg) + Math.abs(tb - bb);
+        let col;
+        if (!smooth || (dh < 7 && dv < 7)) {
+          col = 'rgb(' + clamp255((lr + rr) * 0.5) + ',' + clamp255((lg + rg) * 0.5) + ',' + clamp255((lb + rb) * 0.5) + ')';
+        } else if (dh * 2.5 >= dv) {
+          col = ctx.createLinearGradient((sx[a] + sx[d]) * 0.5, (sy[a] + sy[d]) * 0.5, (sx[b] + sx[e]) * 0.5, (sy[b] + sy[e]) * 0.5);
+          col.addColorStop(0, 'rgb(' + clamp255(lr) + ',' + clamp255(lg) + ',' + clamp255(lb) + ')');
+          col.addColorStop(1, 'rgb(' + clamp255(rr) + ',' + clamp255(rg) + ',' + clamp255(rb) + ')');
+        } else {
+          col = ctx.createLinearGradient((sx[a] + sx[b]) * 0.5, (sy[a] + sy[b]) * 0.5, (sx[d] + sx[e]) * 0.5, (sy[d] + sy[e]) * 0.5);
+          col.addColorStop(0, 'rgb(' + clamp255(tr) + ',' + clamp255(tg) + ',' + clamp255(tb) + ')');
+          col.addColorStop(1, 'rgb(' + clamp255(br) + ',' + clamp255(bg) + ',' + clamp255(bb) + ')');
+        }
         ctx.beginPath();
         if (qa[c] === 1) {
           ctx.moveTo(sx[a], sy[a]); ctx.lineTo(sx[b], sy[b]); ctx.lineTo(sx[e], sy[e]); ctx.lineTo(sx[d], sy[d]);

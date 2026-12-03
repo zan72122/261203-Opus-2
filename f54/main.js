@@ -5,11 +5,14 @@
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d', { alpha: false });
 
+  const Q = new URLSearchParams(location.search);
+  const OFF = (Q.get('no') || '').split(',');
+  const on = (k) => OFF.indexOf(k) < 0;
   const NX = 19, NY = 22;
-  const DIP_CAP = [1.0, 0.72, 0.58];
+  const DIP_CAP = [1.0, 0.5, 0.35];
   const MAX_DIPS = 3;
 
-  let W = 0, H = 0, dpr = 1, maxPix = 3.4e6;
+  let W = 0, H = 0, dpr = 1, maxPix = 3.4e6, level = 0;
   let gW = null, gY = null;
   const asset = {};
   let liq = null, yst = null;
@@ -38,19 +41,19 @@
     if (scene === 'shop') buildShop(); else buildYard();
     if (oldW && scene === 'shop') {
       cloth.rescale(gW.R / oldW.R, 0, rodYNow(), 0);
-      if (liq) liq = WS.makeLiquidState(gW);
+      if (liq && oldW.R !== gW.R) liq = WS.makeLiquidState(gW);
     } else if (oldY && scene === 'yard') {
       cloth.rescale(gY.cw / oldY.cw, 0, 0, 0);
-      yst = YD.makeState(gY);
+      if (oldY.W !== gY.W || oldY.H !== gY.H) yst = YD.makeState(gY);
     }
   }
 
   function buildShop() {
     if (asset.shopBuilt) return;
-    asset.bgW = WS.buildBackground(gW, dpr);
-    asset.front = WS.buildFrontLip(gW, dpr);
     asset.liq = WS.buildLiquid(gW, Math.min(dpr, 1.5));
-    if (!asset.bubble) { asset.bubble = WS.buildBubbleSprite(); asset.foamBase = WS.buildFoamBase(); }
+    asset.bgW = WS.buildBackground(gW, dpr, asset.liq);
+    asset.front = WS.buildFrontLip(gW, dpr);
+    if (!asset.bubble) { asset.bubble = WS.buildBubbleSprites(); asset.foamBase = WS.buildFoamBase(); }
     if (!asset.dust) asset.dust = WS.buildDustSprite();
     asset.grain = buildGrain();
     asset.shopBuilt = true;
@@ -70,16 +73,12 @@
   function buildGrain() {
     const S = 128, c = F.canvas(S, S), x = c.getContext('2d'), rnd = F.rng(5);
     x.clearRect(0, 0, S, S);
-    for (let i = 0; i < 1400; i++) { x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)'; x.fillRect(rnd() * S, rnd() * S, 1, 1); }
-    for (let i = 0; i < 46; i++) {
-      const y = rnd() * S, x0 = rnd() * S, l = 8 + rnd() * 40;
-      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
-      x.fillRect(x0, y, l, 0.7); if (x0 + l > S) x.fillRect(x0 - S, y, l, 0.7);
-    }
-    for (let i = 0; i < 40; i++) {
-      const xx = rnd() * S, y0 = rnd() * S, l = 8 + rnd() * 40;
-      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
-      x.fillRect(xx, y0, 0.7, l); if (y0 + l > S) x.fillRect(xx, y0 - S, 0.7, l);
+    for (let i = 0; i < 1600; i++) { x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)'; x.fillRect(rnd() * S, rnd() * S, 1, 1); }
+    // 横糸の太いところ（ネップ・スラブ）
+    for (let i = 0; i < 22; i++) {
+      const y = rnd() * S, x0 = rnd() * S, l = 4 + rnd() * 14;
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.045)';
+      x.fillRect(x0, y, l, 0.6); if (x0 + l > S) x.fillRect(x0 - S, y, l, 0.6);
     }
     return ctx.createPattern(c, 'repeat');
   }
@@ -129,10 +128,10 @@
   function yardEnv() {
     const t = yst.t, w = yst.wind, ch = gY.ch;
     return {
-      g: 12 * ch, damp: 0.996, aero: 2.2, drag: 0.04,
-      wx: w * ch * 1.1, wy: -w * ch * 0.05, wz: w * ch * 0.7,
+      g: 11 * ch, damp: 0.996, aero: 5.0, drag: 0.05,
+      wx: w * ch * 1.7, wy: -w * ch * 0.08, wz: w * ch * 1.1,
       windField: (x, y, z) => {
-        const a = w * ch * 0.9;
+        const a = w * ch * 1.5;
         WF[0] = (F.noise2(x / ch * 1.5 + t * 1.3, y / ch * 1.5) - 0.5) * a;
         WF[1] = (F.noise2(x / ch * 1.5 + 9, y / ch * 1.5 - t * 1.1) - 0.5) * a * 0.4;
         WF[2] = (F.noise2(x / ch * 1.2 - t * 1.6, y / ch * 1.2 + 4) - 0.5) * a * 1.6;
@@ -312,10 +311,10 @@
     // 布が出入りしている間は波紋
     rippleAcc += dt;
     const moving = state === 'lower' || state === 'raise' || state === 'soak';
-    if (moving && crossings.length && rippleAcc > (state === 'soak' ? 0.35 : 0.1)) {
+    if (moving && crossings.length && rippleAcc > (state === 'soak' ? 0.5 : 0.22)) {
       rippleAcc = 0;
       const c = crossings[(Math.random() * crossings.length) | 0];
-      WS.addRipple(liq, c[0], c[1], state === 'soak' ? 0.45 : 0.8, R * 0.45, 1.6);
+      WS.addRipple(liq, c[0], c[1], state === 'soak' ? 0.4 : 0.7, R * 0.4, 1.5);
     }
     // 布から抜ける空気の泡
     popAcc += dt;
@@ -337,9 +336,9 @@
     liq.disturb *= Math.exp(-dt * 0.6);
 
     // しずく
-    excess *= Math.exp(-dt / 3.2);
+    excess *= Math.exp(-dt / 4.5);
     if (state === 'raise' || state === 'air' || state === 'done') {
-      const rate = excess * 26 + (cloth.W[cloth.n - 1] > 0.5 ? 0.9 : 0);
+      const rate = excess * 46 + (cloth.W[cloth.n - 1] > 0.5 ? 1.2 : 0);
       dripAcc += dt * rate;
       while (dripAcc > 1) {
         dripAcc -= 1;
@@ -359,7 +358,7 @@
     const steps = Math.min(4, Math.max(1, Math.round(dt * 120)));
     const env = yardEnv();
     for (let i = 0; i < steps; i++) { cloth.computeNormals(); cloth.step(dt / steps, env); }
-    cloth.updateDye(dt, { dipCap: 0, ox: 0.5, dry: 0.045 });
+    cloth.updateDye(dt, { dipCap: 0, ox: 0.5, dry: 0.07 });
     A.windSet(Math.min(1, yst.wind / 1.6));
     birdT -= dt;
     if (birdT < 0) { birdT = 5 + Math.random() * 9; A.bird(); }
@@ -372,11 +371,17 @@
   function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
   const clipBox = { y: 0, x: 0, z: 0, r: 0, wob: null };
 
+  const flap = { col: '', back: '', x0: 0, x1: 0 };
   function topColor() {
-    let r = 0, g = 0, b = 0;
-    for (let i = 0; i < cloth.nx; i++) { r += cloth.cr[i]; g += cloth.cg[i]; b += cloth.cb[i]; }
-    const k = 255 / cloth.nx * 0.92;
-    return F.rgb(Math.min(255, r * k), Math.min(255, g * k), Math.min(255, b * k));
+    // 竿にかけた折り返し部分の色（上辺の染まり具合に、正面からの光）
+    let I = 0, L = 0, Wt = 0;
+    for (let i = 0; i < cloth.nx; i++) { I += cloth.I[i]; L += cloth.L[i]; Wt += cloth.W[i]; }
+    const n = cloth.nx, c = F.dyeColor(I / n, L / n, Wt / n, [0, 0, 0]);
+    const k = scene === 'shop' ? 235 : 250;
+    flap.col = F.rgb(Math.min(255, c[0] * k * 1.0), Math.min(255, c[1] * k * 0.97), Math.min(255, c[2] * k * 0.92));
+    flap.back = F.rgb(c[0] * k * 0.55, c[1] * k * 0.53, c[2] * k * 0.5);
+    flap.x0 = cloth.sx[0]; flap.x1 = cloth.sx[cloth.nx - 1];
+    return flap;
   }
 
   function drawClothGrain(view) {
@@ -411,21 +416,21 @@
 
   function renderShop() {
     const g = gW, R = g.R;
-    ctx.drawImage(asset.bgW, 0, 0, W, H);
-    WS.drawLiquid(ctx, g, liq, asset.liq, asset.bubble, asset.foamBase);
+    if (on('bg')) ctx.drawImage(asset.bgW, 0, 0, W, H); else { ctx.fillStyle = '#222'; ctx.fillRect(0, 0, W, H); }
+    if (on('liq')) WS.drawLiquid(ctx, g, liq, asset.bubble, asset.foamBase, dpr);
     clipBox.y = g.surfY; clipBox.r = R; clipBox.wob = (x, z) => Math.sin(x / R * 9 + time * 3) * R * 0.004;
     const view = {
       cx: g.cx, cy: g.cy, sin: g.sin, cos: g.cos, F: g.F, L: LIGHT_SHOP,
-      amb: 0.40, dif: 0.74, spec: 0.45, trans: 0.18, tint: [1.0, 0.95, 0.86],
-      clip: clipBox, seam: 1.1,
+      amb: 0.40, dif: 0.74, spec: 0.45, trans: 0.18, tint: [1.0, 0.965, 0.91],
+      clip: clipBox, seam: 1.1, smooth: !Q.get('grad') && LEVELS[level].tex,
     };
     cloth.prepare(view);
-    cloth.draw(ctx, view);
-    if (cloth.drawn > 0) drawClothGrain(view);
+    if (on('cloth')) cloth.draw(ctx, view);
+    if (cloth.drawn > 0 && on('grain') && LEVELS[level].grain) drawClothGrain(view);
     WS.drawFrontLip(ctx, g, asset.front);
     WS.drawRod(ctx, g, rodYNow(), cloth.ax, cloth.drawn > 0 ? topColor() : null);
     WS.drawDrops(ctx, g, liq);
-    WS.drawDust(ctx, g, liq, asset.dust);
+    if (on('dust')) WS.drawDust(ctx, g, liq, asset.dust);
     drawHint();
   }
 
@@ -456,19 +461,28 @@
     YD.drawShadow(ctx, g, cloth, 1);
     const view = {
       cx: g.cx, cy: g.poleY, sin: 0, cos: 1, F: g.F, L: LIGHT_YARD,
-      amb: 0.52, dif: 0.62, spec: 0.35, trans: 0.35, tint: [1.0, 0.98, 0.95],
-      clip: null, seam: 1.1,
+      amb: 0.62, dif: 0.6, spec: 0.3, trans: 0.4, tint: [1.0, 0.985, 0.96],
+      clip: null, seam: 1.1, smooth: !Q.get('grad') && LEVELS[level].tex,
     };
     cloth.prepare(view);
     cloth.draw(ctx, view);
-    drawClothGrain(view);
-    YD.drawPole(ctx, g, topColor());
+    if (LEVELS[level].grain) drawClothGrain(view);
+    YD.drawPole(ctx, g, topColor().col);
     YD.drawGrass(ctx, g, yst);
     restartBtn = YD.drawRestart(ctx, g, restartA, Math.sin(time * 3));
   }
 
   // ---------------------------------------------------------------- ループ
-  let last = 0, perfAcc = 0, perfN = 0, perfSlow = 0, running = true;
+  // 重いときは段階的に軽くする（解像度 → 布の地合い → 布の陰影の方式）
+  const LEVELS = [
+    { pix: 3.4e6, grain: true, tex: true },
+    { pix: 2.5e6, grain: true, tex: true },
+    { pix: 1.9e6, grain: false, tex: true },
+    { pix: 1.5e6, grain: false, tex: false },
+  ];
+  level = Math.max(0, Math.min(3, +(Q.get('q') || 0)));
+  maxPix = LEVELS[level].pix;
+  let last = 0, perfAcc = 0, perfN = 0, perfSlow = 0, running = true, hold = 0;
   function frame(ts) {
     if (!running) return;
     const dt = last ? Math.min(0.05, (ts - last) / 1000) : 1 / 60;
@@ -477,13 +491,16 @@
     update(dt);
     render();
     const cost = performance.now() - t0;
-    // 重いときは解像度を下げる
     perfAcc += dt; perfN++;
-    if (perfAcc > 3) {
+    if (hold > 0) { hold -= dt; perfAcc = 0; perfN = 0; }
+    if (perfAcc > 2.5) {
       const fps = perfN / perfAcc;
-      if (fps < 40 && maxPix > 1.6e6) { perfSlow++; if (perfSlow >= 2) { maxPix *= 0.7; resize(); perfSlow = 0; } }
-      else perfSlow = 0;
-      F.stats = { fps, cost, dpr, pix: canvas.width * canvas.height, quads: cloth.drawn };
+      const busy = state === 'toYard' || state === 'toShop' || state === 'intro';
+      if (!busy && !Q.get('lock') && fps < 45 && level < LEVELS.length - 1) {
+        perfSlow++;
+        if (perfSlow >= 2) { level++; maxPix = LEVELS[level].pix; resize(); perfSlow = 0; hold = 1.5; }
+      } else perfSlow = 0;
+      F.stats = { fps, cost, dpr, level, pix: canvas.width * canvas.height, quads: cloth.drawn };
       perfAcc = 0; perfN = 0;
     }
     requestAnimationFrame(frame);

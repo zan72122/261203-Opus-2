@@ -36,7 +36,7 @@
   WS.ringPath = ringPath;
 
   // ---------------------------------------------------------------- 背景
-  WS.buildBackground = function (g, dpr) {
+  WS.buildBackground = function (g, dpr, liqC) {
     const W = g.W, H = g.H, R = g.R;
     const c = F.canvas(W * dpr, H * dpr), x = c.getContext('2d');
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -124,8 +124,8 @@
     }
 
     // 隣の甕（木の蓋をしたもの）
-    for (const [vx, vz] of [[-2.85 * R, 1.25 * R], [2.75 * R, 1.35 * R]]) {
-      drawLid(x, g, vx, vz, R * 0.95, rnd);
+    for (const [vx, vz] of [[-2.45 * R, 2.15 * R], [2.4 * R, 2.25 * R]]) {
+      drawLid(x, g, vx, vz, R * 0.72, rnd);
     }
 
     // 甕のまわりの漆喰（三和土）
@@ -163,6 +163,9 @@
     x.beginPath(); ringPath(x, g, R * 0.995, g.surfY - 0.045 * R, 72); x.stroke();
     x.restore();
 
+    // 液面（膜・映り込み）
+    if (liqC) WS.bakeLiquid(x, g, liqC);
+
     // 甕の口（釉薬の縁）
     drawLip(x, g);
 
@@ -173,18 +176,26 @@
     x.fillStyle = gr; x.fillRect(0, 0, W, beamY + 0.12 * R);
     g.beamY = beamY + 0.08 * R;
 
-    // 差し込む光（左上の窓から）
-    x.save();
-    x.globalCompositeOperation = 'lighter';
-    const beams = [[-0.1, 0.42, 0.075], [0.08, 0.3, 0.05], [0.24, 0.22, 0.035]];
-    for (const [off, wid, al] of beams) {
-      const x0 = W * (off - 0.15), x1 = x0 + W * wid;
-      const lg = x.createLinearGradient(0, 0, W * 0.8, H);
-      lg.addColorStop(0, 'rgba(255,226,170,' + al + ')'); lg.addColorStop(0.7, 'rgba(255,214,150,' + (al * 0.55) + ')'); lg.addColorStop(1, 'rgba(255,210,150,0)');
-      x.fillStyle = lg;
-      x.beginPath(); x.moveTo(x0, 0); x.lineTo(x1, 0); x.lineTo(x1 + W * 0.85, H); x.lineTo(x0 + W * 0.6, H); x.closePath(); x.fill();
+    // 差し込む光（左上の窓から）— 小さく描いて引き伸ばし、ふちをぼかす
+    {
+      const k = 0.125, bc = F.canvas(W * k, H * k), bx = bc.getContext('2d');
+      bx.setTransform(k, 0, 0, k, 0, 0);
+      const beams = [[-0.1, 0.42, 0.16], [0.08, 0.3, 0.11], [0.24, 0.22, 0.075]];
+      for (const [off, wid, al] of beams) {
+        const x0 = W * (off - 0.15), x1 = x0 + W * wid;
+        const lg = bx.createLinearGradient(0, 0, W * 0.8, H);
+        lg.addColorStop(0, 'rgba(255,226,170,' + al + ')'); lg.addColorStop(0.7, 'rgba(255,214,150,' + (al * 0.5) + ')'); lg.addColorStop(1, 'rgba(255,210,150,0)');
+        bx.fillStyle = lg;
+        bx.beginPath(); bx.moveTo(x0, 0); bx.lineTo(x1, 0); bx.lineTo(x1 + W * 0.85, H); bx.lineTo(x0 + W * 0.6, H); bx.closePath(); bx.fill();
+      }
+      const bc2 = F.canvas(W * k * 0.5, H * k * 0.5);
+      bc2.getContext('2d').drawImage(bc, 0, 0, bc2.width, bc2.height);
+      x.save();
+      x.globalCompositeOperation = 'lighter';
+      x.imageSmoothingEnabled = true;
+      x.drawImage(bc2, 0, 0, W, H);
+      x.restore();
     }
-    x.restore();
     // 床に落ちた光だまり
     x.save(); x.globalCompositeOperation = 'lighter';
     g.proj(-0.6 * R, 0, -1.6 * R, P);
@@ -338,8 +349,8 @@
       // 膜のひび
       if (ridge > 0.94) { const k = (ridge - 0.94) * 16; r = F.lerp(r, 9, k * 0.35); gg = F.lerp(gg, 10, k * 0.35); b = F.lerp(b, 11, k * 0.35); }
       // 奥の窓の映り込み
-      const ref = Math.exp(-((u + 0.35) * (u + 0.35) * 5 + (v + 0.62) * (v + 0.62) * 22));
-      r += 70 * ref; gg += 66 * ref; b += 58 * ref;
+      const ref = Math.exp(-((u + 0.3) * (u + 0.3) * 4 + (v - 0.66) * (v - 0.66) * 26));
+      r += 52 * ref; gg += 50 * ref; b += 46 * ref;
       const o = (py * N + px) * 4;
       d[o] = r; d[o + 1] = gg; d[o + 2] = b; d[o + 3] = 255;
     }
@@ -355,34 +366,38 @@
     return c;
   };
 
-  // 泡（藍の華）一粒のスプライト
-  WS.buildBubbleSprite = function () {
-    const S = 64, c = F.canvas(S, S), x = c.getContext('2d');
-    const r = S / 2 - 1;
-    let gr = x.createRadialGradient(S * 0.45, S * 0.42, r * 0.05, S / 2, S / 2, r);
-    gr.addColorStop(0, 'rgba(46,48,98,0.92)');
-    gr.addColorStop(0.6, 'rgba(30,30,70,0.92)');
-    gr.addColorStop(0.8, 'rgba(70,52,96,0.92)');
-    gr.addColorStop(0.9, 'rgba(150,104,70,0.9)');
-    gr.addColorStop(0.97, 'rgba(60,40,50,0.6)');
-    gr.addColorStop(1, 'rgba(20,16,30,0)');
-    x.fillStyle = gr; x.beginPath(); x.arc(S / 2, S / 2, r, 0, 6.283); x.fill();
-    // 青紫の照り
-    gr = x.createRadialGradient(S * 0.38, S * 0.34, 0, S * 0.38, S * 0.34, r * 0.6);
-    gr.addColorStop(0, 'rgba(150,150,225,0.5)'); gr.addColorStop(1, 'rgba(110,100,200,0)');
-    x.fillStyle = gr; x.beginPath(); x.arc(S / 2, S / 2, r, 0, 6.283); x.fill();
-    // 小さなハイライト
-    x.fillStyle = 'rgba(255,248,235,0.9)';
-    x.beginPath(); x.ellipse(S * 0.37, S * 0.31, r * 0.13, r * 0.08, -0.6, 0, 6.283); x.fill();
-    x.fillStyle = 'rgba(255,220,180,0.3)';
-    x.beginPath(); x.ellipse(S * 0.63, S * 0.7, r * 0.12, r * 0.05, -0.6, 0, 6.283); x.fill();
-    return c;
+  // 泡（藍の華）一粒のスプライト。色味の違う数種類（青紫・赤紫・銅色がかったもの）
+  WS.buildBubbleSprites = function () {
+    const vars = [
+      [[44, 50, 104], [28, 30, 72], [78, 58, 104], [158, 112, 74]],
+      [[60, 44, 96], [36, 26, 66], [104, 66, 96], [176, 126, 80]],
+      [[36, 52, 96], [22, 30, 60], [60, 70, 110], [132, 110, 88]],
+    ];
+    return vars.map((v) => {
+      const S = 64, c = F.canvas(S, S), x = c.getContext('2d');
+      const r = S / 2 - 1, cs = (a, al) => 'rgba(' + a[0] + ',' + a[1] + ',' + a[2] + ',' + al + ')';
+      let gr = x.createRadialGradient(S * 0.45, S * 0.42, r * 0.05, S / 2, S / 2, r);
+      gr.addColorStop(0, cs(v[0], 0.9));
+      gr.addColorStop(0.62, cs(v[1], 0.9));
+      gr.addColorStop(0.82, cs(v[2], 0.9));
+      gr.addColorStop(0.93, cs(v[3], 0.85));
+      gr.addColorStop(1, cs(v[1], 0));
+      x.fillStyle = gr; x.beginPath(); x.arc(S / 2, S / 2, r, 0, 6.283); x.fill();
+      gr = x.createRadialGradient(S * 0.38, S * 0.34, 0, S * 0.38, S * 0.34, r * 0.62);
+      gr.addColorStop(0, 'rgba(160,160,230,0.42)'); gr.addColorStop(1, 'rgba(120,110,210,0)');
+      x.fillStyle = gr; x.beginPath(); x.arc(S / 2, S / 2, r, 0, 6.283); x.fill();
+      x.fillStyle = 'rgba(255,248,235,0.85)';
+      x.beginPath(); x.ellipse(S * 0.37, S * 0.31, r * 0.11, r * 0.07, -0.6, 0, 6.283); x.fill();
+      x.fillStyle = 'rgba(255,220,180,0.25)';
+      x.beginPath(); x.ellipse(S * 0.63, S * 0.7, r * 0.12, r * 0.05, -0.6, 0, 6.283); x.fill();
+      return c;
+    });
   };
   // 泡の下に広がる細かい泡の層（くっつくと一つの塊に見える）
   WS.buildFoamBase = function () {
     const S = 64, c = F.canvas(S, S), x = c.getContext('2d');
     const gr = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-    gr.addColorStop(0, 'rgba(52,44,96,0.55)'); gr.addColorStop(0.55, 'rgba(70,50,90,0.35)'); gr.addColorStop(0.8, 'rgba(110,80,70,0.15)'); gr.addColorStop(1, 'rgba(40,30,40,0)');
+    gr.addColorStop(0, 'rgba(44,40,90,0.75)'); gr.addColorStop(0.5, 'rgba(62,46,88,0.5)'); gr.addColorStop(0.8, 'rgba(120,86,70,0.18)'); gr.addColorStop(1, 'rgba(40,30,40,0)');
     x.fillStyle = gr; x.fillRect(0, 0, S, S);
     return c;
   };
@@ -399,19 +414,36 @@
   WS.makeLiquidState = function (g) {
     const R = g.R, rnd = F.rng(7);
     const foam = [];
-    for (let i = 0; i < 190; i++) {
+    for (let i = 0; i < 230; i++) {
       // 中心ほど大きく密に
-      const a = rnd() * 6.283, d = Math.pow(rnd(), 0.9) * 0.3 * R;
-      const big = 1 - d / (0.3 * R);
-      const r = (0.007 + 0.022 * big * big * rnd() + 0.006 * rnd()) * R;
+      const a = rnd() * 6.283, d = Math.pow(rnd(), 1.15) * 0.27 * R;
+      const big = 1 - d / (0.27 * R);
+      const r = (0.008 + 0.026 * big * big * (0.4 + 0.6 * rnd()) + 0.005 * rnd()) * R;
       const hx = Math.cos(a) * d * 1.1, hz = Math.sin(a) * d * 0.85 - 0.05 * R;
       foam.push({ hx, hz, x: hx, z: hz, vx: 0, vz: 0, r, ph: rnd() * 6.28 });
     }
+    // 泡どうしが触れ合うように詰める
+    for (let it = 0; it < 80; it++) {
+      for (let i = 0; i < foam.length; i++) {
+        const a = foam[i];
+        a.hx *= 0.995; a.hz = (a.hz + 0.05 * R) * 0.995 - 0.05 * R;
+        for (let j = i + 1; j < foam.length; j++) {
+          const b = foam[j], dx = b.hx - a.hx, dz = b.hz - a.hz, want = (a.r + b.r) * 0.9;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < want * want) {
+            const d = Math.sqrt(d2) || 0.001, push = (want - d) / d * 0.5;
+            const wa = b.r / (a.r + b.r), wb = a.r / (a.r + b.r);
+            a.hx -= dx * push * wa; a.hz -= dz * push * wa; b.hx += dx * push * wb; b.hz += dz * push * wb;
+          }
+        }
+      }
+    }
+    for (const f of foam) { f.x = f.hx; f.z = f.hz; f.v = (rnd() * 3) | 0; }
     // 外側に散った細かい泡
-    for (let i = 0; i < 26; i++) {
-      const a = rnd() * 6.283, d = (0.35 + rnd() * 0.45) * R;
+    for (let i = 0; i < 14; i++) {
+      const a = rnd() * 6.283, d = (0.32 + rnd() * 0.4) * R;
       const hx = Math.cos(a) * d, hz = Math.sin(a) * d;
-      foam.push({ hx, hz, x: hx, z: hz, vx: 0, vz: 0, r: (0.004 + rnd() * 0.006) * R, ph: rnd() * 6.28 });
+      foam.push({ hx, hz, x: hx, z: hz, vx: 0, vz: 0, r: (0.004 + rnd() * 0.006) * R, ph: rnd() * 6.28, v: (rnd() * 3) | 0 });
     }
     return { foam, ripples: [], drops: [], splash: [], pops: [], dust: makeDust(g), t: 0, disturb: 0 };
   };
@@ -442,6 +474,7 @@
       if (w.age > w.life) st.ripples.splice(i, 1);
     }
     // 泡の動き：ふるさとへ戻ろうとし、布に押される
+    let vmax = 0;
     for (const b of st.foam) {
       let ax = (b.hx - b.x) * 1.6, az = (b.hz - b.z) * 1.6;
       for (const p of pushers) {
@@ -454,9 +487,11 @@
       b.vx = (b.vx + ax * dt) * Math.exp(-dt * 2.2);
       b.vz = (b.vz + az * dt) * Math.exp(-dt * 2.2);
       b.x += b.vx * dt; b.z += b.vz * dt;
+      const sp = Math.abs(b.vx) + Math.abs(b.vz); if (sp > vmax) vmax = sp;
       const d = Math.hypot(b.x, b.z), lim = R * 0.95 - b.r;
       if (d > lim) { b.x *= lim / d; b.z *= lim / d; }
     }
+    st.foamStill = vmax < R * 0.004 ? (st.foamStill || 0) + dt : 0;
     // しずく
     for (let i = st.drops.length - 1; i >= 0; i--) {
       const p = st.drops[i];
@@ -501,58 +536,95 @@
   };
 
   // 液面（甕の中）を描く。clothCb は液面より後・縁より前に呼ぶ
-  WS.drawLiquid = function (ctx, g, st, liqC, bubble, base) {
-    const R = g.R, t = st.t;
-    ctx.save();
-    ctx.beginPath(); ringPath(ctx, g, R * 0.995, g.surfY, 64); ctx.closePath(); ctx.clip();
+  // 液面の静かな部分（膜・映り込み）は背景に焼き込む
+  WS.bakeLiquid = function (x, g, liqC) {
+    const R = g.R;
+    x.save();
+    x.beginPath(); ringPath(x, g, R * 0.995, g.surfY, 96); x.closePath(); x.clip();
     g.proj(0, g.surfY, 0, P);
     const cx = P[0], cy = P[1], s = P[2];
-    // ゆっくり漂う膜
-    const ox = Math.sin(t * 0.07) * R * 0.03, oy = Math.cos(t * 0.05) * R * 0.012;
-    ctx.drawImage(liqC, cx - liqC.rx * s + ox - R * 0.03, cy - liqC.ry * s + oy - R * 0.02, liqC.rx * 2 * s + R * 0.06, liqC.ry * 2 * s + R * 0.04);
+    x.drawImage(liqC, cx - liqC.rx * s, cy - liqC.ry * s, liqC.rx * 2 * s, liqC.ry * 2 * s);
+    x.restore();
+  };
+
+  function drawFoam(ctx, g, foam, bubbles, base, ox, oy, lite) {
+    const R = g.R;
+    foam.sort((a, b) => b.z - a.z);
+    if (base) {
+      const minR = lite ? 0.016 * R : 0.008 * R;
+      for (const b of foam) {
+        if (b.r < minR) continue;
+        g.proj(b.x, g.surfY, b.z, P);
+        const br = b.r * P[2] * 2.2;
+        ctx.drawImage(base, P[0] - ox - br, P[1] - oy - br * g.sin * 1.3, br * 2, br * 2 * g.sin * 1.3);
+      }
+    }
+    for (const b of foam) {
+      g.proj(b.x, g.surfY, b.z, P);
+      const br = b.r * P[2];
+      ctx.drawImage(bubbles[b.v], P[0] - ox - br, P[1] - oy - br * 1.45, br * 2, br * 1.8);
+    }
+  }
+
+  WS.drawLiquid = function (ctx, g, st, bubbles, base, dpr) {
+    const bubble = bubbles[0];
+    const R = g.R;
+    g.proj(0, g.surfY, 0, P);
+    const cx = P[0], cy = P[1], s = P[2];
+    const busy = st.ripples.length > 0 || st.disturb > 0.01;
+    if (busy) {
+      ctx.save();
+      ctx.beginPath(); ringPath(ctx, g, R * 0.995, g.surfY, 48); ctx.closePath(); ctx.clip();
+    }
     // 乱れ（布が入ると膜が割れて暗い液が見える）
     if (st.disturb > 0.01) {
       ctx.fillStyle = 'rgba(8,10,8,' + (0.45 * st.disturb).toFixed(3) + ')';
       ctx.beginPath(); ctx.ellipse(cx, cy, R * 0.8 * s, R * 0.8 * g.sin * s, 0, 0, 6.283); ctx.fill();
     }
     // 波紋
-    ctx.lineWidth = Math.max(1, R * 0.006);
+    const lw = Math.max(1, R * 0.006);
     for (const w of st.ripples) {
-      const a = w.amp * (1 - w.age / w.life) * Math.min(1, w.age * 8);
+      const fl = 1 - w.age / w.life, a = w.amp * fl * fl * Math.min(1, w.age * 8);
       if (a <= 0.01) continue;
       g.proj(w.x, g.surfY, w.z, P);
       const rx = w.r * P[2], ry = w.r * g.sin * P[2];
-      const lw = Math.max(1, R * 0.006);
       ctx.lineWidth = lw * 3;
-      ctx.strokeStyle = 'rgba(0,0,0,' + (0.30 * a).toFixed(3) + ')';
+      ctx.strokeStyle = 'rgba(0,0,0,' + (0.26 * a).toFixed(3) + ')';
       ctx.beginPath(); ctx.ellipse(P[0], P[1] + lw, rx * 0.99, ry * 0.99, 0, 0, 6.283); ctx.stroke();
       ctx.lineWidth = lw * 1.2;
-      ctx.strokeStyle = 'rgba(225,212,190,' + (0.2 * a).toFixed(3) + ')';
+      ctx.strokeStyle = 'rgba(225,212,190,' + (0.15 * a).toFixed(3) + ')';
       ctx.beginPath(); ctx.ellipse(P[0], P[1] - lw * 0.6, rx, ry, 0, 0, 6.283); ctx.stroke();
     }
+    if (busy) ctx.restore();
     // 小さな泡
     for (const p of st.pops) {
       g.proj(p.x, g.surfY, p.z, P);
       const r = p.r * P[2] * Math.min(1, p.age * 6);
       ctx.drawImage(bubble, P[0] - r, P[1] - r * 0.9, r * 2, r * 1.8);
     }
-    // 藍の華（泡の集まり）— 奥から順に
-    const foam = st.foam;
-    foam.sort((a, b) => b.z - a.z);
-    if (base) {
-      for (const b of foam) {
-        if (b.r < 0.008 * R) continue;
-        g.proj(b.x, g.surfY, b.z, P);
-        const br = b.r * P[2] * 2.6;
-        ctx.drawImage(base, P[0] - br, P[1] - br * g.sin * 1.3, br * 2, br * 2 * g.sin * 1.3);
+    // 藍の華（泡の集まり）。止まっている間は一枚の絵にしておく（軽くするため）
+    const fc = st.foamCache || (st.foamCache = { c: null, ok: false });
+    if (st.foamStill > 0.4) {
+      if (!fc.ok) {
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const b of st.foam) {
+          g.proj(b.x, g.surfY, b.z, P);
+          const r = b.r * P[2] * 2.3;
+          x0 = Math.min(x0, P[0] - r); x1 = Math.max(x1, P[0] + r); y0 = Math.min(y0, P[1] - r * 1.5); y1 = Math.max(y1, P[1] + r);
+        }
+        const w = Math.ceil((x1 - x0) * dpr), h = Math.ceil((y1 - y0) * dpr);
+        if (!fc.c) fc.c = F.canvas(w, h);
+        fc.c.width = w; fc.c.height = h;
+        const fx = fc.c.getContext('2d');
+        fx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawFoam(fx, g, st.foam, bubbles, base, x0, y0);
+        fc.x = x0; fc.y = y0; fc.w = w / dpr; fc.h = h / dpr; fc.ok = true;
       }
+      ctx.drawImage(fc.c, fc.x, fc.y, fc.w, fc.h);
+    } else {
+      fc.ok = false;
+      drawFoam(ctx, g, st.foam, bubbles, base, 0, 0, true);
     }
-    for (const b of foam) {
-      g.proj(b.x, g.surfY, b.z, P);
-      const br = b.r * P[2] * (1 + 0.03 * Math.sin(t * 1.3 + b.ph));
-      ctx.drawImage(bubble, P[0] - br, P[1] - br * 1.45, br * 2, br * 1.8);
-    }
-    ctx.restore();
   };
 
   WS.drawFrontLip = function (ctx, g, frontC) {
@@ -615,12 +687,10 @@
     const rr = g.rodR * s;
     // 布の折り返し（竿にかけた部分）
     if (clothTop) {
-      const hw = g.clothW / 2;
-      g.proj(rodX - hw, rodY, 0, P); const a = P[0];
-      g.proj(rodX + hw, rodY, 0, P); const b = P[0];
-      ctx.fillStyle = clothTop;
+      const a = clothTop.x0, b = clothTop.x1;
+      ctx.fillStyle = clothTop.back;
       ctx.beginPath();
-      ctx.moveTo(a, y0 - rr * 1.25); ctx.lineTo(b, y0 - rr * 1.25); ctx.lineTo(b + 1, y0 + rr * 2.6); ctx.lineTo(a - 1, y0 + rr * 2.6); ctx.closePath();
+      ctx.moveTo(a, y0 - rr * 1.2); ctx.lineTo(b, y0 - rr * 1.2); ctx.lineTo(b, y0 + rr); ctx.lineTo(a, y0 + rr); ctx.closePath();
       ctx.fill();
     }
     // 竹
@@ -629,13 +699,14 @@
     ctx.fillStyle = lg;
     ctx.beginPath(); ctx.moveTo(x0, y0 - rr); ctx.lineTo(x1, y0 - rr); ctx.arc(x1, y0, rr, -Math.PI / 2, Math.PI / 2); ctx.lineTo(x0, y0 + rr); ctx.arc(x0, y0, rr, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fill();
     if (clothTop) {
-      const hw = g.clothW / 2;
-      g.proj(rodX - hw, rodY, 0, P); const a = P[0];
-      g.proj(rodX + hw, rodY, 0, P); const b = P[0];
-      ctx.fillStyle = clothTop;
-      ctx.beginPath(); ctx.moveTo(a, y0 - rr * 1.15); ctx.lineTo(b, y0 - rr * 1.15); ctx.lineTo(b, y0 + rr * 0.35); ctx.lineTo(a, y0 + rr * 0.35); ctx.closePath(); ctx.fill();
-      const sg = ctx.createLinearGradient(0, y0 - rr * 1.15, 0, y0 + rr * 0.5);
-      sg.addColorStop(0, 'rgba(255,255,255,0.18)'); sg.addColorStop(0.5, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,0.25)');
+      // 竿にかけて手前に折り返した布
+      const a = clothTop.x0, b = clothTop.x1;
+      ctx.fillStyle = clothTop.col;
+      ctx.beginPath(); ctx.moveTo(a + 1, y0 - rr * 1.12); ctx.lineTo(b - 1, y0 - rr * 1.12);
+      ctx.quadraticCurveTo(b + rr * 0.3, y0 - rr * 0.2, b, y0 + rr * 0.9);
+      ctx.lineTo(a, y0 + rr * 0.9); ctx.quadraticCurveTo(a - rr * 0.3, y0 - rr * 0.2, a + 1, y0 - rr * 1.12); ctx.closePath(); ctx.fill();
+      const sg = ctx.createLinearGradient(0, y0 - rr * 1.12, 0, y0 + rr * 0.9);
+      sg.addColorStop(0, 'rgba(255,255,255,0.20)'); sg.addColorStop(0.45, 'rgba(255,255,255,0)'); sg.addColorStop(1, 'rgba(0,0,0,0.28)');
       ctx.fillStyle = sg; ctx.fill();
     }
     // 節

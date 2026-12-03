@@ -150,11 +150,15 @@
     ctx.lineCap = 'round';
     const t = st.t, w = st.wind;
     for (const b of st.grass) {
-      const sway = (Math.sin(t * 2.1 + b.ph + b.x * 0.01) * 0.12 + w * 0.22) * b.h;
-      ctx.strokeStyle = b.c; ctx.lineWidth = Math.max(1.2, b.h * 0.06);
-      ctx.beginPath(); ctx.moveTo(b.x, b.y);
-      ctx.quadraticCurveTo(b.x + b.lean * b.h, b.y - b.h * 0.6, b.x + b.lean * b.h + sway, b.y - b.h);
-      ctx.stroke();
+      const sway = (Math.sin(t * 2.1 + b.ph + b.x * 0.01) * 0.1 + Math.sin(t * 5.3 + b.ph) * 0.03 + w * 0.2) * b.h;
+      const bw = Math.max(1.5, b.h * 0.05);
+      const tx = b.x + b.lean * b.h + sway, ty = b.y - b.h + Math.abs(sway) * 0.25;
+      const mx = b.x + b.lean * b.h * 0.5 + sway * 0.3, my = b.y - b.h * 0.55;
+      ctx.fillStyle = b.c;
+      ctx.beginPath(); ctx.moveTo(b.x - bw, b.y);
+      ctx.quadraticCurveTo(mx - bw * 0.5, my, tx, ty);
+      ctx.quadraticCurveTo(mx + bw * 0.5, my, b.x + bw, b.y);
+      ctx.closePath(); ctx.fill();
     }
   };
 
@@ -196,22 +200,26 @@
   Y.drawShadow = function (ctx, g, cloth, alpha) {
     const nx = cloth.nx, ny = cloth.ny, p = cloth.p;
     const groundWorld = (g.groundY - g.poleY);
-    ctx.save();
-    ctx.fillStyle = 'rgba(28,48,30,' + (0.22 * alpha).toFixed(3) + ')';
-    ctx.beginPath();
-    const pt = (i, first) => {
-      const k = i * 3, x = p[k], y = p[k + 1], z = p[k + 2];
-      const drop = groundWorld - y; // 地面までの高さ
-      const gx = x + drop * 0.55, gz = z + drop * 0.9 + g.cw * 0.4;
-      g.ground(gx, gz, G);
-      if (first) ctx.moveTo(G[0], G[1]); else ctx.lineTo(G[0], G[1]);
+    const path = () => {
+      ctx.beginPath();
+      const pt = (i, first) => {
+        const k = i * 3, x = p[k], y = p[k + 1], z = p[k + 2];
+        const drop = groundWorld - y; // 地面までの高さ
+        g.ground(x + drop * 0.35, z + drop * 0.25 + g.cw * 0.2, G);
+        if (first) ctx.moveTo(G[0], G[1]); else ctx.lineTo(G[0], G[1]);
+      };
+      pt(0, true);
+      for (let i = 1; i < nx; i++) pt(i);
+      for (let j = 1; j < ny; j++) pt(j * nx + nx - 1);
+      for (let i = nx - 2; i >= 0; i--) pt((ny - 1) * nx + i);
+      for (let j = ny - 2; j > 0; j--) pt(j * nx);
+      ctx.closePath();
     };
-    pt(0, true);
-    for (let i = 1; i < nx; i++) pt(i);
-    for (let j = 1; j < ny; j++) pt(j * nx + nx - 1);
-    for (let i = nx - 2; i >= 0; i--) pt((ny - 1) * nx + i);
-    for (let j = ny - 2; j > 0; j--) pt(j * nx);
-    ctx.closePath(); ctx.fill();
+    ctx.save();
+    // ふちがぼやけた木漏れ日のような影：少しずつずらして重ねる
+    const offs = [[0, 0], [-4, -1], [4, 1], [0, 2]];
+    ctx.fillStyle = 'rgba(30,52,28,' + (0.07 * alpha).toFixed(3) + ')';
+    for (const [ox, oy] of offs) { ctx.translate(ox, oy); path(); ctx.fill(); ctx.translate(-ox, -oy); }
     ctx.restore();
   };
 
