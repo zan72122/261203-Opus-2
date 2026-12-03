@@ -24,9 +24,9 @@
   const qs = new URLSearchParams(location.search);
   const DEBUG = qs.has('debug');
   const SPEED = parseFloat(qs.get('speed')) || 1; // test hook only
-  const PERF = qs.has('perf');
-  const SMQ = qs.get('smq') || 'low';
-  const SKIP = (qs.get('skip') || '').split(',');      // test hook: profile by switching parts off                // per-frame resampling quality (baking always uses 'high')                       // test hook: force raster each frame and time it
+  const PERF = qs.has('perf');                        // test hook: force raster each frame and time it
+  const SMQ = qs.get('smq') || 'low';                 // per-frame resampling quality (baking always uses 'high')
+  const SKIP = (qs.get('skip') || '').split(',');     // test hook: profile by switching parts off
   let nextSeed = qs.has('seed') ? (parseInt(qs.get('seed'), 10) || 1) : ((Math.random() * 2147483646) | 0) + 1;
 
   // linear <-> sRGB
@@ -1528,8 +1528,10 @@
   function physBody(b, dt, fb) {
     b.vh -= 7.5 * dt;
     b.x += b.vx * dt; b.z += b.vz * dt; b.h += b.vh * dt; b.rot += b.vr * dt;
-    if (b.x < fb.x0) { b.x = fb.x0; b.vx = Math.abs(b.vx) * 0.5; }
-    if (b.x > fb.x1) { b.x = fb.x1; b.vx = -Math.abs(b.vx) * 0.5; }
+    // big pieces keep their whole body on screen (narrow portrait screens)
+    const m = b.rad ? b.rad * 0.8 : 0;
+    if (b.x < fb.x0 + m) { b.x = fb.x0 + m; b.vx = Math.abs(b.vx) * 0.5; }
+    if (b.x > fb.x1 - m) { b.x = fb.x1 - m; b.vx = -Math.abs(b.vx) * 0.5; }
     if (b.z < fb.z0) { b.z = fb.z0; b.vz = Math.abs(b.vz) * 0.4; }
     if (b.z > fb.z1) { b.z = fb.z1; b.vz = -Math.abs(b.vz) * 0.4; }
     if (b.h <= 0) {
@@ -1733,7 +1735,9 @@
     for (const w of g.spots) {
       if (!w.open) continue;
       const p = windowPath(w, LY.R, 1);
-      ex.fillStyle = rgbs(g.pal.bg[1]); ex.fill(p);
+      const wx = w.x * LY.R, wy = w.y * LY.R * SQ, gr = ex.createRadialGradient(wx, wy, 0, wx, wy, w.r * LY.R * 1.1);
+      gr.addColorStop(0, rgbs(g.pal.gem, 0.95)); gr.addColorStop(1, rgbs(g.pal.bg[1]));
+      ex.fillStyle = gr; ex.fill(p);
       ex.strokeStyle = rgbs(g.pal.gem, 0.6); ex.lineWidth = LY.R * 0.014; ex.stroke(p);
     }
     ex.restore();
