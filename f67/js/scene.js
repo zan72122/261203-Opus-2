@@ -14,7 +14,7 @@
   var F = window.F67, M = F.M, Shape = F.Shape, Pen = F.Pen;
 
   var C = (F.C = {
-    SX0: -1.2, SX1: 1.2, SY0: 0.8, SY1: 2.15, // 幕（白布）
+    SX0: -1.2, SX1: 1.2, SY0: 0.83, SY1: 2.15, // 幕（白布）
     TABLE_Y: 0.74, // 机の天板
     LY: 0.86, // 電球の高さ
     L_SHOW: 1.22, // ショーの時の電球の距離
@@ -26,7 +26,10 @@
     XMAX: 0.75,
     START: { x: 0.08, z: 2.42 }
   });
-  var Z = (C.Z = { sky: 0.55, bird: 0.65, chr: 0.85, back: 0.95, castle: 1.0, front: 1.1 });
+  // 空のもの（月・雲・星・鳥）は幕に押し当てるように吊る＝影と実物がほぼ重なり、くっきり写る
+  var Z = (C.Z = { sky: 0.02, bird: 0.035, chr: 0.85, back: 0.95, castle: 1.0, front: 1.1 });
+  // 背景の切り絵の下端（ショー座標）。電球の高さ LY より少し下＝実物は机から浮いて棒で支える
+  var BOT = C.LY - 0.035;
   function MsOf(z) { return C.L_SHOW / (C.L_SHOW - z); }
   F.MsOf = MsOf;
   // 机の天板（+lift）の高さに相当するショー座標の y
@@ -208,22 +211,24 @@
 
     // ============ 地面（人形と同じ深さ・細長い紙の帯をレールに立てる）
     (function () {
-      var z = Z.chr, by = tableShowY(z, 0.012), sh = new Shape(), rnd = F.rng(7);
-      var p = new Pen(-1.78, by);
-      for (var x = -1.78; x <= 1.781; x += 0.02) p.l(x, F.groundY(x));
-      p.l(1.78, by);
+      var z = Z.chr, by = C.LY - 0.06, sh = new Shape(), rnd = F.rng(7);
+      // 両端はなだらかに下げる（ライトが遠い時に帯の角が四角く見えないように）
+      function top(x) { var e = Math.max(0, Math.abs(x) - 1.42); return F.groundY(x) - e * e * 1.6 - e * 0.15; }
+      var p = new Pen(-1.85, by);
+      for (var x = -1.85; x <= 1.851; x += 0.02) p.l(x, top(x));
+      p.l(1.85, by);
       sh.poly(p.a);
       for (var i = 0; i < 72; i++) {
-        var gx = -1.74 + i * 0.049 + (rnd() - 0.5) * 0.03, gy = F.groundY(gx) - 0.004;
+        var gx = -1.74 + i * 0.049 + (rnd() - 0.5) * 0.03, gy = top(gx) - 0.004;
         tuft(sh, rnd, gx, gy, 0.016 + rnd() * 0.028, 2 + ((rnd() * 3) | 0), 0.012);
-        if (rnd() < 0.13) flower(sh, gx + 0.012, gy, 0.035 + rnd() * 0.02, 0.0085);
+        if (rnd() < 0.13 && Math.abs(gx) < 1.4) flower(sh, gx + 0.012, gy, 0.035 + rnd() * 0.02, 0.0085);
       }
-      obj({ id: 'ground', z: z, parts: [{ sh: sh }], tableShadow: [-1.0, 1.0], rail: true });
+      obj({ id: 'ground', z: z, parts: [{ sh: sh }], sprite: true, tableShadow: [-1.0, 1.0], rail: true, sticks: [[-1.25, by], [0, by], [1.25, by]] });
     })();
 
     // ============ 遠くの丘（トレーシングペーパー）
     (function () {
-      var z = Z.back, by = tableShowY(z, 0.014), sh = new Shape(), rnd = F.rng(21);
+      var z = Z.back, by = BOT, sh = new Shape(), rnd = F.rng(21);
       function ridgeL(x) { return 1.02 + 0.24 * Math.exp(-Math.pow((x + 0.88) / 0.42, 2)) + 0.07 * Math.exp(-Math.pow((x + 1.45) / 0.3, 2)); }
       function ridgeR(x) { return 1.02 + 0.27 * Math.exp(-Math.pow((x - 1.02) / 0.38, 2)) + 0.05 * Math.exp(-Math.pow((x - 0.6) / 0.2, 2)); }
       var p = new Pen(-1.85, by), x;
@@ -243,14 +248,14 @@
         else roundTree(sh, rnd, x, ridgeR(x) - 0.01, 0.06 + rnd() * 0.05);
       }
       obj({
-        id: 'hills', z: z, parts: [{ sh: sh, kind: 'trace', t: TRACE_FAR }],
-        stands: [{ x: -1.0, w: 0.5 }, { x: 1.1, w: 0.5 }], tableShadow: [-1.85, 1.85]
+        id: 'hills', z: z, parts: [{ sh: sh, kind: 'trace', t: TRACE_FAR }], sprite: true,
+        sticks: [[-1.25, BOT], [-0.55, BOT], [0.75, BOT], [1.45, BOT]], blocks: true, tableShadow: [-1.85, 1.85]
       });
     })();
 
     // ============ お城（丘はトレーシングペーパー、窓と門は琥珀色のセロハン）
     var castle = (function () {
-      var z = Z.castle, AX = 0.16, AY = 1.04, bottom = tableShowY(z, 0.016) - AY;
+      var z = Z.castle, AX = 0.16, AY = 1.04, bottom = BOT - AY;
       function hillV(u) {
         return 0.03 + 0.16 * Math.exp(-Math.pow(u / 0.5, 4)) + 0.05 * Math.exp(-Math.pow(u / 0.8, 2));
       }
@@ -317,14 +322,14 @@
         { sh: trees },
         { sh: body, clip: true },
         { sh: holes, kind: 'cello', t: AMBER },
-        { sh: door, xf: function (st) { return M.tr(0, 0.095 * st.door); } }
+        { sh: door, live: true, xf: function (st) { return M.tr(0, 0.095 * st.door); } }
       ];
       flags.forEach(function (f) {
         parts.push({ dyn: function (st) { return flagShape(f.x, f.y, f.len, f.h, st.t, f.ph, 0.011 + 0.006 * st.wind); } });
       });
       return obj({
-        id: 'castle', z: z, parts: parts, holes: holes, bbx: [-0.45, 0, 0.45, 1.06],
-        stands: [{ x: AX, w: 0.7 }], tableShadow: [AX - 1.0, AX + 1.05],
+        id: 'castle', z: z, parts: parts, holes: holes, sprite: true, bbx: [-0.45, 0, 0.45, 1.06],
+        sticks: [[-0.55, bottom], [0.6, bottom]], blocks: true, tableShadow: [AX - 1.0, AX + 1.05],
         update: function (st, S, dt) {
           st.t = S.t;
           st.wind = 0.5 + 0.5 * Math.sin(S.t * 0.31);
@@ -336,50 +341,57 @@
 
     // ============ 手前の大きな木（光源に近い＝大きくぼやける）
     (function () {
-      var z = Z.front, by = tableShowY(z, 0.014), rnd = F.rng(31), sh = new Shape();
-      var rx = -1.1;
-      // 根元の土手
-      var p = new Pen(-1.9, by);
-      p.l(-1.9, 0.9).q(-1.35, 0.93, -1.0, 0.84, 8).q(-0.86, 0.8, -0.72, 0.74, 6).l(-0.7, by);
+      var z = Z.front, rnd = F.rng(31), sh = new Shape();
+      var rx = -1.34;
+      // 根元の土手と草
+      var p = new Pen(-1.95, BOT);
+      p.l(-1.95, 0.93).q(-1.4, 0.95, -1.12, 0.9, 8).q(-0.98, 0.87, -0.88, BOT + 0.005, 6);
       sh.poly(p.a);
-      tuft(sh, rnd, -0.98, 0.83, 0.12, 6, 0.05);
-      tuft(sh, rnd, -0.82, 0.78, 0.09, 5, 0.04);
-      // 幹
-      F.limb(sh, rx, by, -1.04, 0.95, 0.17, 0.13, 0.02);
-      F.limb(sh, -1.04, 0.95, -0.99, 1.42, 0.13, 0.1, -0.06);
-      F.limb(sh, -1.0, 1.14, -0.74, 1.34, 0.055, 0.03, -0.15);
-      leafCluster(sh, rnd, -0.72, 1.36, 0.075);
-      branchTree(sh, rnd, -0.99, 1.42, 0.34, 1.05, 0.1, 4, {
-        taper: 0.66, bend: 0.4, spread: 0.62, jit: 0.3, up: 0.0, lean: -0.08, lr: 0.74, p3: 0.35, leaf: 0.085, leafDepth: 1
-      });
-      branchTree(sh, rnd, -1.0, 1.3, 0.3, 2.3, 0.07, 3, {
-        taper: 0.66, bend: 0.4, spread: 0.6, jit: 0.3, up: 0.0, lean: 0.0, lr: 0.74, p3: 0.3, leaf: 0.08, leafDepth: 1
-      });
+      tuft(sh, rnd, -1.08, 0.885, 0.09, 6, 0.04);
+      tuft(sh, rnd, -0.96, 0.865, 0.065, 5, 0.032);
+      // 幹と太い枝
+      F.limb(sh, rx, BOT, -1.27, 1.05, 0.2, 0.16, 0.03);
+      F.limb(sh, -1.27, 1.05, -1.2, 1.5, 0.16, 0.12, -0.05);
+      F.limb(sh, -1.2, 1.5, -0.95, 1.8, 0.1, 0.065, -0.12);
+      F.limb(sh, -0.95, 1.8, -0.62, 1.98, 0.065, 0.035, -0.1);
+      F.limb(sh, -0.62, 1.98, -0.45, 2.02, 0.035, 0.012, -0.1);
+      F.limb(sh, -1.2, 1.5, -1.22, 2.25, 0.1, 0.05, 0.05);
+      F.limb(sh, -1.25, 1.22, -1.0, 1.36, 0.06, 0.025, -0.2);
+      var tw = { taper: 0.62, bend: 0.5, spread: 0.7, jit: 0.4, up: 0.1, lean: 0, lr: 0.72, p3: 0.3, leaf: 0.05, leafDepth: 0 };
+      branchTree(sh, rnd, -0.95, 1.8, 0.16, 1.25, 0.04, 2, tw);
+      branchTree(sh, rnd, -0.62, 1.98, 0.14, 0.55, 0.03, 2, tw);
+      branchTree(sh, rnd, -1.21, 2.0, 0.16, 1.9, 0.04, 2, tw);
+      // 葉のかたまり
+      [[-0.48, 2.04, 0.075], [-0.62, 2.07, 0.1], [-0.79, 2.01, 0.11], [-0.95, 2.11, 0.13], [-1.1, 2.22, 0.15],
+       [-1.3, 2.06, 0.16], [-0.76, 2.18, 0.1], [-1.34, 1.76, 0.12], [-1.05, 1.93, 0.1], [-0.99, 1.38, 0.065],
+       [-0.6, 1.94, 0.045], [-0.86, 1.9, 0.05]].forEach(function (c) { leafCluster(sh, rnd, c[0], c[1], c[2]); });
       obj({
         id: 'treeL', z: z, parts: [{ sh: sh, xf: function (st) { return st.sway; } }], margin: 0.08,
-        stands: [{ x: -1.1, w: 0.7 }], tableShadow: [-1.4, -0.75],
+        sprite: true, spriteXf: function (st) { return st.sway; },
+        sticks: [[-1.3, BOT], [-0.95, BOT]], blocks: true, tableShadow: [-1.45, -0.9],
         update: function (st, S) {
           var a = 0.006 * Math.sin(S.t * 0.42) + 0.003 * Math.sin(S.t * 1.13 + 1);
-          st.sway = M.piv(rx, by, a, 1);
+          st.sway = M.piv(rx, BOT, a, 1);
           st.m = M.I();
         }
       });
     })();
     (function () {
-      var z = Z.front, by = tableShowY(z, 0.014), rnd = F.rng(41), sh = new Shape();
-      var p = new Pen(0.72, by);
-      p.l(0.72, 0.74).q(0.9, 0.8, 1.05, 0.83, 6).q(1.4, 0.88, 1.9, 0.86, 6).l(1.9, by);
+      var z = Z.front, rnd = F.rng(41), sh = new Shape(), px = 1.17;
+      var p = new Pen(0.86, BOT);
+      p.q(0.98, 0.9, 1.15, 0.905, 6).q(1.5, 0.92, 1.95, 0.9, 6).l(1.95, BOT);
       sh.poly(p.a);
-      tuft(sh, rnd, 0.86, 0.79, 0.1, 5, 0.045);
-      tuft(sh, rnd, 0.74, 0.76, 0.07, 4, 0.035);
-      pine(sh, rnd, 1.1, 0.78, 1.62, 0.62, 8, 0.1);
-      F.limb(sh, 1.1, by, 1.1, 0.8, 0.12, 0.1, 0);
+      tuft(sh, rnd, 0.98, 0.875, 0.08, 5, 0.04);
+      tuft(sh, rnd, 0.9, 0.855, 0.06, 4, 0.03);
+      F.limb(sh, px, BOT, px, 0.95, 0.11, 0.09, 0);
+      pine(sh, rnd, px, 0.86, 1.47, 0.52, 8, 0.09);
       obj({
         id: 'treeR', z: z, parts: [{ sh: sh, xf: function (st) { return st.sway; } }], margin: 0.08,
-        stands: [{ x: 1.1, w: 0.6 }], tableShadow: [0.75, 1.4],
+        sprite: true, spriteXf: function (st) { return st.sway; },
+        sticks: [[px, BOT], [0.95, BOT]], blocks: true, tableShadow: [0.9, 1.45],
         update: function (st, S) {
           var a = 0.005 * Math.sin(S.t * 0.37 + 2) + 0.0025 * Math.sin(S.t * 1.31);
-          st.sway = M.piv(1.1, by, a, 1);
+          st.sway = M.piv(px, BOT, a, 1);
           st.m = M.I();
         }
       });
@@ -428,7 +440,7 @@
           { sh: lc, kind: 'cello', t: LANT, xf: lantXf },
           { sh: lp, xf: lantXf }
         ],
-        stick: [0.0, 0.03],
+        sticks: [[0.0, 0.03]],
         update: function (st, S, dt) {
           if (!st.init) {
             st.init = 1; st.x = -0.86; st.mode = 'idle'; st.ph = 0; st.timer = 0; st.paused = false;
@@ -481,7 +493,7 @@
       obj({
         id: 'rabbit', z: Z.chr, margin: 0.02, bbx: [-0.06, -0.01, 0.07, 0.13],
         parts: [{ sh: sh }, { sh: ears, xf: function (st) { return M.piv(0.03, 0.07, st.ear, 1); } }],
-        stick: [-0.004, 0.02],
+        sticks: [[-0.004, 0.02]],
         update: function (st, S, dt) {
           var c = child.st;
           if (!st.init) { st.init = 1; st.x = -0.56; st.hop = -1; st.rest = 0; st.ear = 0; st.tilt = 0; }
@@ -541,7 +553,7 @@
           { sh: legH, xf: function (st) { return lg(-0.055, 0.12, 0, st); } },
           { sh: legF, xf: function (st) { return lg(0.052, 0.12, Math.PI, st); } }
         ],
-        stick: [0, 0.11],
+        sticks: [[0, 0.11]],
         update: function (st, S, dt) {
           if (!st.init) { st.init = 1; st.x = 0.86; st.face = -1; st.sx = -1; st.mode = 'idle'; st.timer = 0; st.ph = 0; st.walk = 0; st.graze = 0; st.look = 0; }
           var walking = false, grazeT = 0;
@@ -620,10 +632,10 @@
     });
 
     // ============ 星（金色セロハン、糸でくるくる回る）
-    [{ x: -0.62, y: 1.62, r: 0.042, d: 3.2, sp: 0.9, col: GOLD },
-     { x: 0.36, y: 2.06, r: 0.036, d: 4.0, sp: 1.15, col: GOLD },
-     { x: -0.08, y: 1.83, r: 0.03, d: 4.6, sp: 0.75, col: ROSE },
-     { x: 0.88, y: 1.5, r: 0.032, d: 5.2, sp: 1.3, col: GOLD }].forEach(function (s, i) {
+    [{ x: -0.3, y: 1.72, r: 0.058, d: 3.2, sp: 0.9, col: GOLD },
+     { x: 0.36, y: 2.05, r: 0.05, d: 4.0, sp: 1.15, col: GOLD },
+     { x: -0.02, y: 1.98, r: 0.042, d: 4.6, sp: 0.75, col: ROSE },
+     { x: 0.92, y: 1.44, r: 0.045, d: 5.2, sp: 1.3, col: GOLD }].forEach(function (s, i) {
       var out = new Shape(), inn = new Shape();
       out.poly(starPoly(0, 0, s.r, s.r * 0.48, 0));
       inn.poly(starPoly(0, 0, s.r * 0.66, s.r * 0.31, 0));
@@ -645,7 +657,7 @@
     // ============ 鳥（糸で吊るして横切る）
     [0, 1, 2].forEach(function (k) {
       obj({
-        id: 'bird' + k, z: Z.bird, margin: 0.01, bbx: [-0.065, -0.07, 0.06, 0.07],
+        id: 'bird' + k, z: Z.bird, margin: 0.01, bbx: [-0.07, -0.075, 0.065, 0.075],
         parts: [{ dyn: function (st) { return birdShape(st.flap); } }],
         thread: [0.0, 0.01],
         update: function (st, S) {
@@ -657,7 +669,7 @@
           var x = 1.7 - (3.5 * u) / 14 + [0, 0.13, 0.24][k];
           var y = [1.74, 1.82, 1.69][k] + 0.035 * Math.sin(u * 0.9 + k * 2);
           st.flap = Math.sin(S.t * 8.5 + k * 1.3);
-          st.m = M.trs(x, y + 0.006 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1, 1);
+          st.m = M.trs(x, y + 0.008 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1.45, 1.45);
         }
       });
     });

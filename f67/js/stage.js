@@ -253,33 +253,62 @@
       g.fillStyle = g.createPattern(noise, 'repeat');
       g.fillRect(0, 0, W, H);
       g.restore();
-      // タイバック（金の房ひも）
-      var tr = a0 * 0.035;
-      g.save();
-      g.translate(tie[0] - s * a0 * 0.08, tie[1]);
-      g.rotate(-0.25 * s);
-      var rg = g.createLinearGradient(0, -tr, 0, tr);
-      rg.addColorStop(0, 'rgb(150,110,40)'); rg.addColorStop(0.5, 'rgb(235,200,110)'); rg.addColorStop(1, 'rgb(120,80,30)');
-      g.fillStyle = rg;
+      // タイバック（金の房ひも）：幕を束ねる太い紐と房
+      var rp = [], tt;
+      for (tt = 0; tt <= 1.0001; tt += 0.05) {
+        var rx = F.lerp(1.6, 2.6, tt) * s, ry = 1.28 + 0.07 * Math.sin(Math.PI * tt * 0.8) - 0.02 * tt;
+        rp.push(P(rx, ry, 0.03));
+      }
+      var thick = a0 * 0.032;
+      for (var pass = 0; pass < 3; pass++) {
+        g.strokeStyle = ['rgb(95,62,20)', 'rgb(200,160,72)', 'rgba(255,235,170,0.8)'][pass];
+        g.lineWidth = thick * [1, 0.7, 0.22][pass];
+        g.lineCap = 'round';
+        g.beginPath();
+        for (tt = 0; tt < rp.length; tt++) {
+          var yy2 = rp[tt][1] - (pass === 2 ? thick * 0.15 : 0);
+          if (tt === 0) g.moveTo(rp[tt][0], yy2); else g.lineTo(rp[tt][0], yy2);
+        }
+        g.stroke();
+      }
+      // 撚りの斜線
+      g.strokeStyle = 'rgba(90,55,15,0.55)';
+      g.lineWidth = Math.max(0.8, thick * 0.12);
+      for (tt = 1; tt < rp.length; tt++) {
+        g.beginPath();
+        g.moveTo(rp[tt][0] - thick * 0.25, rp[tt][1] - thick * 0.35);
+        g.lineTo(rp[tt][0] + thick * 0.25, rp[tt][1] + thick * 0.35);
+        g.stroke();
+      }
+      var kn = rp[0];
+      g.fillStyle = 'rgb(185,145,60)';
+      g.beginPath(); g.arc(kn[0], kn[1], thick * 0.75, 0, Math.PI * 2); g.fill();
+      var tl = a0 * 0.16, tw2 = a0 * 0.045;
+      var tgr = g.createLinearGradient(kn[0] - tw2, 0, kn[0] + tw2, 0);
+      tgr.addColorStop(0, 'rgb(120,85,30)'); tgr.addColorStop(0.45, 'rgb(225,190,100)'); tgr.addColorStop(1, 'rgb(110,75,25)');
+      g.fillStyle = tgr;
       g.beginPath();
-      g.ellipse(0, 0, a0 * 0.2, tr * 0.55, 0, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-      var tas = P(1.66 * s, 1.24, 0.04);
-      g.fillStyle = 'rgb(200,160,70)';
-      g.beginPath();
-      g.moveTo(tas[0], tas[1]);
-      g.lineTo(tas[0] - a0 * 0.03, tas[1] + a0 * 0.12);
-      g.lineTo(tas[0] + a0 * 0.03, tas[1] + a0 * 0.12);
+      g.moveTo(kn[0] - tw2 * 0.3, kn[1]);
+      g.quadraticCurveTo(kn[0] - tw2 * 0.5, kn[1] + tl * 0.35, kn[0] - tw2, kn[1] + tl);
+      g.lineTo(kn[0] + tw2, kn[1] + tl);
+      g.quadraticCurveTo(kn[0] + tw2 * 0.5, kn[1] + tl * 0.35, kn[0] + tw2 * 0.3, kn[1]);
       g.closePath();
       g.fill();
+      g.strokeStyle = 'rgba(90,60,20,0.5)';
+      g.lineWidth = Math.max(0.6, a0 * 0.002);
+      for (var fr = -3; fr <= 3; fr++) {
+        g.beginPath();
+        g.moveTo(kn[0] + fr * tw2 * 0.22, kn[1] + tl * 0.45);
+        g.lineTo(kn[0] + fr * tw2 * 0.3, kn[1] + tl);
+        g.stroke();
+      }
     }
     curtain(-1);
     curtain(1);
 
     // ---- 上の飾り幕（スワッグ）
     (function () {
-      var z = 0.06, yTop = 3.8, nS = 5, x0 = -1.5, x1 = 1.5, sagY = 2.07, topY = 2.22;
+      var z = 0.06, yTop = 3.8, nS = 11, x0 = -3.3, x1 = 3.3, sagY = 2.07, topY = 2.22;
       g.beginPath();
       var p = P(-3, yTop, z); g.moveTo(p[0], p[1]);
       p = P(-3, sagY + 0.02, z); g.lineTo(p[0], p[1]);
@@ -353,7 +382,6 @@
       var pw = 0.135;
       for (var x = -4.05; x < 4.05; x += pw) {
         var tone = 0.88 + rnd() * 0.24;
-        polyW([x, TY, x + pw, TY, x + pw, TY, x, TY], 0);
         g.beginPath();
         var a = P(x, TY, zFar), b = P(x + pw, TY, zFar), c = P(x + pw, TY, zNear), d = P(x, TY, zNear);
         g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.lineTo(d[0], d[1]); g.closePath();
