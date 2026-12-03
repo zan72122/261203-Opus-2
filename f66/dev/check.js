@@ -19,7 +19,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'index.html');
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await page.goto(`${URL}?q=1&seed=${seed}`);
     await page.waitForFunction(() => window.__f66 && window.__f66.drops.length > 0);
-    await page.evaluate(() => { window.__f66.st.fade = 0; });
+    await page.evaluate(() => { window.__f66.paused = true; window.__f66.st.fade = 0; });
     return page;
   };
 

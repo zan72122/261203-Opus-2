@@ -609,7 +609,7 @@ let sparks = [];
 function makeDrop(u, v, a) {
   return {
     id: nextId++, u, v, vu: 0, vv: 0, z: 0, vz: 0, a, c: cOf(a), V: vOf(a),
-    m: new Float32Array(12), h: 0, hv: 0, nm: 0, dead: false, pk: pinK(a),
+    m: new Float32Array(12), h: 0, hv: 0, nm: 0, dead: false, pk: pinK(a), hold: 0,
     sx: 0, sy: 0, rx: 0, ry: 0, fx: 0, fy: 0, key: 0,
   };
 }
@@ -649,6 +649,12 @@ function scatterDrops() {
       }
       if (okk) { drops.push(makeDrop(u, v, r)); break; }
     }
+  }
+  // the last few raindrops are still falling as the scene opens
+  const cand = drops.filter((d) => d.a > 0.012 && d.a < 0.032);
+  for (let k = 0; k < 6 && cand.length; k++) {
+    const d = cand.splice((rand() * cand.length) | 0, 1)[0];
+    d.hold = 0.9 + k * 0.5 + rand() * 0.35; d.z = 2.0 + rand() * 0.4; d.vz = -2.2;
   }
 }
 
@@ -717,7 +723,7 @@ function tap(x, y) {
   for (const d of drops) {
     const dx = (X - d.sx) / (d.rx + 16 * SCALE), dy = (Y - d.sy) / (d.ry + 16 * SCALE);
     const q = dx * dx + dy * dy;
-    if (q < 1 && q - d.a * 4 < best) { best = q - d.a * 4; hit = d; }
+    if (d.hold <= 0 && q < 1 && q - d.a * 4 < best) { best = q - d.a * 4; hit = d; }
   }
   const [u, v] = toLeaf(x, y);
   if (hit) {
@@ -838,7 +844,10 @@ function stepDrop(d, dt, env) {
     d.vz += arel * dt; d.z += d.vz * dt;
     if (d.z <= 0) {
       d.z = 0;
-      if (d.vz < -0.45) { const imp = -d.vz; d.vz = imp * 0.36; excite(d, Math.PI / 2, Math.min(0.12, imp * 0.05)); }
+      if (d.vz < -0.45) {
+        const imp = -d.vz; d.vz = Math.min(1.1, imp * 0.36); excite(d, Math.PI / 2, Math.min(0.14, imp * 0.05));
+        if (imp > 1.2) sfx.plip(d.a * 1.6, 0.15);
+      }
       else d.vz = 0;
     }
     d.u += d.vu * dt; d.v += d.vv * dt;
@@ -882,9 +891,9 @@ function stepDrop(d, dt, env) {
 function doMerges() {
   const n = drops.length;
   for (let i = 0; i < n; i++) {
-    const A = drops[i]; if (A.dead) continue;
+    const A = drops[i]; if (A.dead || A.hold > 0) continue;
     for (let j = i + 1; j < n; j++) {
-      const B = drops[j]; if (B.dead) continue;
+      const B = drops[j]; if (B.dead || B.hold > 0) continue;
       const dx = A.u - B.u, rr = (A.a + B.a) * 0.94;
       if (dx > rr || dx < -rr) continue;
       const dy = A.v - B.v;
@@ -930,7 +939,7 @@ function step(dt) {
   } else if (st.phase === 'pearl') {
     env.bowl = 0.06;              // the pearl settles toward the heart of the leaf
   }
-  for (const d of drops) stepDrop(d, dt, env);
+  for (const d of drops) { if (d.hold > 0) d.hold -= dt; else stepDrop(d, dt, env); }
   doMerges();
 
   // phase logic
@@ -997,7 +1006,7 @@ function updateSparks(dt) {
         sparks.push({
           d, ox: onRim ? Math.cos(ang) * 0.86 : -0.38 + (rand() - 0.5) * 0.12,
           oy: onRim ? Math.sin(ang) * 0.86 : -0.5 + (rand() - 0.5) * 0.1,
-          t: 0, life: 0.9 + rand() * 0.5, s: 0.5 + rand() * 0.6, rot: rand() * 0.6,
+          t: 0, life: 0.9 + rand() * 0.5, s: 0.35 + rand() * 0.45, rot: rand() * 0.6,
         });
       }
     }
@@ -1067,6 +1076,7 @@ function render() {
   if (st.pearl > 0.02 && drops.length === 1) drawHalo(c, drops[0]);
   drops.sort((p, q) => p.key - q.key);
   if (!SKIP.has('drops')) for (const d of drops) {
+    if (d.hold > 0) continue;
     if (d.rx > 22 * SCALE) drawBigDrop(c, d);
     else drawSmallDrop(c, d);
   }
@@ -1111,6 +1121,7 @@ function drawShadows(c) {
   const sun = st.sun;
   c.globalAlpha = 0.75 + 0.25 * sun;
   for (const d of drops) {
+    if (d.hold > 0) continue;
     const lift = d.c + d.z;
     const off = lift * SHD[2] * 0.75;
     const u = d.u + SHD[0] * off, v = d.v + SHD[1] * off;
@@ -1124,7 +1135,7 @@ function drawShadows(c) {
   // caustics (light focused by each bead) - brighter when the sun is out
   c.globalCompositeOperation = 'lighter';
   for (const d of drops) {
-    if (d.a < 0.007) continue;
+    if (d.a < 0.007 || d.hold > 0) continue;
     const lift = d.c + d.z;
     const off = lift * SHD[2] * 1.05 + d.a * 0.15;
     const u = d.u + SHD[0] * off, v = d.v + SHD[1] * off;
@@ -1165,7 +1176,12 @@ function pickSprite(px) {
 function drawSmallDrop(c, d) {
   const m = d.m, A = Math.hypot(m[0], m[1]);
   const spr = pickSprite(d.rx * 2.2);
-  if (A < 0.006) {
+  if (d.z > 0.004 && d.vz < -0.6) {
+    // a falling drop is drawn a little stretched (motion)
+    const s = 1 + Math.min(0.55, -d.vz * 0.14), w = 1 / Math.sqrt(s);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(spr, d.sx - d.rx * w, d.sy - d.ry * s, d.rx * 2 * w, d.ry * 2 * s);
+  } else if (A < 0.006) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(spr, d.sx - d.rx, d.sy - d.ry, d.rx * 2, d.ry * 2);
   } else {
@@ -1359,7 +1375,7 @@ function drawDebug(c) {
 let last = 0, fps = 60, slowTime = 0, started = false;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (!started) return;
+  if (!started || TEST.paused) { last = 0; return; }
   let dt = last ? (now - last) / 1000 : 1 / 60;
   last = now;
   if (dt > 0.25) dt = 1 / 60;               // tab was hidden
@@ -1390,7 +1406,9 @@ window.addEventListener('resize', () => { if (started) { resize(); render(); } }
 window.addEventListener('orientationchange', () => setTimeout(() => { if (started) { resize(); render(); } }, 200));
 
 // test hooks (used by headless checks)
+const TEST = { paused: false };
 window.__f66 = {
+  set paused(v) { TEST.paused = !!v; },
   st, tilt, get drops() { return drops; }, seed: SEED,
   advance(sec, fn) { const n = Math.round(sec * 120); for (let i = 0; i < n; i++) { if (fn) fn(i / 120); step(1 / 120); } },
   render() { render(); },
