@@ -346,8 +346,9 @@
       if (spawnAcc > 1) spawnAcc = 0;
     }
     if (CL.pendingBurst) {
-      CL.pendingBurst = false;
-      for (let k = 0; k < 42; k++) {
+      const nb = [18, 42, 74][CL.pendingBurst - 1] || 42;
+      CL.pendingBurst = 0;
+      for (let k = 0; k < nb; k++) {
         const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * V.rEye;
         spawnAt(V, z, P, V.cx + Math.cos(a) * r, V.cy + Math.sin(a) * r, (r / (V.rEye * 1.25)) * 1.6, true);
       }
@@ -370,7 +371,7 @@
     }
     ctx.restore();
   };
-  CL.burst = function () { CL.pendingBurst = true; };
+  CL.burst = function (g) { CL.pendingBurst = (g === undefined ? 1 : g) + 1; };
 
   CL.drawIgnition = function (ctx, V, et, reveal) {
     if (et < 0.75 || reveal >= 1) return;
