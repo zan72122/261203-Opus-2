@@ -75,7 +75,10 @@
     const la = s.lac[k], lb = s.lac[k + 1];
     const cls = s.cls[k];
     if (la <= 0 || lb <= 0) return s.doodle ? -1 : cls;
-    const th = Math.min(2, Math.max(la, lb) - 1) | 0;
+    // 厚みは前後の点もならして見る（段差で数珠のように見えないように）
+    let L = Math.max(la, lb);
+    for (let j = Math.max(0, k - 2); j <= Math.min(s.n - 1, k + 3); j++) if (s.lac[j] > L) L = s.lac[j];
+    const th = Math.min(2, L - 1) | 0;
     const g = Math.min(s.gold[k], s.gold[k + 1]);
     if (g >= K.G_MIN) {
       const amt = g < K.G_THIN ? 0 : g < K.G_RICH ? 1 : 2;

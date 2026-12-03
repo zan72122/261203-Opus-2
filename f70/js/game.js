@@ -120,7 +120,7 @@
     G.bloom = 0; G.dim = 0; G.beamA = 0; G.bounceT = -9;
     G.zoom = G.zoomTo = 1;
     G.brush.vis = 0; G.brush.on = false;
-    G.tool = 'lac'; G.trayA = 0; G.st = null; G.suggest = 'lac';
+    G.tool = 'lac'; G.trayA = 0; G.st = null; G.suggest = 'lac'; G.touchedWork = false;
     G.beamCol = [255, 232, 192];
     G.log = [];
     if (!haze) { haze = F.mkCanvas(HZ, HZ); hazeG = haze.getContext('2d'); }
@@ -654,6 +654,8 @@
       x0: G.bc.x + a[0] * R0, y0: G.bc.y + a[1] * R0, x1: G.bc.x + b[0] * R0, y1: G.bc.y + b[1] * R0,
       on: false, x: G.brush.x, y: G.brush.y, P: { demo: true, speed: 1, still: 0, doodle: null },
       dur: tray ? 3.1 : 2.4,
+      // 一度でも自分で直し始めた子には、見せるだけ（結果は変えない）。長く触らないときだけ手伝う
+      ghost: G.touchedWork && G.t - G.lastInput < 12,
     };
   }
 
@@ -668,7 +670,7 @@
       x = F.lerp(d.sx, d.tx, e); y = F.lerp(d.sy, d.ty, e);
       d.handOnly = true;
     } else {
-      if (d.tray && !d.picked) { d.picked = true; selectTool(d.tool); d.sx = d.tx; d.sy = d.ty; }
+      if (d.tray && !d.picked) { d.picked = true; if (!d.ghost) selectTool(d.tool); d.sx = d.tx; d.sy = d.ty; }
       d.handOnly = false;
       const t = d.t - o;
       if (t < 0.6) {
@@ -685,7 +687,7 @@
     B.x = x; B.y = y;
     B.on = d.on;
     B.tool = d.handOnly ? G.tool : d.tool;
-    if (d.on) {
+    if (d.on && !d.ghost) {
       applyTool(d.tool, a, b, d.P, dt);
       if (d.tool !== 'hand' && d.tool !== 'lac' && d.tool !== 'cloth') emitDust(x, y, 3, powColor(d.tool));
     }
@@ -909,6 +911,7 @@
         const id = Tray.hit(e.clientX, e.clientY);
         if (id) { selectTool(id); P.tray = true; G.demo = null; break; }
         G.demo = null;
+        G.touchedWork = true;
         P.tool = G.tool;
         G.brush.x = w.x; G.brush.y = w.y;
         toolDown(G.tool, toBowl(w.x, w.y));
@@ -1306,7 +1309,7 @@
       }
       if (G.phase === 'work' && G.demo) {
         const d = G.demo;
-        const a = Math.min(1, d.t / 0.3) * Math.min(1, Math.max(0, (d.dur - d.t) / 0.4));
+        const a = Math.min(1, d.t / 0.3) * Math.min(1, Math.max(0, (d.dur - d.t) / 0.4)) * (d.ghost ? 0.6 : 1);
         const tapP = d.tray && d.t > 0.5 && d.t < 0.8 ? Math.sin(((d.t - 0.5) / 0.3) * Math.PI) : 0;
         Tray.drawHand(ctx, G.brush.x, G.brush.y, d.on ? 0.6 : tapP, a);
       }
@@ -1360,6 +1363,25 @@
         }
       }
       return out;
+    },
+    // ひびの線（画面座標、step 点おき）
+    crackPaths(step) {
+      return G.cracks.map((s) => {
+        const pts = [];
+        for (let k = 0; k < s.n; k += step || 4) pts.push(scr(G.bc.x + s.xy[2 * k] * G.R0, G.bc.y + s.xy[2 * k + 1] * G.R0));
+        return pts;
+      });
+    },
+    // ひびから離れた、釉薬だけの所（落書き用）
+    emptySpot() {
+      let best = null, bd = 0;
+      for (let i = 0; i < 400; i++) {
+        const a = (i * 2.399) % TAU, r = 0.35 + 0.45 * ((i * 0.618) % 1);
+        const x = Math.cos(a) * r, y = Math.sin(a) * r;
+        const n = Seam.nearest(x, y, 2, (s) => !s.doodle);
+        if (n && n.d > bd) { bd = n.d; best = [x, y]; }
+      }
+      return Object.assign(scr(G.bc.x + best[0] * G.R0, G.bc.y + best[1] * G.R0), { d: bd, rpx: G.R0 * G.zoom });
     },
     stats() { return Seam.stats(); },
     evaluate() { return Seam.evaluate(); },
