@@ -58,6 +58,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await stroke(pts, 4);
   });
   await measure('idle', async () => { await sleep(3000); });
+  // 紙の一連の流れ (フェーズごと)
+  await page.evaluate(() => window.__f55.resetStats());
+  { const sx = land ? cx - R * 1.2 - 40 : W * 0.36, sy = land ? cy + R * 0.12 : cy - R * 1.2 - 40; await page.mouse.click(Math.max(10, sx), Math.max(10, sy)); }
+  await sleep(16000);
+  const by = await page.evaluate(() => window.__f55.stats.by);
+  for (const [k, v] of Object.entries(by)) console.log('phase', k.padEnd(14), 'frames', String(v.n).padStart(4), 'avg', (v.sum / v.n).toFixed(2).padStart(6), 'max', v.max.toFixed(1));
   await page.screenshot({ path: path.resolve(process.env.SHOT || 'perf.png'), scale: 'css' });
   console.log('errors', errors.length ? errors : 'none');
   await browser.close();

@@ -52,6 +52,8 @@
   let inkC = null, ictx = null, filmC = null, IS = 512, washi = null, fibers = null, SW = 600, SH = 455, shadowSprite = null;
 
   function layout() {
+    // iOS Safari はキャンバスのメモリをすぐ返さないので、作り直す前に明示的に解放する
+    for (const c of [bgTub, bgWall, waterBase, waterOver, inkC, inkCache]) if (c) c.width = c.height = 0;
     const W = Math.max(300, window.innerWidth | 0), H = Math.max(300, window.innerHeight | 0);
     L.W = W; L.H = H;
     L.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -529,7 +531,29 @@
     renderInkInner();
     prof.ink += performance.now() - t0; prof.inkN++;
   }
+  // 紙を剥がしている間は模様が動かないので、描いた結果を写しておいて使い回す
+  let inkCache = null, inkFrozen = false;
+  function freezeInk() {
+    clearX = null; dirtyAll = true; renderInkInner();
+    if (!inkCache || inkCache.width !== IS) inkCache = mk(IS, IS);
+    const g = inkCache.getContext('2d'); g.clearRect(0, 0, IS, IS); g.drawImage(inkC, 0, 0);
+    inkFrozen = true; clearX = -L.pw / 2;
+  }
   function renderInkInner() {
+    if (inkFrozen && inkCache && inkCache.width === IS) {
+      inkDirty = false; dirtyAll = false;
+      const g = ictx, S = IS, k = S / (2 * EXT);
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S); g.drawImage(inkCache, 0, 0);
+      if (clearX !== null) {
+        g.setTransform(k, 0, 0, k, S / 2, S / 2);
+        g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,0.86)';
+        const x0 = -L.pw / 2 - 0.012;
+        g.fillRect(x0, -L.ph / 2 - 0.012, clearX - x0, L.ph + 0.024);
+        g.globalCompositeOperation = 'source-over'; g.setTransform(1, 0, 0, 1, 0, 0);
+      }
+      return;
+    }
+    inkFrozen = false;
     inkDirty = false;
     const g = ictx, S = IS, k = S / (2 * EXT);
     const part = !dirtyAll && dx1 > dx0 && (dx1 - dx0) * (dy1 - dy0) < 2.5;
@@ -657,7 +681,7 @@
   }
 
   function resetRound() {
-    polys = []; baseInk = null; drops.length = 0; glides.length = 0; clearX = null;
+    polys = []; baseInk = null; drops.length = 0; glides.length = 0; clearX = null; inkFrozen = false;
     markAll(); geomDirty = false; totalV = 0;
     roundStart = null; roundDrops = 0; demoCount = 0; hintT0 = null;
   }
@@ -736,6 +760,7 @@
     if (p.mode === 'pending') { p.x = nx; p.y = ny; }
   }
   function onUp(e) {
+    audioUnlock(); // iOS は指を離した時に音が解禁されることがある
     const p = ptrs.get(e.pointerId);
     if (!p) return;
     ptrs.delete(e.pointerId);
@@ -779,10 +804,12 @@
     P.ph = ph; P.t0 = now;
     if (ph === 'lay') {
       finishDrops();
-      P.sheet = makeSheet(polys, baseInk);
       sSwish(1.2);
+    } else if (ph === 'soak') {
+      // 紙が水面で静止している間に写し取りを作る (動きの少ない瞬間なので一瞬の負荷が目立たない)
+      P.sheet = makeSheet(polys, baseInk);
     } else if (ph === 'peel') {
-      clearX = -L.pw / 2; markAll();
+      clearX = -L.pw / 2; freezeInk(); markAll();
       sPeel();
     } else if (ph === 'carry') {
       if (hung.length >= L.slots.length) { const old = hung.shift(); leaving.push({ h: old, t0: now }); }
@@ -909,7 +936,7 @@
       const b = brushes[i], age = now - b.t0;
       if (b.ph === 'down' && age > 0.09) b.ph = 'touch';
       if (b.ph === 'touch' && age > 0.28 && !(b.drop && b.drop.held && drops.includes(b.drop))) { b.ph = 'back'; b.tb = now; }
-      if (b.ph === 'back' && now - b.tb > 0.34) brushes.splice(i, 1);
+      if (b.ph === 'back' && now - b.tb > 0.34) { brushes.splice(i, 1); dishFx.push({ i: b.dish, t0: now }); }
     }
     for (let i = ripples.length - 1; i >= 0; i--) if (now - ripples[i].t0 > ripples[i].life) ripples.splice(i, 1);
     for (let i = dishFx.length - 1; i >= 0; i--) if (now - dishFx[i].t0 > 0.6) dishFx.splice(i, 1);
@@ -932,7 +959,8 @@
       if (roundStart !== null) {
         const t = now - roundStart;
         if (hintT0 === null && (t > 16 || roundDrops >= 9)) hintT0 = now;
-        if (t > AUTO_PAPER && hasInk() && !NOAUTO) startPaper(true);
+        // 指が離れている時に紙が来る (触り続けていても 49 秒で来る → 60 秒以内に写し取りまで)
+        if (hasInk() && !NOAUTO && ((t > AUTO_PAPER && ptrs.size === 0) || t > AUTO_PAPER + 3)) startPaper(true);
       }
     }
     if (scene === 'wall' && now > wallAutoAt) goTub();
@@ -1066,12 +1094,18 @@
   function drawStackTop() {
     if (paper) return;
     let f = 0;
-    if (hintT0 !== null) { const c = (now - hintT0) % 2.6; f = c < 0.9 ? Math.sin(c / 0.9 * Math.PI) : 0; }
+    let slide = 0;
+    if (hintT0 !== null) {
+      // 一番上の紙が「使って」とたらいの方へ少しすべり出て戻る
+      const c = (now - hintT0) % 2.8;
+      f = c < 1.2 ? Math.sin(c / 1.2 * Math.PI) : 0; slide = f;
+    }
     if (now - nudgeT < 0.6) f = Math.max(f, Math.sin((now - nudgeT) / 0.6 * Math.PI) * 0.8);
     if (f <= 0.001) return;
     const s = L.stack, w = L.pw * L.R, h = L.ph * L.R;
+    const vx = L.cx - s.x, vy = L.cy - s.y, vl = Math.hypot(vx, vy) || 1, sd = slide * L.R * 0.16;
     ctx.save();
-    ctx.translate(s.x - f * 3, s.y - f * 7); ctx.rotate(s.rot + f * 0.03);
+    ctx.translate(s.x - f * 3 + vx / vl * sd, s.y - f * 7 + vy / vl * sd); ctx.rotate(s.rot + f * 0.03);
     ctx.shadowColor = `rgba(0,0,0,${0.25 + f * 0.25})`; ctx.shadowBlur = (6 + f * 14) * L.dpr;
     ctx.shadowOffsetX = (2 + f * 6) * L.dpr; ctx.shadowOffsetY = (3 + f * 9) * L.dpr;
     ctx.drawImage(washi, -w / 2, -h / 2, w, h);
@@ -1089,14 +1123,16 @@
     const S = (x, y, z) => { const lx = x * R, ly = y * R; return [ox + lx * cr - ly * sr + 0.3 * z * R, oy + lx * sr + ly * cr + 0.42 * z * R]; };
     // 影
     if (prof.elevated) {
-      const off = 10000;
-      ctx.save();
-      ctx.shadowColor = 'rgba(0,0,0,0.34)'; ctx.shadowBlur = R * 0.06 * L.dpr; ctx.shadowOffsetX = off * L.dpr;
-      ctx.beginPath();
-      pts.forEach((p, i) => { const q = S(p.x, -hh, p.z); i ? ctx.lineTo(q[0] - off, q[1]) : ctx.moveTo(q[0] - off, q[1]); });
-      for (let i = pts.length - 1; i >= 0; i--) { const q = S(pts[i].x, hh, pts[i].z); ctx.lineTo(q[0] - off, q[1]); }
-      ctx.closePath(); ctx.fillStyle = '#000'; ctx.fill();
-      ctx.restore();
+      // 予めぼかした影の板を、持ち上がった部分の影の範囲に引き伸ばして置く (毎フレームのぼかしを避ける)
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, zm = 0;
+      for (const p of pts) {
+        for (const yy of [-hh, hh]) { const q = S(p.x, yy, p.z); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+        zm = Math.max(zm, p.z);
+      }
+      const sp = shadowSprite, bx = (x1 - x0) / L.sw * sp.b, by = (y1 - y0) / L.sh * sp.b;
+      ctx.globalAlpha = clamp(0.5 + zm * 0.4, 0.5, 0.85);
+      ctx.drawImage(sp.c, x0 - bx, y0 - by, x1 - x0 + 2 * bx, y1 - y0 + 2 * by);
+      ctx.globalAlpha = 1;
     }
     // 水面に貼りついた部分 (濡れて透ける)
     if (prof.flat) {
@@ -1256,14 +1292,28 @@
   }
   function drawWallScene() {
     ctx.drawImage(bgWall, 0, 0, L.W, L.H);
+    // 窓の外の木の葉ごしの光がゆっくり揺れる
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 5; i++) {
+      const x = L.W * (0.12 + 0.19 * i) + Math.sin(now * 0.23 + i * 1.7) * L.W * 0.04;
+      const y = L.H * (0.55 + 0.25 * Math.sin(i * 2.1)) + Math.cos(now * 0.19 + i) * L.H * 0.03;
+      const r = L.H * (0.12 + 0.05 * Math.sin(i * 3.3));
+      const a = 0.035 + 0.02 * Math.sin(now * 0.5 + i * 2);
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(255,236,190,${a})`); gr.addColorStop(1, 'rgba(255,236,190,0)');
+      ctx.fillStyle = gr; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    ctx.restore();
     for (const l of leaving) drawHung(l.h, 1 - (now - l.t0) / 0.8);
     for (const h of hung) drawHung(h, 1);
     drawDrips();
   }
   function draw() {
     ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-    if (cam < 0.999) { ctx.save(); ctx.translate(0, cam * L.H); drawTubScene(); ctx.restore(); }
-    if (cam > 0.001) { ctx.save(); ctx.translate(0, (cam - 1) * L.H); drawWallScene(); ctx.restore(); }
+    // 画面の移動量はデバイスピクセルに揃える (背景の再サンプリングを避ける)
+    const off = Math.round(cam * L.H * L.dpr) / L.dpr;
+    if (cam < 0.999) { ctx.save(); ctx.translate(0, off); drawTubScene(); ctx.restore(); }
+    if (cam > 0.001) { ctx.save(); ctx.translate(0, off - L.H); drawWallScene(); ctx.restore(); }
     drawHeldPaper();
     if (DEBUG) drawDebug();
   }
@@ -1382,7 +1432,7 @@
   }
 
   // ---------------------------------------------------------------- main loop
-  const stats = { frames: 0, fps: 60, avg: 0, max: 0, hist: [], drawn: 0 };
+  const stats = { frames: 0, fps: 60, avg: 0, max: 0, hist: [], drawn: 0, by: {} };
   const prof = { ink: 0, inkN: 0, refine: 0, move: 0, upd: 0, draw: 0 };
   let fpsT = 0, fpsN = 0;
   function loop(ts) {
@@ -1398,12 +1448,16 @@
       brushes.length || ripples.length || dishFx.length || hintT0 !== null || now - nudgeT < 0.7;
     if (busy || now - lastInput < 1) lastActive = now;
     const idle = now - lastActive > 1.5;
-    if (idle && now - lastDraw < (scene === 'wall' ? 1 / 30 : 1 / 15)) return;
+    // 120Hz の画面でも描画は 60fps まで。操作がない時はさらに間引く
+    if (now - lastDraw < (idle ? (scene === 'wall' ? 1 / 30 : 1 / 15) : 1 / 66)) return;
     lastDraw = now;
     const td = performance.now();
     draw();
     prof.draw += performance.now() - td;
     const ms = performance.now() - t0;
+    const key = paper ? 'paper:' + paper.ph : 'scene:' + scene;
+    const bk = stats.by[key] || (stats.by[key] = { n: 0, sum: 0, max: 0 });
+    bk.n++; bk.sum += ms; bk.max = Math.max(bk.max, ms);
     stats.frames++; stats.drawn++;
     stats.avg = stats.avg * 0.95 + ms * 0.05;
     stats.hist.push(ms); if (stats.hist.length > 600) stats.hist.shift();
@@ -1423,6 +1477,6 @@
       roundStart, t: now, nextDish, drops: drops.length, hint: hintT0 !== null, baseInk: baseInk ? baseInk.i : null }),
     sheetURL: i => hung[i] && hung[i].sheet.c.toDataURL('image/png'),
     prof,
-    resetStats: () => { for (const k in prof) prof[k] = 0; stats.hist.length = 0; stats.avg = 0; stats.max = 0; stats.drawn = 0; },
+    resetStats: () => { for (const k in prof) prof[k] = 0; stats.by = {}; stats.hist.length = 0; stats.avg = 0; stats.max = 0; stats.drawn = 0; },
   };
 })();
