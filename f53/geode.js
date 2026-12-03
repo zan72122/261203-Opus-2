@@ -1092,7 +1092,7 @@
     x.strokeStyle = 'rgba(255,236,170,0.85)'; x.lineWidth = w * 0.6; x.stroke();
     if (glow > 0.01) {
       x.save(); x.globalCompositeOperation = 'lighter';
-      x.strokeStyle = 'rgba(255,200,90,' + (0.6 * glow).toFixed(3) + ')'; x.lineWidth = w * (3 + 6 * glow); x.stroke();
+      x.strokeStyle = 'rgba(255,200,90,' + (0.5 * Math.min(1, glow)).toFixed(3) + ')'; x.lineWidth = w * (2.5 + 3 * glow); x.stroke();
       x.restore();
     }
   }
@@ -1499,8 +1499,8 @@
     for (const s of g.spots) { const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = s; } }
     return best;
   }
-  const looseFrac = (g) => clamp((g.rollTurns - 1.5) / 5.5, 0, 1);
-  const rollStage = (g) => (g.rollTurns < 1.5 ? 0 : g.rollTurns < 4 ? 1 : g.rollTurns < 7 ? 2 : 3);
+  const looseFrac = (g) => clamp((g.rollTurns - 1.2) / 3.8, 0, 1);
+  const rollStage = (g) => (g.rollTurns < 1.2 ? 0 : g.rollTurns < 3 ? 1 : g.rollTurns < 5 ? 2 : 3);
 
   // =====================================================================
   //  loose crystals on the table
@@ -1622,7 +1622,7 @@
       // hitting the same spot again and again knocks a window into the shell
       const sp = nearestSpot(g, lx, ly, 0.17);
       if (sp && !sp.open && g.wins < 3) {
-        sp.e += D * 1.3; sp.n++; toDir = D * 0.35;
+        sp.e += D * 1.3; sp.n++; toDir = D * 0.1;
         sp.x = lerp(sp.x, lx, 0.25); sp.y = lerp(sp.y, ly, 0.25);
         if (sp.e >= 0.55) openWindow(g, sp);
       } else if (sp && sp.open) {
@@ -2799,7 +2799,7 @@
     ctx.scale(1, cf); ctx.translate(-L.ex * R, -L.y * R * SQ);
     ctx.clip(g.lidPaths.above);
     ctx.drawImage(g.ext, -st.c * k, -st.c * k, st.S * k, st.S * k);
-    if (cf < 0) { ctx.fillStyle = 'rgba(0,0,0,' + (0.38 * -cf).toFixed(3) + ')'; ctx.fillRect(-R * 2, -R * 2, R * 4, R * 4); }
+    if (cf < 0) { ctx.fillStyle = 'rgba(0,0,0,' + (0.38 * -cf).toFixed(3) + ')'; ctx.fill(g.outline); }
     ctx.restore();
     if (cf < 0.15) {
       const vis = sstep(0.15, -0.5, cf);
