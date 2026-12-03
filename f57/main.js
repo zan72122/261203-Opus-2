@@ -149,7 +149,7 @@
     }
     L.slot = slot;
     // 模様チップ
-    var chipR = clamp(L.m * 0.15, 20, 34), gap = chipR * 2.6;
+    var chipR = clamp(Math.min(L.m * 0.15, L.long * 0.06), 16, 34), gap = chipR * 2.6;
     L.chips = [];
     for (var i = 0; i < DESIGN_COUNT; i++) {
       var cp = slot(0, 0.5, 0.5);
