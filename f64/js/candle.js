@@ -39,7 +39,7 @@
   const HALF = n3(LIT[0] + VIEW[0], LIT[1] + VIEW[1], LIT[2] + VIEW[2]);
 
   // テクスチャと格子の分割
-  const TW = 40, TH = 96, K = 32, PAD = 2;
+  const TW = 64, TH = 144, K = 32, PAD = 2;
   const NS = 24, NT = 4; // 花びら（長さ方向×幅方向）
   const GNS = 8, GNT = 4; // 溝
   const CW = TW / NT, CH = TH / NS, GCH = TH / GNS;
@@ -547,7 +547,9 @@
   function drawBody(g, cd, v, bt) {
     const sc = v.sc, cx = v.cx, topY = v.topY, R = cd.Rvis;
     const path = bodyPath(cd, v);
-    const oc = cd.outer();
+    let oc = cd.outer();
+    // 溶けたばかりのロウは濃く透けて見え、冷えると白っぽく不透明になる
+    if (cd.wet > 0) oc = F.mix(oc, F.shade(oc, 0.74), cd.wet * 0.85);
     g.fillStyle = F.rgb(oc);
     g.fill(path);
     g.save();
@@ -587,14 +589,33 @@
     g.fillStyle = lg;
     const yTop = topY - sc * 0.05, yBot = topY + sc * (CE + 0.1);
     g.fillRect(cx - xr - 2, yTop, xr * 2 + 4, yBot - yTop);
-    // 肩の明るさ
+    // 天面（上から見える面）は明るく、手前のふちは楕円の弧
     const dome = domeH(cd);
+    const rimY = topY + sc * dome * CE * 0.85;
+    const rx = R * sc * 0.99, ry = R * sc * SE * 0.99;
+    const tg = g.createLinearGradient(0, topY - ry, 0, rimY + ry);
+    tg.addColorStop(0, 'rgba(255,255,255,0.2)');
+    tg.addColorStop(1, 'rgba(255,255,255,0.06)');
+    g.fillStyle = tg;
+    g.beginPath();
+    g.moveTo(cx - rx - 2, topY - sc * 0.06);
+    g.lineTo(cx + rx + 2, topY - sc * 0.06);
+    g.lineTo(cx + rx + 2, rimY);
+    g.ellipse(cx, rimY, rx + 2, ry, 0, 0, Math.PI, false);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.22)';
+    g.lineWidth = Math.max(1, sc * 0.004);
+    g.beginPath();
+    g.ellipse(cx, rimY, rx, ry, 0, Math.PI * 0.08, Math.PI * 0.92, false);
+    g.stroke();
     const hx = cx - R * sc * 0.28, hy = topY + sc * dome * 0.55;
-    const rg = g.createRadialGradient(hx, hy, 0, hx, hy, R * sc * 1.1);
-    rg.addColorStop(0, 'rgba(255,255,255,0.28)');
+    const hr = R * sc * 1.1;
+    const rg = g.createRadialGradient(hx, hy, 0, hx, hy, hr);
+    rg.addColorStop(0, 'rgba(255,255,255,0.22)');
     rg.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = rg;
-    g.fillRect(cx - xr, topY - sc * 0.05, xr * 2, sc * (dome * 2 + 0.05));
+    g.fillRect(hx - hr, hy - hr, hr * 2, hr * 2);
     // 足元の暗がり
     const ag = g.createLinearGradient(0, topY + sc * CE * 0.8, 0, topY + sc * (CE + R * SE));
     ag.addColorStop(0, 'rgba(0,0,0,0)');
