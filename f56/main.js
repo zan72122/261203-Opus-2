@@ -209,7 +209,7 @@
   const DRIFT = 0.26;                  // 節線に向かう流れの強さ
   const RATE = 55;                     // 跳ねる頻度
   const EDGE_W = 0.085;                // 「板の端」とみなす幅
-  const BR = 0.048;                    // 掃く指（はけ）の半径
+  const BR = 0.058;                    // 掃く指（はけ）の半径
 
   // 瓶（スタックで出し入れ）
   const jarStk = [new Int32Array(NS), new Int32Array(NF)], jarTop = [0, 0];
@@ -340,10 +340,10 @@
     boltLv: 0, boltTurns: 0, boltRot: 0.21, boltRotTo: 0.21, boltLift: 0, nutWob: 0,
     tiltX: 0, tiltY: 1, tiltA: 0,
     damp: false, warpHold: false, warpA: 0, warpA0: 0, warpRelT: -10, warpStart: -10, warpRec: false,
-    tremble: 0, crisp: 0,
+    tremble: 0, crisp: 0, drive: 0, dirty: true, loudPeak: 0,
     evalPending: false, settleT: 0, evalNext: 0, evalMass: 0.92, lastGrade: '', lastGradeT: -10,
     plateSand: START_ON, plateFluff: 0, tableCnt: 0, mass: START_ON / IDEAL, massK: 1, fatP: 0,
-    drawLen: 0, cleanArmed: true, sweepV: 0, sweepAcc: 0,
+    drawLen: 0, cleanArmed: true, blanket: 0, sweepV: 0, sweepAcc: 0,
     glowGold: 0, glowMeh: 0, glowBlue: 0, glowSand: 0, shine: -10,
     finaleT: -1, finaleStep: -1, finaleQueued: -1,
     pouring: 0,
@@ -1090,7 +1090,7 @@
 
   function startSing(dur) {
     const T = S.T;
-    if (S.Esing < 0.22) { S.settleT = T; S.evalPending = true; }
+    if (S.Esing < 0.22 && S.dirty) { S.settleT = T; S.evalPending = true; }
     if (S.drawLen > 1.1) { found('draw'); S.drawLen = 0; }
     S.singTarget = 1; S.singUntil = Math.max(S.singUntil, T + (dur || 7));
   }
@@ -1104,6 +1104,9 @@
     S.charge += clamp(gapT / 0.5, 0.25, 1);
     S.lastTap = T; S.lastTouch = T;
     S.Etap = Math.min(0.42, S.Etap + 0.24);
+    S.drive = Math.min(1.1, S.drive + 0.32);
+    // 埋もれるほど砂が多いと、叩くたびに砂山がくずれて線がぼやける
+    if (S.mass > 1.45 && S.turned) blurSand(0.02);
     // 音の大きさ: 間隔が短いほど大きくなる（たまると砂が跳ね散る）
     S.loud += gapT < 0.2 ? 0.45 : gapT < 0.35 ? 0.32 : gapT < 0.6 ? 0.2 : 0.1;
     if (!S.turned) S.loud = Math.min(S.loud, 0.85);
@@ -1136,8 +1139,8 @@
       S.Esing *= 0.45;
       S.chaos = 1;   // 共鳴が移り変わる間、砂は激しく跳ねて板じゅうに広がる
       singGlide(fd);
-      S.settleT = T; S.evalPending = true;
-    } else if (S.Esing < 0.22) { S.settleT = T; S.evalPending = true; }
+      S.settleT = T; S.evalPending = true; S.dirty = true;
+    } else if (S.Esing < 0.22 && S.dirty) { S.settleT = T; S.evalPending = true; }
     if (S.drawLen > 1.1) { found('draw'); S.drawLen = 0; }
     S.singTarget = 1; S.singUntil = Math.max(S.singUntil, T + 7);
   }
@@ -1153,7 +1156,8 @@
     for (const [id, q] of pointers) if (id !== pid && q.mode === 'bar' && q.bar !== i) { other = q.bar; break; }
     if (other < 0 && S.lastBarI >= 0 && S.lastBarI !== i && T - S.lastBarT < 0.16) other = S.lastBarI;
     barSound(MODES[i].f * 2, 1, other >= 0);
-    if (T - S.lastBarT < 0.25) S.loud += 0.12;
+    if (T - S.lastBarT < 0.25) S.loud += 0.3;
+    S.drive = Math.min(1.1, S.drive + 0.45);
     if (other >= 0) {
       selectField(mixField(i, other));
       S.cur = i; S.cur2 = other; barGlow[other] = 1;
@@ -1218,7 +1222,7 @@
       S.boltTurns++; S.boltRotTo += TAU / 6; S.nutWob = 0.5;
       SFX.squeak(S.boltTurns);
       if (S.boltTurns >= 3) {
-        S.boltLv = 0; S.splats = 0; S.boltTurns = 0;
+        S.boltLv = 0; S.splats = 0; S.boltTurns = 0; S.dirty = true;
         SFX.tight();
         for (let k = 0; k < 14; k++) { const a = k / 14 * TAU; sparkles.push({ x: 0.5 + Math.cos(a) * RB * 2.2, y: 0.5 + Math.sin(a) * RB * 2.2, t: T + k * 0.02, life: 0.7, s: 1.2 }); }
       }
@@ -1271,21 +1275,22 @@
     const T = S.T;
     S.splashT = T; S.splats++;
     S.spillUntil = T + 1.8;
-    S.loud = 0.25; S.Esing *= 0.3; S.singTarget = 0; S.singUntil = T; S.chaos = 0; S.Etap = 0;
+    S.loud = 0.25; S.Esing = 0; S.singTarget = 0; S.singUntil = T; S.chaos = 0; S.Etap = 0; S.drive = 0;
     S.evalPending = false; S.crisp = 0;
+    waves.length = 0;
     for (let i = 0; i < N; i++) {
       if (gst[i] !== 0 || gz[i] > 0) continue;
       const fl = gtype[i] === 1;
-      if (rnd() > (fl ? 0.95 : 0.82)) continue;
+      if (rnd() > (fl ? 0.97 : 0.9)) continue;
       const dx = gx[i] - 0.5, dy = gy[i] - 0.5, r = Math.hypot(dx, dy) + 1e-4;
-      const ang = rnd() * TAU, sp = (0.08 + 0.3 * rnd()) * (fl ? 1.4 : 1);
-      gvx[i] = Math.cos(ang) * sp + dx / r * 0.11;
-      gvy[i] = Math.sin(ang) * sp + dy / r * 0.11;
-      gvz[i] = HOPV * (1.7 + 1.6 * rnd()) * (fl ? 0.7 : 1);
+      const ang = rnd() * TAU, sp = (0.12 + 0.42 * rnd()) * (fl ? 1.3 : 1);
+      gvx[i] = Math.cos(ang) * sp + dx / r * 0.12;
+      gvy[i] = Math.sin(ang) * sp + dy / r * 0.12;
+      gvz[i] = HOPV * (2.0 + 2.0 * rnd()) * (fl ? 0.7 : 1);
       lift(i);
     }
     SFX.splash();
-    S.glowBlue = 1;
+    S.glowBlue = 1; S.dirty = true;
     found('splash');
     if (S.splats >= 2 && S.boltLv === 0) loosenBolt(1);
     else if (S.splats >= 3 && S.boltLv === 1) loosenBolt(2);
@@ -1325,7 +1330,7 @@
   function endWarp() {
     for (const q of pointers.values()) if (q.mode === 'warp') return;
     S.warpHold = false; S.warpRelT = S.T; S.warpA0 = S.warpA;
-    S.settleT = S.T + 1.2; S.evalPending = true;
+    S.settleT = S.T + 1.2; S.evalPending = true; S.dirty = true;
   }
   function updateWarp(dt) {
     const T = S.T;
@@ -1408,7 +1413,7 @@
       moved++;
     }
     if (x1 > 0 && x1 < 1 && y1 > 0 && y1 < 1) plateLen = len;
-    if (moved > 30) S.drawLen += plateLen;
+    if (moved > 30 && S.Esing < 0.2) S.drawLen += plateLen;
     S.sweepAcc += len;
     if (moved || collected) { sandDirty = true; }
     if (collected) {
@@ -1420,6 +1425,7 @@
         flyers.push({ kind: 'dust', x0: cx1 + (rnd() - 0.5) * 30, y0: cy1 + (rnd() - 0.5) * 30, x1: j.x, y1: j.y - j.h * 0.4, t0: S.T, dur: 0.5 + rnd() * 0.3 });
       }
     }
+    if (moved > 30) S.dirty = true;
     if (moved > 0 && S.Esing > 0.3) { S.settleT = S.T; S.evalPending = true; }
   }
 
@@ -1446,7 +1452,7 @@
       gvx[i] = (rnd() - 0.5) * 0.02; gvy[i] = (rnd() - 0.5) * 0.02;
       made++;
     }
-    if (made) sandDirty = true;
+    if (made) { sandDirty = true; S.dirty = true; }
     return made;
   }
   function sprinkle(k) {
@@ -1491,7 +1497,7 @@
               j.acc += rate * dt;
               const n = Math.floor(j.acc); j.acc -= n;
               if (n > 0) {
-                const made = pourGrains(j.type, nx, ny, n, 0.016, 0.02);
+                const made = pourGrains(j.type, nx, ny, n, 0.028, 0.02);
                 if (made && S.Esing > 0.3) { S.settleT = T; S.evalPending = true; }
               }
               j.pour = true; S.pouring = 1;
@@ -1611,6 +1617,7 @@
     S.riseTau = 1.5; // 最初の共鳴はゆっくり立ち上がる（砂が集まっていく様子が見える）
     S.revealT = S.T + 4;
     S.settleT = S.T + 1.5; S.evalPending = true;
+    S.drive = Math.max(S.drive, 0.8);
     if (S.drawLen > 1.1) { found('draw'); S.drawLen = 0; }
     singGlide(S.fc);
   }
@@ -1635,11 +1642,15 @@
         S.singTarget = 1; S.singUntil = Math.max(S.singUntil, T + 2.5);
         barGlow[h.i] = Math.max(barGlow[h.i], 0.75);
         S.crisp = Math.max(S.crisp, 0.7);
+        S.drive = Math.max(S.drive, 1);
         if (held > 3) S.loud = Math.max(S.loud, (held - 3) * 0.42);
       }
     }
     if (S.turned && S.loud >= 1.55 && T - S.splashT > 2.5 && S.finaleT < 0) splatter();
-    S.singLvl = 0.95 + 0.6 * smooth(0.45, 1.5, S.loud);
+    if (T - S.settleT < 0.05) S.loudPeak = S.loud; else if (S.loud > S.loudPeak) S.loudPeak = S.loud;
+    // 共鳴の強さ: 1回だけなら弱く（線が太くぼやける）、何回か叩くと強く、大きすぎると暴れる
+    S.drive *= Math.exp(-dt / 3.2);
+    S.singLvl = 0.5 + 0.45 * Math.min(1, S.drive) + 0.6 * smooth(0.45, 1.5, S.loud);
 
     if (S.turned && T > S.singUntil) S.singTarget = 0;
     const tgt = S.damp ? 0 : S.singTarget * S.singLvl;
@@ -1664,6 +1675,7 @@
     const tiltTo = S.boltLv === 0 ? 0 : S.boltLv === 1 ? 1 : 2.2;
     S.tiltA += (tiltTo - S.tiltA) * (1 - Math.exp(-dt / 0.4));
     if (S.tiltA < 0.002) S.tiltA = 0;
+    if (S.tiltA > 0.3 && S.Esing > 0.2) S.dirty = true;
     S.nutWob *= Math.exp(-dt / 0.4);
     if (NUT.state === 'fly' && T - NUT.t0 >= NUT.dur) { NUT.state = 'table'; NUT.x = NUT.tx; NUT.y = NUT.ty; }
     if (NUT.state === 'back' && T - NUT.t0 >= NUT.dur) { NUT.state = 'on'; S.boltLv = 1; S.boltTurns = 0; S.nutWob = 1; }
@@ -1706,7 +1718,7 @@
       x = clamp(x, 0.002, 0.998); y = clamp(y, 0.002, 0.998);
     }
     // 線の近くに落ちた粒は勢いで線の中心へ転がり込む（線が二重にならない）
-    if (gtype[i] === 0 && FLD.E > THR && FLD.Fc) {
+    if (gtype[i] === 0 && FLD.E > THR && FLD.Fc && S.T > S.spillUntil) {
       sampField(x, y);
       const g2 = SX * SX + SY * SY;
       if (g2 > 1) {
@@ -1748,8 +1760,8 @@
     const chV = ch * 0.32;
     const launchK = RATE * dt;
     const g = GZ * dt, gF = GZ * 0.42 * dt, dragF = Math.exp(-dt * 2.5);
-    const tA = S.tiltA, tvx = S.tiltX * tA * 0.05, tvy = S.tiltY * tA * 0.05;
-    const tax = S.tiltX * tA * 0.3 * dt, tay = S.tiltY * tA * 0.3 * dt;
+    const tA = S.tiltA, tvx = S.tiltX * tA * 0.085, tvy = S.tiltY * tA * 0.085;
+    const tax = S.tiltX * tA * 0.5 * dt, tay = S.tiltY * tA * 0.5 * dt;
     const warp = WP.on;
     let air = 0, moved = false;
 
@@ -1847,6 +1859,17 @@
   }
 
   // 数の集計（砂の量・こぼれた量・片付いたか）
+  // 砂が多すぎる時、叩くと砂山がくずれて広がる
+  function blurSand(r) {
+    for (let i = 0; i < N; i++) {
+      if (gst[i] !== 0 || gz[i] > 0 || gtype[i]) continue;
+      const c = gcell[i]; if (c >= 0) { if (occ[c] > 0) occ[c]--; gcell[i] = -1; }
+      gx[i] = clamp(gx[i] + (rnd() - 0.5) * 2 * r, 0.003, 0.997); gy[i] = clamp(gy[i] + (rnd() - 0.5) * 2 * r, 0.003, 0.997);
+      place(i);
+    }
+    sandDirty = true; S.dirty = true;
+  }
+
   function census() {
     let ps = 0, pf = 0, tb = 0;
     for (let i = 0; i < N; i++) {
@@ -1856,10 +1879,12 @@
     }
     S.plateSand = ps; S.plateFluff = pf; S.tableCnt = tb;
     S.mass = (ps + pf * 0.35) / IDEAL;
-    S.massK = S.mass > 1.2 ? 1 / (1 + 3 * (S.mass - 1.2)) : 1;
+    S.massK = S.mass > 1.2 ? 1 / (1 + 7 * (S.mass - 1.2)) : 1;
     const fp = smooth(1.15, 1.85, S.mass);
     if (Math.abs(fp - S.fatP) > 0.01) { S.fatP = fp; sandDirty = true; }
-    if (S.evalPending === false && Math.abs(S.mass - S.evalMass) > 0.15 && S.Esing > 0.3) { S.settleT = S.T; S.evalPending = true; }
+    const bl = smooth(1.22, 1.7, S.mass);
+    if (Math.abs(bl - S.blanket) > 0.01) { S.blanket = bl; sandDirty = true; }
+    if (S.evalPending === false && Math.abs(S.mass - S.evalMass) > 0.15 && S.Esing > 0.3) { S.settleT = S.T; S.evalPending = true; S.dirty = true; }
     // ぜんぶ片付けた → 板がぴかぴかに光る（おしまいの一つ）
     if (S.turned && S.cleanArmed && ps + pf < IDEAL * 0.012 && tb < IDEAL * 0.01) {
       S.cleanArmed = false; S.shine = S.T;
@@ -1869,18 +1894,26 @@
   }
 
   // ---------- できばえ（大成功／ふつう／いまいち）と特別な結果 ----------
-  function measure() {
+  function measure(th) {
+    th = th || NODE_T;
     let n = 0, on = 0, nf = 0, fon = 0;
     const stp = Math.max(1, Math.floor(N / 7000));
     for (let i = (rnd() * stp) | 0; i < N; i += stp) {
       if (gst[i] !== 0 || gz[i] > 0) continue;
       sampField(gx[i], gy[i]);
       const af = Math.abs(SF);
-      if (gtype[i]) { nf++; if (af > 0.5) fon++; } else { n++; if (af < NODE_T) on++; }
+      if (gtype[i]) { nf++; if (af > 0.5) fon++; } else { n++; if (af < th) on++; }
     }
-    const a0 = S.fc.a0;
+    const a0 = th === NODE_T ? S.fc.a0 : areaFrac(S.fc, th);
     const lf = n ? on / n : 0;
     return { lf, lift: (lf - a0) / (1 - a0), n, nf, ff: nf ? fon / nf : 0 };
+  }
+  function areaFrac(fd, th) {
+    const key = 'a' + th;
+    if (fd[key] != null) return fd[key];
+    let low = 0, tot = 0;
+    for (let j = 1; j < G; j += 2) for (let i = 1; i < G; i += 2) { tot++; if (Math.abs(fd.F[j * G1 + i]) < th) low++; }
+    return (fd[key] = low / tot);
   }
   function evaluateTick() {
     const T = S.T;
@@ -1891,10 +1924,10 @@
     if (S.warpHold || Math.abs(S.warpA) > 0.15) return;
     evaluate();
   }
-  const G_GREAT = 0.8, G_GOOD = 0.6;
+  const G_GREAT = 0.9, G_GOOD = 0.75;
   function evaluate() {
     const T = S.T;
-    S.evalPending = false; S.evalMass = S.mass;
+    S.evalPending = false; S.evalMass = S.mass; S.dirty = false;
     if (S.mass > 1.45) {
       // 砂が多すぎて模様が見えない（失敗）
       S.glowSand = 1; SFX.buried(); found('buried');
@@ -1902,9 +1935,13 @@
       return;
     }
     const m = measure();
-    let score = m.lift + 0.06 * S.crisp - 0.25 * smooth(0.7, 1.3, S.loud);
-    if (S.mass < 0.4) score -= 0.05 + 0.3 * (1 - S.mass / 0.4); // 砂が少なすぎると線がうすい
-    if (S.boltLv > 0) score = Math.min(score, 0.55);           // 傾いた板ではきれいにならない
+    if (window.__f56dbg) window.__f56dbg.push({ T, fc: S.fc.key, mass: S.mass, loud: S.loudPeak, crisp: S.crisp, drive: S.drive, Es: S.Esing, m05: measure(0.05).lift, m08: measure(0.08).lift, m12: m.lift });
+    const m8 = measure(0.08);
+    // 線の細さ（くっきり具合）＋リズムよく鳴らせたか − うるさすぎた − 砂の量の過不足
+    let score = m8.lift + 0.08 * S.crisp - 0.3 * smooth(0.6, 1.4, S.loudPeak);
+    if (S.mass < 0.6) score -= 0.08 + 0.5 * (0.6 - S.mass) / 0.6;   // 砂が少なすぎると線がうすい
+    if (S.mass > 1.2) score -= 0.4 * (S.mass - 1.2);                 // 多めだと線が太い
+    if (S.boltLv > 0) score = Math.min(score, 0.6);                   // 傾いた板ではきれいにならない
     const grade = m.n < 30 ? 'meh' : score >= G_GREAT ? 'great' : score >= G_GOOD ? 'good' : 'meh';
     S.lastGrade = grade; S.lastGradeT = T; S.lastScore = score; S.lastLift = m.lift;
     if (S.fc.kind === 'mix') found('mix');
@@ -2060,6 +2097,45 @@
       }
     }
     sandX.putImageData(sandImg, 0, 0);
+    if (S.blanket > 0.01) drawBlanket();
+  }
+
+  // 厚く積もった砂の層（板座標 32×32 の粗い密度を、ぼかして砂色でかぶせる＝模様が見えにくくなる）
+  const BLG = 32, blDen = new Float32Array(BLG * BLG), blTmp = new Float32Array(BLG * BLG);
+  let blC = null, blX = null, blImg = null;
+  function drawBlanket() {
+    if (!blC) { blC = document.createElement('canvas'); blC.width = blC.height = BLG; blX = blC.getContext('2d'); blImg = blX.createImageData(BLG, BLG); }
+    blDen.fill(0);
+    for (let i = 0; i < N; i++) {
+      if (gst[i] !== 0 || gtype[i]) continue;
+      const cx = (gx[i] * BLG) | 0, cy = (gy[i] * BLG) | 0;
+      if (cx < 0 || cy < 0 || cx >= BLG || cy >= BLG) continue;
+      blDen[cy * BLG + cx]++;
+    }
+    // 2回ぼかす（格子が見えないように）
+    for (let pass = 0; pass < 2; pass++) {
+      for (let y = 0; y < BLG; y++) for (let x = 0; x < BLG; x++) {
+        let sum = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= BLG || yy >= BLG) continue;
+          sum += blDen[yy * BLG + xx]; n++;
+        }
+        blTmp[y * BLG + x] = sum / n;
+      }
+      blDen.set(blTmp);
+    }
+    const norm = 1 / (IDEAL / (BLG * BLG)), d = blImg.data, a0 = S.blanket;
+    for (let k = 0; k < BLG * BLG; k++) {
+      const v = smooth(0.3, 1.6, blDen[k] * norm);
+      const a = a0 * (0.3 + 0.55 * v);
+      d[k * 4] = 214 + (k * 7 % 13); d[k * 4 + 1] = 205 + (k * 5 % 11); d[k * 4 + 2] = 188 + (k * 3 % 9); d[k * 4 + 3] = (a * 255) | 0;
+    }
+    blX.putImageData(blImg, 0, 0);
+    sandX.save();
+    sandX.imageSmoothingEnabled = true;
+    sandX.drawImage(blC, OX, OY, LP, LP);
+    sandX.restore();
   }
 
   function easeOut(t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
@@ -2105,7 +2181,7 @@
       const a = Math.min(1.4, S.tiltA);
       const cx = P.x + s / 2, cy = P.y + s / 2;
       const g = ui.createLinearGradient(cx - S.tiltX * s / 2, cy - S.tiltY * s / 2, cx + S.tiltX * s / 2, cy + S.tiltY * s / 2);
-      g.addColorStop(0, `rgba(255,240,220,${0.06 * a})`); g.addColorStop(0.5, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${0.26 * a})`);
+      g.addColorStop(0, `rgba(255,240,220,${0.09 * a})`); g.addColorStop(0.45, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${0.42 * a})`);
       ui.fillStyle = g; ui.fillRect(P.x, P.y, s, s);
       // 浮いた側の縁が光る
       ui.save();
@@ -2589,7 +2665,7 @@
       return (performance.now() - t0) / frames;
     },
     benchUI(frames) { const t0 = performance.now(); for (let k = 0; k < frames; k++) renderUI(); return (performance.now() - t0) / frames; },
-    measure() { return measure(); },
+    measure(th) { return measure(th); },
     audioProbe() {
       if (!A.ok) return null;
       if (!A.an) { A.an = A.ctx.createAnalyser(); A.an.fftSize = 2048; A.bus.connect(A.an); }
