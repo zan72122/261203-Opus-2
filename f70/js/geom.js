@@ -180,7 +180,7 @@
 
     // 縁の欠け（金で埋める）
     const j = Math.floor(rand() * n);
-    const th = ang[j] + rr(-0.035, 0.035), wa = rr(0.085, 0.11), dep = rr(0.06, 0.085);
+    const th = ang[j] + rr(-0.035, 0.035), wa = rr(0.11, 0.14), dep = rr(0.075, 0.1);
     const inner = [];
     const NI = 12;
     for (let m = 0; m <= NI; m++) {

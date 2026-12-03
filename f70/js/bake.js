@@ -16,8 +16,8 @@
   // 釉薬の色（厚い所 deep / 中間 mid / 薄い所 thin / 口縁 rim / 鉄点 speck）
   F.PALETTES = [
     { // 瑠璃釉
-      deep: [14, 34, 72], mid: [30, 76, 122], thin: [92, 146, 158], rim: [128, 82, 52], speck: [22, 16, 12],
-      streak: 0.16, speckAmt: 0.7, rimAmt: 0.85, gloss: 1.0,
+      deep: [20, 46, 94], mid: [36, 86, 134], thin: [96, 150, 162], rim: [128, 82, 52], speck: [22, 16, 12],
+      streak: 0.05, speckAmt: 0.7, rimAmt: 0.85, gloss: 1.0,
     },
     { // 志野（白）
       deep: [236, 229, 216], mid: [228, 214, 194], thin: [214, 150, 104], rim: [194, 108, 64], speck: [96, 60, 42],
@@ -93,8 +93,11 @@
   })();
 
   F.bakeBowl = function (S, pal, seed, geo) {
+    // 2枚つくる: canvas = 器として組まれた状態（口縁の影あり）/ flat = 机に転がったかけら用（口縁の影なし）
     const cv = mk(S, S), g = cv.getContext('2d');
+    const cvF = mk(S, S), gF = cvF.getContext('2d');
     const img = g.createImageData(S, S), d = img.data;
+    const imgF = gF.createImageData(S, S), dF = imgF.data;
     const N = F.makeNoise(F.mulberry(seed * 13 + 5));
     const c = S / 2, Rp = S / 2 - 3, inv = 1 / Rp;
     const rb = 0.4, rl = 0.925, Hw = 0.78, pw = 1.85, lipH = 0.035;
@@ -121,7 +124,7 @@
         const i4 = (y * S + x) * 4;
         const u = (x + 0.5 - c) * inv;
         const r2 = u * u + v * v;
-        if (r2 > lim2) { d[i4 + 3] = 0; continue; }
+        if (r2 > lim2) { d[i4 + 3] = 0; dF[i4 + 3] = 0; continue; }
         const r = Math.sqrt(r2) + 1e-7;
         const dx = u / r, dy = v / r;
 
@@ -146,7 +149,10 @@
           h = Hw + lipH * q;
           dh = (-lipH * s) / (q * rw);
         }
-        let nx = -dh * dx, ny = -dh * dy, nz = 1;
+        // 釉面のわずかな波打ち（映り込みを歪ませる）
+        const wx = N.n2(u * 7 + 21.7, v * 7 + 3.1) - 0.5;
+        const wy = N.n2(u * 7 + 8.9, v * 7 + 17.3) - 0.5;
+        let nx = -dh * dx + wx * 0.16, ny = -dh * dy + wy * 0.16, nz = 1;
         const nl = 1 / Math.sqrt(nx * nx + ny * ny + 1);
         nx *= nl; ny *= nl; nz *= nl;
 
@@ -156,7 +162,7 @@
           const b = u * Lhx + v * Lhy;
           const disc = b * b - (r2 - rl * rl);
           const dist = -b + Math.sqrt(disc > 0 ? disc : 0);
-          sh = sm(Htop - 0.12, Htop + 0.05, h + dist * tanE);
+          sh = sm(Htop - 0.14, Htop + 0.06, h + dist * tanE);
         }
 
         // 釉の厚み（見込みに溜まり、口縁で薄く、垂れ筋が走る）
@@ -181,7 +187,7 @@
           cr = mr + (dr - mr) * k; cg = mg + (dg - mg) * k; cb = mb + (db - mb) * k;
         }
         // 禾目のような細い筋
-        const sv = sm(0.48, 0.9, st * 0.65 + st2 * 0.35) * pal.streak * (r > rb ? 1 : 0.35);
+        const sv = sm(0.5, 0.92, st * 0.6 + st2 * 0.4) * pal.streak * (r > rb ? 1 : 0.35);
         cr += (tr - cr) * sv; cg += (tg - cg) * sv; cb += (tb - cb) * sv;
         // 口縁の土見せ（釉が切れて褐色に）
         const rimK = sm(0.95, 0.995, r + (N.n2(dx * 24 + 1, dy * 24 + 2) - 0.5) * 0.035) * pal.rimAmt;
@@ -195,79 +201,94 @@
 
         // 陰影
         const hh = h > 0 ? h / Htop : 0;
-        const ao = 0.5 + 0.5 * Math.sqrt(hh);
-        const ndl = nx * Lx + ny * Ly + nz * Lz;
-        const lit = 0.24 * ao + 0.95 * (ndl > 0 ? ndl : 0) * sh * (0.7 + 0.3 * ao);
+        const ao = 0.55 + 0.45 * Math.sqrt(hh);
+        let ndl = nx * Lx + ny * Ly + nz * Lz;
+        ndl = ndl > 0 ? ndl : 0;
+        const dif = 0.9 * ndl * (0.72 + 0.28 * ao);
+        const amb = 0.33 * ao;
+        const shs = 0.32 + 0.68 * sh;
+        const litS = amb + dif * shs;
+        const litF = amb * 1.12 + dif;
 
         // 釉の映り込み（窓・天井・ハイライト）
         const rz = 2 * nz * nz - 1, rx = 2 * nz * nx, ry = 2 * nz * ny;
         let win = 0;
-        if (rx * Lx + ry * Ly + rz * Lz > 0.5) {
+        if (rx * Lx + ry * Ly + rz * Lz > 0.45) {
           const wa = rx * e1x + ry * e1y;
           const wb = rx * e2x + ry * e2y + rz * e2z;
           const aa = wa < 0 ? -wa : wa, bb = wb < 0 ? -wb : wb;
-          win = sm(0.32, 0.25, aa) * sm(0.4, 0.33, bb);
+          win = sm(0.36, 0.22, aa) * sm(0.44, 0.28, bb);
           if (win > 0) {
             const wb2 = wb + 0.04;
-            const mu = Math.max(sm(0.022, 0.009, aa), sm(0.022, 0.009, wb2 < 0 ? -wb2 : wb2));
-            win *= 1 - 0.85 * mu;
+            const mu = Math.max(sm(0.03, 0.01, aa), sm(0.03, 0.01, wb2 < 0 ? -wb2 : wb2));
+            win *= 1 - 0.55 * mu;
           }
         }
         const nh = nx * Hx + ny * Hy + nz * Hz;
         const bl = nh > 0.9 ? Math.pow(nh, 140) : 0;
         const om = 1 - nz;
         const fres = 0.04 + 0.96 * om * om * om * om * om;
-        const room = (0.22 + 0.35 * (rz > 0 ? rz : 0)) * ao;
-        const spec = ((win * 0.95 + bl * 0.7) * sh + fres * room) * pal.gloss;
+        const room = (0.24 + 0.35 * (rz > 0 ? rz : 0)) * ao;
+        const g0 = pal.gloss;
+        const specS = ((win * 0.62 + bl * 0.6) * sh + fres * room) * g0;
+        const specF = (win * 0.62 + bl * 0.6 + fres * room) * g0;
 
         let a = (1 - r) * Rp + 0.5;
-        a = a < 0 ? 0 : a > 1 ? 1 : a;
-        d[i4] = cr * lit + spec * 255;
-        d[i4 + 1] = cg * lit + spec * 247;
-        d[i4 + 2] = cb * lit + spec * 230;
-        d[i4 + 3] = a * 255;
+        a = (a < 0 ? 0 : a > 1 ? 1 : a) * 255;
+        d[i4] = cr * litS + specS * 255;
+        d[i4 + 1] = cg * litS + specS * 246;
+        d[i4 + 2] = cb * litS + specS * 226;
+        d[i4 + 3] = a;
+        dF[i4] = cr * litF + specF * 255;
+        dF[i4 + 1] = cg * litF + specF * 246;
+        dF[i4 + 2] = cb * litF + specF * 226;
+        dF[i4 + 3] = a;
       }
     }
     g.putImageData(img, 0, 0);
+    gF.putImageData(imgF, 0, 0);
 
-    g.save();
-    g.setTransform(Rp, 0, 0, Rp, c, c);
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    // 枝ひび（細いヘアライン）
+    // 枝ひび・欠けを両方に入れる
+    const hair = [];
     for (const s of geo.strands) {
       if (s.kind !== 1) continue;
       const p = new Path2D();
       p.moveTo(s.pts[0][0], s.pts[0][1]);
       for (let i = 1; i < s.pts.length; i++) p.lineTo(s.pts[i][0], s.pts[i][1]);
-      g.strokeStyle = 'rgba(255,246,232,0.13)';
-      g.lineWidth = 2.4 * inv;
-      g.translate(0.9 * inv, 1.1 * inv); g.stroke(p); g.translate(-0.9 * inv, -1.1 * inv);
-      g.strokeStyle = 'rgba(16,10,6,0.72)';
-      g.lineWidth = 1.3 * inv;
-      g.stroke(p);
+      hair.push(p);
     }
-    // 欠けを抜く
     const cut = new Path2D();
     geo.chip.cut.forEach((p, i) => (i ? cut.lineTo(p[0], p[1]) : cut.moveTo(p[0], p[1])));
     cut.closePath();
-    g.globalCompositeOperation = 'destination-out';
-    g.fill(cut);
-    // 欠けの断面（素地の色）
-    g.globalCompositeOperation = 'source-atop';
     const inner = new Path2D();
     geo.chip.inner.forEach((p, i) => (i ? inner.lineTo(p[0], p[1]) : inner.moveTo(p[0], p[1])));
-    g.strokeStyle = 'rgba(206,176,140,0.95)';
-    g.lineWidth = 3.4 * inv;
-    g.stroke(inner);
-    g.restore();
-
-    return { canvas: cv, S, c, Rp };
+    for (const gg of [g, gF]) {
+      gg.save();
+      gg.setTransform(Rp, 0, 0, Rp, c, c);
+      gg.lineCap = 'round';
+      gg.lineJoin = 'round';
+      for (const p of hair) {
+        gg.strokeStyle = 'rgba(255,246,232,0.13)';
+        gg.lineWidth = 2.4 * inv;
+        gg.translate(0.9 * inv, 1.1 * inv); gg.stroke(p); gg.translate(-0.9 * inv, -1.1 * inv);
+        gg.strokeStyle = 'rgba(16,10,6,0.72)';
+        gg.lineWidth = 1.3 * inv;
+        gg.stroke(p);
+      }
+      gg.globalCompositeOperation = 'destination-out';
+      gg.fill(cut);
+      gg.globalCompositeOperation = 'source-atop';
+      gg.strokeStyle = 'rgba(206,176,140,0.95)';
+      gg.lineWidth = 3.4 * inv;
+      gg.stroke(inner);
+      gg.restore();
+    }
+    return { canvas: cv, flat: cvF, S, c, Rp };
   };
 
   // ---------- かけらのスプライト ----------
   F.bakePieces = function (tex, geo) {
-    const { canvas, c, Rp } = tex;
+    const { canvas, flat, c, Rp } = tex;
     return geo.pieces.map((pc) => {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
       for (const p of pc.poly) {
@@ -287,8 +308,14 @@
       });
       path.closePath();
 
+      // 器に収まった状態のかけら（口縁の影あり）
+      const spIn = mk(w, h), gi = spIn.getContext('2d');
+      gi.drawImage(canvas, -x0, -y0);
+      gi.globalCompositeOperation = 'destination-in';
+      gi.fill(path);
+
       const sp = mk(w, h), g = sp.getContext('2d');
-      g.drawImage(canvas, -x0, -y0);
+      g.drawImage(flat, -x0, -y0);
       g.globalCompositeOperation = 'destination-in';
       g.fill(path);
       // 割れた断面のふち
@@ -318,7 +345,7 @@
       gh.shadowOffsetX = OFF;
       gh.drawImage(side, pad - OFF, pad, w * ss, h * ss);
 
-      return { sprite: sp, side, shadow: shd, x0, y0, w, h, shScale: ss, shPad: pad };
+      return { sprite: sp, spriteIn: spIn, side, shadow: shd, x0, y0, w, h, shScale: ss, shPad: pad };
     });
   };
 

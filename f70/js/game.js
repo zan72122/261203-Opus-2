@@ -10,7 +10,7 @@
   const QS = new URLSearchParams(location.search);
 
   const WC = [0.03, 0.018, 0.012, 0.0075]; // 線の太さ（器半径=1）
-  const BRUSH_R = 0.17;
+  const BRUSH_R = 0.19;
   const FRONT_SPEED = 1.7;
 
   let W = 0, H = 0, pr = 1;
@@ -108,7 +108,7 @@
       for (let k = 0; k < n - 1; k++) cls[k] = s.kind === 0 ? 0 : 1 + Math.min(2, Math.floor((3 * k) / (n - 1)));
       return {
         idx, n, xy, seg, dir, cls, len, kind: s.kind, parent: s.parent, at: s.at, hub: s.hub, chip: s.chip,
-        lit: new Float32Array(n).fill(-1), d0: new Float32Array(n), childAt: {},
+        lit: new Float64Array(n).fill(-1), d0: new Float32Array(n), childAt: {},
       };
     });
     for (const s of S) {
@@ -230,7 +230,7 @@
   }
 
   // ---------------- 金の伝わり ----------------
-  function dmax() { return 0.34 + Math.max(0, G.t - G.brushT0 - 8) * 0.06; }
+  function dmax() { return 0.5 + Math.max(0, G.t - G.brushT0 - 8) * 0.08; }
 
   function spawnFront(s, k, dir, budget) {
     if (budget <= 0 || G.fronts.length > 48) return;
@@ -359,7 +359,7 @@
 
   function startFlash() {
     const now = G.t;
-    const sp = (G.maxD0 + 0.1) / 1.0;
+    const sp = (G.maxD0 + 0.1) / 1.3;
     G.flashSp = sp;
     G.flashT0 = now;
     for (const s of G.strands) for (let k = 0; k < s.n; k++) if (s.lit[k] < 0) s.lit[k] = now + s.d0[k] / sp;
@@ -368,7 +368,7 @@
     G.demo = null;
     G.sched = [];
     const rnd = F.mulberry(G.seed + 5);
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 44; i++) {
       const s = G.strands[Math.floor(rnd() * G.strands.length)];
       const k = Math.floor(rnd() * s.n);
       G.sched.push({ t: now + s.d0[k] / sp, x: s.xy[2 * k], y: s.xy[2 * k + 1] });
@@ -524,7 +524,7 @@
             G.sched.splice(i, 1);
           }
         }
-        if (G.pt > 2.6) setPhase('after');
+        if (G.pt > 3.0) setPhase('after');
         break;
       }
 
@@ -609,7 +609,7 @@
     updateFronts(dt);
     updateCoverage();
     const bt = now - G.brushT0;
-    if ((G.coverage > 0.93 && G.chip.lit >= 0) || G.coverage > 0.985 || bt > 22 || now > 50) startFlash();
+    if ((G.coverage > 0.86 && G.chip.lit >= 0) || G.coverage > 0.95 || bt > 22 || now > 50) startFlash();
   }
 
   function spawnGlintStar() {
@@ -757,18 +757,16 @@
     ctx.translate(-dx, -dy);
   }
 
+  // 金の地色：部屋の明暗が映り込んだように濃淡を交互に置く
+  const GOLD_STOPS = [
+    [0, '#6e4c10'], [0.12, '#b8862a'], [0.22, '#f2cf6c'], [0.3, '#c8952f'], [0.4, '#7c5813'],
+    [0.5, '#d6a640'], [0.58, '#fbe39a'], [0.66, '#c08a2a'], [0.78, '#80591a'], [0.88, '#deb04c'], [1, '#6a480e'],
+  ];
   function goldGradient() {
-    const a = 0.7 + (G.phase === 'after' ? 0.5 * Math.sin((G.t - G.flashT0) * 0.3) : 0);
+    const a = 0.7 + (G.phase === 'after' ? 0.6 * Math.sin((G.t - G.flashT0) * 0.3) : 0);
     const gx = Math.cos(a), gy = Math.sin(a);
     const g = ctx.createLinearGradient(-gx, -gy, gx, gy);
-    g.addColorStop(0, '#8a6116');
-    g.addColorStop(0.16, '#d9ad4b');
-    g.addColorStop(0.28, '#f7df92');
-    g.addColorStop(0.4, '#b98a2e');
-    g.addColorStop(0.53, '#f0d07a');
-    g.addColorStop(0.68, '#9c7020');
-    g.addColorStop(0.82, '#e6bf5e');
-    g.addColorStop(1, '#7a5512');
+    for (const [o, c] of GOLD_STOPS) g.addColorStop(o, c);
     return g;
   }
 
@@ -781,6 +779,9 @@
     ctx.scale(G.R0, G.R0);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.002, 0, TAU);
+    ctx.clip();
 
     // 割れ目（まだ漆の前）
     if (P[0][0]) {
@@ -813,10 +814,12 @@
       if (!p) continue;
       anyGold = true;
       const w = WC[c];
-      ctx.strokeStyle = 'rgba(28,14,3,0.5)'; ctx.lineWidth = w * 1.22; st(p, w * 0.14, w * 0.2);
+      ctx.strokeStyle = 'rgba(24,12,2,0.55)'; ctx.lineWidth = w * 1.25; st(p, w * 0.14, w * 0.2);
+      ctx.strokeStyle = 'rgba(70,38,8,0.9)'; ctx.lineWidth = w * 1.12; ctx.stroke(p);
       ctx.strokeStyle = gg; ctx.lineWidth = w; ctx.stroke(p);
-      ctx.strokeStyle = 'rgba(255,231,160,0.55)'; ctx.lineWidth = w * 0.5; st(p, -w * 0.16, -w * 0.2);
-      ctx.strokeStyle = 'rgba(255,252,236,0.7)'; ctx.lineWidth = w * 0.16; st(p, -w * 0.25, -w * 0.3);
+      ctx.strokeStyle = 'rgba(70,40,6,0.35)'; ctx.lineWidth = w * 0.42; st(p, w * 0.2, w * 0.24);
+      ctx.strokeStyle = 'rgba(255,226,140,0.38)'; ctx.lineWidth = w * 0.46; st(p, -w * 0.16, -w * 0.2);
+      ctx.strokeStyle = 'rgba(255,250,226,0.8)'; ctx.lineWidth = w * 0.13; st(p, -w * 0.24, -w * 0.29);
     }
 
     if (anyGold) {
@@ -887,20 +890,21 @@
           const p = HB[c][b];
           if (!p) continue;
           const w = WC[c];
-          ctx.strokeStyle = `rgba(255,200,110,${al[b] * 0.22})`; ctx.lineWidth = w * 4; ctx.stroke(p);
-          ctx.strokeStyle = `rgba(255,240,190,${al[b]})`; ctx.lineWidth = w * 1.4; ctx.stroke(p);
+          ctx.strokeStyle = `rgba(255,200,110,${al[b] * 0.16})`; ctx.lineWidth = w * 2.8; ctx.stroke(p);
+          ctx.strokeStyle = `rgba(255,240,190,${al[b]})`; ctx.lineWidth = w * 1.25; ctx.stroke(p);
         }
       }
       ctx.globalCompositeOperation = 'source-over';
     }
 
-    // 稲妻の脈動（全体が光る瞬間）
+    // 稲妻の脈動（全体が光る瞬間）：先端がまぶしく走り、通った後もしばらく輝く
     if (G.phase === 'flash') {
       const pos = (now - G.flashT0) * G.flashSp;
-      if (pos < G.maxD0 + 0.4) {
+      if (pos < G.maxD0 + 1.6) {
         const PB = buildBuckets((s, k) => {
-          const e = Math.abs(s.d0[k] - pos);
-          return e < 0.05 ? 2 : e < 0.12 ? 1 : e < 0.24 ? 0 : -1;
+          const e = pos - s.d0[k];
+          const v = e < 0 ? Math.exp(-(e * e) / 0.0025) : Math.exp(-e / 0.5);
+          return v > 0.75 ? 2 : v > 0.4 ? 1 : v > 0.15 ? 0 : -1;
         });
         ctx.globalCompositeOperation = 'lighter';
         const al = [0.3, 0.6, 1];
@@ -909,9 +913,18 @@
             const p = PB[c][b];
             if (!p) continue;
             const w = WC[c];
-            ctx.strokeStyle = `rgba(255,214,140,${al[b] * 0.18})`; ctx.lineWidth = w * 7; ctx.stroke(p);
-            ctx.strokeStyle = `rgba(255,250,228,${al[b]})`; ctx.lineWidth = w * 2.1; ctx.stroke(p);
+            ctx.strokeStyle = `rgba(255,200,110,${al[b] * 0.12})`; ctx.lineWidth = w * 4.2; ctx.stroke(p);
+            ctx.strokeStyle = `rgba(255,232,170,${al[b] * 0.45})`; ctx.lineWidth = w * 1.9; ctx.stroke(p);
+            ctx.strokeStyle = `rgba(255,253,242,${al[b]})`; ctx.lineWidth = w * 0.75; ctx.stroke(p);
           }
+        }
+        // 先端の光の玉
+        for (const s of G.strands) {
+          if (pos < s.d0[0] || pos > s.d0[s.n - 1]) continue;
+          let k = 0;
+          while (k < s.n - 1 && s.d0[k] < pos) k++;
+          const r = s.kind === 0 ? 0.2 : 0.12;
+          ctx.drawImage(SPR.glow, s.xy[2 * k] - r / 2, s.xy[2 * k + 1] - r / 2, r, r);
         }
         ctx.globalCompositeOperation = 'source-over';
       }
@@ -982,7 +995,7 @@
   }
 
   // かけら一枚
-  function drawPiece(p, x, y, rot, lift, flat, alpha) {
+  function drawPiece(p, x, y, rot, lift, flat, alpha, inMix) {
     const T = G.tex, k = G.R0 / T.Rp, R0 = G.R0;
     const ox = (p.x0 - T.c - p.cx * T.Rp) * k, oy = (p.y0 - T.c - p.cy * T.Rp) * k;
     const w = p.w * k, h = p.h * k;
@@ -1013,7 +1026,11 @@
       ctx.drawImage(p.side, ox + lx, oy + ly, w, h);
       ctx.drawImage(p.side, ox + lx * 0.5, oy + ly * 0.5, w, h);
     }
-    ctx.drawImage(p.sprite, ox, oy, w, h);
+    if (inMix === undefined || inMix < 1) ctx.drawImage(p.sprite, ox, oy, w, h);
+    if (inMix > 0) {
+      ctx.globalAlpha = alpha * inMix;
+      ctx.drawImage(p.spriteIn, ox, oy, w, h);
+    }
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -1031,16 +1048,16 @@
       const p = G.hintPiece;
       const a = G.hint * (0.16 + 0.1 * Math.sin(now * 5));
       ctx.globalCompositeOperation = 'lighter';
-      drawPiece(p, G.bc.x + p.cx * R0, G.bc.y + p.cy * R0, 0, 0, false, a);
+      drawPiece(p, G.bc.x + p.cx * R0, G.bc.y + p.cy * R0, 0, 0, false, a, 1);
       ctx.globalCompositeOperation = 'source-over';
     }
     for (const p of G.pieces) {
       if (p.state !== 'placed') continue;
-      drawPiece(p, G.bc.x + p.cx * R0, G.bc.y + p.cy * R0, 0, 0, false, 1);
       const age = now - p.landT;
+      drawPiece(p, G.bc.x + p.cx * R0, G.bc.y + p.cy * R0, 0, 0, false, 1, F.smooth(0.05, 0.6, age));
       if (age < 0.45) {
         ctx.globalCompositeOperation = 'lighter';
-        drawPiece(p, G.bc.x + p.cx * R0, G.bc.y + p.cy * R0, 0, 0, false, 0.35 * (1 - age / 0.45));
+        drawPiece(p, G.bc.x + p.cx * R0, G.bc.y + p.cy * R0, 0, 0, false, 0.3 * (1 - age / 0.45), 1);
         ctx.globalCompositeOperation = 'source-over';
       }
     }
@@ -1072,13 +1089,27 @@
     if (onBowl) { ctx.beginPath(); ctx.arc(0, 0, 0.995, 0, TAU); ctx.clip(); }
     ctx.rotate(Math.atan2(BEAM_DIR[1], BEAM_DIR[0]));
     const g = ctx.createLinearGradient(c - 0.6, 0, c + 0.6, 0);
-    const a = (onBowl ? 0.16 : 0.09) * G.beamA;
+    const a = (onBowl ? 0.2 : 0.11) * G.beamA;
     g.addColorStop(0, 'rgba(255,226,180,0)');
     g.addColorStop(0.5, `rgba(255,232,192,${a})`);
     g.addColorStop(1, 'rgba(255,226,180,0)');
     ctx.globalCompositeOperation = 'lighter';
     ctx.fillStyle = g;
     ctx.fillRect(c - 0.6, -6, 1.2, 12);
+    if (onBowl) {
+      // 口縁の玉縁に光が乗る
+      ctx.rotate(-Math.atan2(BEAM_DIR[1], BEAM_DIR[0]));
+      const k = Math.atan2(BEAM_DIR[1], BEAM_DIR[0]);
+      const g2 = ctx.createLinearGradient((c - 0.3) * Math.cos(k), (c - 0.3) * Math.sin(k), (c + 0.3) * Math.cos(k), (c + 0.3) * Math.sin(k));
+      g2.addColorStop(0, 'rgba(255,246,225,0)');
+      g2.addColorStop(0.5, `rgba(255,246,225,${0.55 * G.beamA})`);
+      g2.addColorStop(1, 'rgba(255,246,225,0)');
+      ctx.strokeStyle = g2;
+      ctx.lineWidth = 0.014;
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.962, Math.PI * 0.8, Math.PI * 1.9);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1328,7 +1359,7 @@
         drawBeam(true);
         drawLines();
         if (G.phase === 'flash') {
-          const a = 0.24 * Math.sin(Math.PI * F.clamp(G.pt / 1.5, 0, 1));
+          const a = 0.3 * Math.sin(Math.PI * F.clamp(G.pt / 1.8, 0, 1));
           if (a > 0.005) {
             const g = ctx.createRadialGradient(G.bc.x, G.bc.y, 0, G.bc.x, G.bc.y, R0 * 1.7);
             g.addColorStop(0, `rgba(255,226,160,${a})`);
