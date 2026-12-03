@@ -119,7 +119,7 @@
       var b = st.fly.bird.st;
       st.fly.t += dt;
       if (!b.vis || st.fly.t > 3.2) { st.ctl = 'free'; st.fly = null; st.floaty = 2.0; st.dropH = 0; }
-      else placeShadow(o, b.bx + st.fly.dx, b.by - 0.1 * (o.Ms / o.Ms), st.z);
+      else { var bs = M.ap(sshOf(st.fly.bird, st.fly.bird.z), b.bx, b.by); placeShadow(o, bs[0] + st.fly.dx, bs[1] - 0.1, st.z); }
     } else if (st.ctl === 'free' || st.ctl === 'fall') {
       if (st.ctl === 'free' && st.touchT > 9 && S.idleT > 4 && !fin) {
         st.ctl = 'auto';
@@ -655,6 +655,8 @@
       var g = grabs[id];
       if (g.type !== 'pup') continue;
       var st = g.o.st;
+      // 指が止まれば速さも 0 へ（move が来ない間も減る）
+      if (g.speed) g.speed *= Math.exp(-dt * 6);
       if (!g.rot && !g.moved && !g.linked && st.ctl === 'held' && S.t - g.t0 > 0.5) {
         g.rot = true; st.rotating = true; g.dir = st.face > 0 ? 1 : -1;
         addFx({ type: 'ring', o: g.o, g: g, dur: 99 });
@@ -701,7 +703,8 @@
       if (ok && pt[0] === 'chimera' && passengers(base).indexOf(pas) >= 0) ok = false;
       if (ok && pt[0] === 'hug' && pas.st.ctl === 'link') ok = false;
       if (ok && overlapFrac(boxes[pas.id], boxes[base.id]) > 0.28) {
-        pairT[key] = (pairT[key] || 0) + dt;
+        // 持ったまま素通りしただけでは合体しない：上で止める（ゆっくり）か、離した時だけ
+        if (heldSpeed(pas) < 0.3 && heldSpeed(base) < 0.3) pairT[key] = (pairT[key] || 0) + dt;
         if (pairT[key] > 0.45 || pas.st.justRel > 0 || base.st.justRel > 0) { doLink(pt[0], pas, base); pairT[key] = 0; }
       } else pairT[key] = 0;
     }
@@ -769,8 +772,8 @@
       for (j = 0; j < pups.length; j++) {
         var po = pups[j], ps = po.st;
         if (ps.ctl === 'link' || ps.ctl === 'fly' || ps.ctl === 'fin' || ps.fallen || ps.lift < 0.2) continue;
-        var bx = boxes[po.id];
-        if (bd.st.bx > bx[0] - 0.05 && bd.st.bx < bx[2] + 0.05 && bd.st.by > bx[1] - 0.05 && bd.st.by < bx[3] + 0.1) {
+        var bx = boxes[po.id], bs = M.ap(sshOf(bd, bd.z), bd.st.bx, bd.st.by);
+        if (bs[0] > bx[0] - 0.08 && bs[0] < bx[2] + 0.08 && bs[1] > bx[1] - 0.1 && bs[1] < bx[3] + 0.14) {
           for (var gid in grabs) if (grabs[gid].o === po) delete grabs[gid];
           ps.ctl = 'fly'; ps.rotating = false;
           var tp = shadowTop(po);
@@ -787,6 +790,7 @@
     else worldT = 0;
     updateFx(dt);
   };
+  function heldSpeed(o) { for (var id in grabs) if (grabs[id].o === o) return grabs[id].speed || 0; return 0; }
   function objById(id) { for (var i = 0; i < K.scene.length; i++) if (K.scene[i].id === id) return K.scene[i]; return null; }
   function doorWorld() {
     var c = objById('castle');
@@ -810,6 +814,7 @@
       // 大きすぎて入れない：窓をのぞく
       st.doorCool = 5;
       st.wig = 0.4;
+      peekT = 2.8;
       result('peek', 2, c[0], c[1] + 0.3);
       return;
     }
@@ -908,7 +913,7 @@
       }
       if (t > 7.5) endFinale();
     } else if (fin.kind === 'world') {
-      S.worldFlip = Math.min(1, t / 2.2);
+      S.worldRot = Math.PI * F.ease(Math.min(1, (t - 0.4) / 2.4));
       for (i = 0; i < pups.length; i++) {
         var q = pups[i].st;
         if (q.ctl !== 'link' && q.lift < 0.005 && Math.random() < dt * 0.8) { q.vy = 0.7; q.dropH = 0; }
@@ -963,15 +968,17 @@
     var S = K.S;
     fin = null;
     for (var i = 0; i < pups.length; i++) { var st = pups[i].st; st.init = 0; P.pupUpdate(pups[i], st, S, 0); }
-    S.moonLift = 0; S.worldFlip = 0; S.moonDX = 0; S.doorWant = false;
+    S.moonLift = 0; S.worldRot = 0; S.moonDX = 0; S.doorWant = false;
     K.lamp.loose = 0; K.lamp.wa = 0; K.lamp.wv = 0;
     lampFx.danceT = 0; lampFx.imps.length = 0; lampFx.overT = 0; lampFx.danceDone = false;
-    fx.length = 0; worldT = 0; pairT = {};
+    fx.length = 0; worldT = 0; pairT = {}; peekT = 0;
     show = newShow();
   }
 
   // ------------------------------------------------------------ エフェクトの時間
+  var peekT = 0;
   function updateFx(dt) {
+    if (peekT > 0) peekT -= dt;
     for (var i = fx.length - 1; i >= 0; i--) {
       var f = fx[i];
       f.t += dt;
@@ -1002,12 +1009,14 @@
     if (S.phase !== 'play') return;
     var a0 = K.vA(0);
     g.setTransform(1, 0, 0, 1, 0, 0);
-    // お城のフィナーレ：窓に明かり
-    if (fin && fin.kind.indexOf('castle') === 0 && fin.t > 3.0) {
+    // お城のフィナーレ：窓に明かり／大きすぎてのぞいた時：中の人が窓を次々に点けたり消したり
+    var castleOn = fin && fin.kind.indexOf('castle') === 0 && fin.t > 3.0;
+    if (castleOn || peekT > 0) {
       var c = objById('castle'), T = M.mul(sshOf(c, c.z), c.st.m);
       g.globalCompositeOperation = 'lighter';
       for (var i = 0; i < c.windows.length; i++) {
-        var on = F.sstep(3.0 + i * 0.22, 3.4 + i * 0.22, fin.t) * (0.75 + 0.25 * Math.sin(S.t * 5 + i * 2));
+        var on = castleOn ? F.sstep(3.0 + i * 0.22, 3.4 + i * 0.22, fin.t) * (0.75 + 0.25 * Math.sin(S.t * 5 + i * 2))
+          : Math.min(1, peekT * 2) * Math.max(0, Math.sin((2.8 - peekT) * 7 - i * 1.3));
         if (on < 0.01) continue;
         var w = M.ap(T, c.windows[i][0], c.windows[i][1]), p = K.vPt(w[0], w[1], 0), R = a0 * 0.09;
         var gr = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], R);

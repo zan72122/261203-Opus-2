@@ -175,12 +175,6 @@
     return sh;
   }
 
-  // さかさま世界：空の物を自分の中心でくるりと回す
-  function flipM(m, S, cx, cy) {
-    var f = S.worldFlip || 0;
-    return f > 0.001 ? M.mul(m, M.piv(cx || 0, cy || 0, Math.PI * F.ease(f), 1)) : m;
-  }
-
   // ---------------------------------------------------------------- シーン構築
   F.buildScene = function () {
     var objs = [];
@@ -637,7 +631,7 @@
         update: function (st, S) {
           var d = S.revealT >= 0 ? F.ease((S.revealT - 1.4) / 5.5) : 0;
           var y = F.lerp(3.6, 1.79, d) + (S.moonLift || 0), sw = 0.012 * Math.sin(S.t * 0.55) * d + (S.moonSwing || 0);
-          st.m = flipM(M.trs(0.6 + (S.moonDX || 0) + sw, y, sw * 0.4, 1, 1), S);
+          st.m = M.trs(0.6 + (S.moonDX || 0) + sw, y, sw * 0.4, 1, 1);
           st.vis = d > 0;
         }
       });
@@ -657,7 +651,7 @@
           var d = S.revealT >= 0 ? F.ease((S.revealT - c.d) / 5) : 0;
           var tp = Math.max(0, S.tp);
           var x = c.x + c.amp * Math.sin(tp * c.f + i);
-          st.m = flipM(M.tr(x, F.lerp(3.7, c.y, d)), S);
+          st.m = M.tr(x, F.lerp(3.7, c.y, d));
           st.vis = d > 0;
         }
       });
@@ -682,7 +676,7 @@
           var sx = Math.cos(S.t * s.sp + i * 1.9 + st.spinA);
           sx = (sx >= 0 ? 1 : -1) * Math.max(0.06, Math.abs(sx));
           var y = F.lerp(3.5, s.y, d) + 0.008 * Math.sin(S.t * 0.8 + i);
-          st.m = flipM(M.trs(s.x, y, 0, sx, 1), S);
+          st.m = M.trs(s.x, y, 0, sx, 1);
           st.vis = d > 0;
         }
       });
@@ -703,7 +697,7 @@
           var x = 1.7 - (3.5 * u) / 14 + [0, 0.13, 0.24][k];
           var y = [1.74, 1.82, 1.69][k] + 0.035 * Math.sin(u * 0.9 + k * 2);
           st.flap = Math.sin(S.t * 8.5 + k * 1.3);
-          st.m = flipM(M.trs(x, y + 0.008 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1.45, 1.45), S);
+          st.m = M.trs(x, y + 0.008 * st.flap, 0.05 * Math.sin(u * 0.9 + k * 2), -1.45, 1.45);
           st.bx = x; st.by = y;
         }
       });

@@ -145,7 +145,7 @@
   function shadowObj(o) {
     var L = lamp.z, Mc = L / Math.max(0.012, L - zOf(o)), k = Mc / o.Ms;
     var Ssh = [k, 0, 0, k, lamp.bx * (1 - Mc), C.LY * (1 - k)];
-    var base = M.mul(vMat(0, LBS), Ssh);
+    var base = M.mul(vMat(0, LBS), WROT ? M.mul(WROT, Ssh) : Ssh);
     var T = M.mul(base, o.st.m);
     var bb = o.bb, minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
     for (var i = 0; i < 4; i++) {
@@ -175,7 +175,7 @@
       g.drawImage(lv[li].c, 0, 0);
       drawParts(g, o, Tl, 0, null, null, 2);
     } else drawParts(g, o, Tl, 0);
-    if (o.sticks && !(o.pup && (Math.abs(Math.sin(o.st.rot)) > 0.75 || o.st.ctl === 'link'))) {
+    if (o.sticks && !WROT && !(o.pup && (Math.abs(Math.sin(o.st.rot)) > 0.75 || o.st.ctl === 'link'))) {
       M.set(g, M.mul(toS, base));
       g.fillStyle = '#000';
       for (var k2 = 0; k2 < o.sticks.length; k2++) {
@@ -210,8 +210,11 @@
     return [p[0], p[1], C.LY + (C.TABLE_Y + (o.blocks ? 0.02 : 0.012) - C.LY) * o.Ms, (o.blocks ? 0.005 : 0.0034) * o.Ms];
   }
 
+  // さかさま世界：幕に写る影の世界ぜんぶを、幕の中ほどを軸にくるりと半回転
+  var WROT = null;
   function renderLight(I) {
     var g = lctx, L = lamp.z, lx = lamp.bx, ytb = Ytb * LBS, i;
+    WROT = S.worldRot > 0.002 ? M.piv(0, 1.44, S.worldRot, 1) : null;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
