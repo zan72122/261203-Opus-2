@@ -14,11 +14,14 @@
     -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
   }
-  canvas { display: block; position: fixed; left: 0; top: 0; touch-action: none; }
+  #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
+  #stage canvas { display: block; position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+  #stage canvas#c { pointer-events: auto; touch-action: none; }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<!-- 重ね順：スタジオ背景 / 台所（静止） / 動く絵（結晶・液面など） / 鍋の手前と炎 -->
+<div id="stage"><canvas id="studio"></canvas><canvas id="bg"></canvas><canvas id="c"></canvas><canvas id="front"></canvas></div>
 <script src="film.js"></script>
 <script src="crystal.js"></script>
 <script src="scene.js"></script>

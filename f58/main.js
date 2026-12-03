@@ -4,6 +4,16 @@
   var F = window.F58;
   var cv = document.getElementById('c');
   var ctx = cv.getContext('2d');
+  // 静止した絵は別の canvas に描いておき、重ね合わせはブラウザ（GPU）に任せる
+  var stageEl = document.getElementById('stage');
+  var bgEl = document.getElementById('bg'), studioEl = document.getElementById('studio'), frontEl = document.getElementById('front');
+  var frontCtx = frontEl.getContext('2d');
+  var styleCache = {};
+  function setStyle(el, key, prop, val) {
+    var k = key + prop;
+    if (styleCache[k] !== val) { styleCache[k] = val; el.style[prop] = val; }
+  }
+  var frontDirty = true;
   var Q = new URLSearchParams(location.search);
   var SPEED = +Q.get('speed') || 1;
   var DEG = Math.PI / 180;
@@ -11,9 +21,11 @@
   var Mx = F.mat;
 
   var W = 0, H = 0, dpr = 1;
+  var PIX_LEVELS = [3.8e6, 2.8e6, 2.1e6, 1.5e6];
+  var perf = { buf: [], t: 0, drops: 0, level: 0, bad: 0, windows: 0, lastMed: 0 };
   var potCam = null, cam = null;
   var frontBox = null;
-  var backL = null, frontL = null, studioL = null, fxL = null, fxG = null, fxBox = null;
+  var frontL = null, fxL = null, fxG = null, fxBox = null, fxS = 1, filmTile = null, fxKey = '';
   var filmTex = F.makeFilmTexture(5);
   var glintImg = F.makeGlint();
 
@@ -67,8 +79,10 @@
   function layout() {
     W = window.innerWidth; H = window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var maxPix = F.maxPix || 3.8e6;
+    var maxPix = PIX_LEVELS[perf.level];
     if (W * H * dpr * dpr > maxPix) dpr = Math.sqrt(maxPix / (W * H));
+    // 解像度は等倍（CSS 1px = 1画素）より下げない
+    dpr = Math.max(dpr, Math.min(window.devicePixelRatio || 1, 1));
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
     var pitch = 36 * DEG;
@@ -78,25 +92,39 @@
     var mb = Math.max(H * 0.045, (H - total) * 0.42);
     var oy = H - mb - POT.Ro * Math.sin(pitch) * s0;
     potCam = F.makeCam(pitch, 0, s0, W / 2, oy);
-    // 静止レイヤー
-    backL = mkCanvas(W * dpr, H * dpr);
-    var g = backL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // 静止レイヤー（台所・スタジオ）
+    styleCache = {};
+    function sizeEl(el, w, h) {
+      el.width = Math.round(w * dpr); el.height = Math.round(h * dpr);
+      el.style.width = w + 'px'; el.style.height = h + 'px';
+    }
+    sizeEl(bgEl, W, H);
+    var g = bgEl.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     F.drawKitchenBack(g, potCam, W, H);
-    // 手前のレイヤーは鍋のまわりだけの大きさ
-    var tb = F.ell(potCam, POT.Ro, POT.H), bb = F.ell(potCam, POT.Ro, 0);
-    var fx0 = Math.max(0, Math.floor(bb.x - bb.rx - 6)), fy0 = Math.max(0, Math.floor(tb.y - 6));
-    frontBox = { x: fx0, y: fy0, w: W - fx0, h: Math.min(H, Math.ceil(bb.y + bb.ry + 8)) - fy0 };
+    sizeEl(studioEl, W, H);
+    g = studioEl.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    F.drawStudio(g, W, H, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+    // 手前のレイヤーは鍋（と炎の照り返し）のまわりだけの大きさ
+    var tb = F.ell(potCam, POT.Ro, POT.H), gl = F.ell(potCam, POT.Ro * 1.45, POT.stoveZ);
+    var fx0 = Math.max(0, Math.floor(gl.x - gl.rx - 4)), fy0 = Math.max(0, Math.floor(tb.y - 6));
+    frontBox = { x: fx0, y: fy0, w: W - fx0, h: Math.min(H, Math.ceil(gl.y + gl.ry + 6)) - fy0 };
     frontL = mkCanvas(frontBox.w * dpr, frontBox.h * dpr);
     g = frontL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, -frontBox.x * dpr, -frontBox.y * dpr);
     F.drawPotFront(g, potCam);
-    studioL = mkCanvas(W * dpr, H * dpr);
-    g = studioL.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    F.drawStudio(g, W, H, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+    sizeEl(frontEl, frontBox.w, frontBox.h);
+    frontDirty = true;
     // 液面エフェクト用
     var le = F.ell(potCam, POT.Ri, POT.L);
     fxBox = { x: le.x - le.rx - 2, y: le.y - le.ry - 2, w: le.rx * 2 + 4, h: le.ry * 2 + 4 };
-    fxL = mkCanvas(fxBox.w * dpr, fxBox.h * dpr);
+    // 酸化膜はぼんやりした模様なので低めの解像度で持ち、変化があったときだけ描き直す
+    fxS = 0.75;
+    fxL = mkCanvas(fxBox.w * fxS, fxBox.h * fxS);
     fxG = fxL.getContext('2d');
+    var tw = le.rx * 1.3, th = tw * potCam.upv[1];
+    var tc = mkCanvas(Math.max(8, Math.round(tw * fxS)), Math.max(8, Math.round(th * fxS)));
+    tc.getContext('2d').drawImage(filmTex, 0, 0, tc.width, tc.height);
+    filmTile = { w: tw, h: th, pat: fxG.createPattern(tc, 'repeat') };
+    fxKey = '';
   }
 
   // ---------- 結晶の姿勢 ----------
@@ -346,18 +374,17 @@
     var t0 = performance.now();
     updateCam();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
     var potA = 1 - ease(S.zoom * 1.15);
     var px = potXform();
     var X = S.X;
 
-    // 背景
-    if (potA < 1) ctx.drawImage(studioL, 0, 0);
-    if (potA > 0 && !DBG.noBack) {
-      ctx.globalAlpha = potA;
-      ctx.setTransform(px.k, 0, 0, px.k, px.tx * dpr, px.ty * dpr);
-      ctx.drawImage(backL, 0, 0);
-      ctx.globalAlpha = 1;
-    }
+    // 背景（別 canvas。カメラが寄るときは CSS の拡大で追従）
+    var potTf = potA > 0 ? 'matrix(' + px.k.toFixed(5) + ',0,0,' + px.k.toFixed(5) + ',' + px.tx.toFixed(2) + ',' + px.ty.toFixed(2) + ')' : 'none';
+    setStyle(bgEl, 'bg', 'opacity', DBG.noBack ? '0' : potA.toFixed(3));
+    setStyle(bgEl, 'bg', 'transform', potTf);
+    setStyle(bgEl, 'bg', 'visibility', potA > 0 ? 'visible' : 'hidden');
+    setStyle(stageEl, 'st', 'opacity', S.fade.toFixed(3));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     var xf = crystalXform(false);
@@ -380,13 +407,18 @@
         ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
       }
       ctx.restore();
-      // 酸化膜・波紋
-      if (!DBG.noFx) drawFx();
-      ctx.globalAlpha = potA;
-      ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
-      ctx.drawImage(fxL, fxBox.x, fxBox.y, fxBox.w, fxBox.h);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.globalAlpha = 1;
+      // 酸化膜・灯りのゆらぎ・波紋（鍋の座標で描く）
+      if (!DBG.noFx) {
+        ctx.save();
+        ctx.globalAlpha = potA;
+        ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
+        if (S.cool > 0) {
+          drawFilm();
+          ctx.drawImage(fxL, fxBox.x, fxBox.y, fxBox.w, fxBox.h);
+        }
+        drawLiquidLights(ctx);
+        ctx.restore();
+      }
     }
 
     // 結晶
@@ -430,15 +462,19 @@
       ctx.beginPath(); ctx.arc(p[0] - r * 0.3, p[1] - r * 0.4, r * 0.35, 0, 6.2832); ctx.fill();
     }
 
-    // 鍋の手前
-    if (potA > 0 && !DBG.noFront) {
-      ctx.globalAlpha = potA;
-      ctx.setTransform(px.k * dpr, 0, 0, px.k * dpr, px.tx * dpr, px.ty * dpr);
-      F.drawFlameGlow(ctx, potCam, S.heat);
-      ctx.drawImage(frontL, frontBox.x, frontBox.y, frontBox.w, frontBox.h);
-      F.drawFlames(ctx, potCam, S.heat, S.t);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.globalAlpha = 1;
+    // 鍋の手前（別 canvas。炎があるあいだだけ描き直す）
+    setStyle(frontEl, 'fr', 'opacity', DBG.noFront ? '0' : potA.toFixed(3));
+    setStyle(frontEl, 'fr', 'visibility', potA > 0 ? 'visible' : 'hidden');
+    setStyle(frontEl, 'fr', 'transform', 'matrix(' + px.k.toFixed(5) + ',0,0,' + px.k.toFixed(5) + ',' + (px.tx + px.k * frontBox.x).toFixed(2) + ',' + (px.ty + px.k * frontBox.y).toFixed(2) + ')');
+    if (potA > 0 && (S.heat > 0.001 || frontDirty)) {
+      var fg2 = frontCtx;
+      fg2.setTransform(1, 0, 0, 1, 0, 0);
+      fg2.clearRect(0, 0, frontEl.width, frontEl.height);
+      fg2.setTransform(dpr, 0, 0, dpr, -frontBox.x * dpr, -frontBox.y * dpr);
+      F.drawFlameGlow(fg2, potCam, S.heat);
+      fg2.drawImage(frontL, frontBox.x, frontBox.y, frontBox.w, frontBox.h);
+      F.drawFlames(fg2, potCam, S.heat, S.t);
+      frontDirty = S.heat > 0.001;
     }
 
     // きらめき
@@ -451,17 +487,13 @@
       fg.addColorStop(0, 'rgba(255,250,240,' + (0.18 * S.flash).toFixed(3) + ')');
       fg.addColorStop(1, 'rgba(255,250,240,0)');
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = fg; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = fg; ctx.fillRect(cc[0] - R, cc[1] - R, R * 2, R * 2);
       ctx.globalCompositeOperation = 'source-over';
     }
 
     drawHints();
     if (S.phase === 'after') { var rb = restartBtn(); F.drawRestart(ctx, rb.x, rb.y, rb.r, S.restartA); }
 
-    if (S.fade < 1) {
-      ctx.fillStyle = 'rgba(0,0,0,' + (1 - S.fade).toFixed(3) + ')';
-      ctx.fillRect(0, 0, W, H);
-    }
 
     var dt = performance.now() - t0;
     stats.n++; stats.last = dt; stats.avg += (dt - stats.avg) * 0.05; if (stats.n > 30) stats.max = Math.max(stats.max, dt);
@@ -488,15 +520,46 @@
     return base;
   }
 
-  function drawFx() {
+  // 液面の酸化膜（低解像度のオフスクリーン。動きがあったときだけ描き直す）
+  function drawFilm() {
+    var le = F.ell(potCam, POT.Ri, POT.L);
+    var ofx = (S.t * 3) % filmTile.w, ofy = (S.t * 1.2) % filmTile.h;
+    var al = 0.5 * ease(S.cool);
+    var cr = S.wireDrop > 0.9 ? (0.35 + 1.25 * ease(S.p * 1.4)) * potCam.scale : 0;
+    var key = Math.round(ofx * fxS * 3) + ',' + Math.round(ofy * fxS * 3) + ',' + Math.round(al * 200) + ',' + Math.round(cr * fxS * 2);
+    if (key === fxKey) return;
+    fxKey = key;
     var g = fxG;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, fxL.width, fxL.height);
-    g.setTransform(dpr, 0, 0, dpr, -fxBox.x * dpr, -fxBox.y * dpr);
-    var le = F.ell(potCam, POT.Ri, POT.L);
+    g.setTransform(fxS, 0, 0, fxS, -fxBox.x * fxS, -fxBox.y * fxS);
+    // 模様（繰り返しパターンを楕円で塗る）
+    g.globalAlpha = al;
     g.save();
-    g.beginPath(); F.ellPath(g, le); g.clip();
-    // ゆらぐ天井の灯り
+    g.translate(le.x - le.rx - ofx, le.y - le.ry - ofy);
+    g.scale(1 / fxS, 1 / fxS);
+    g.fillStyle = filmTile.pat;
+    g.beginPath();
+    g.ellipse((le.rx + ofx) * fxS, (le.ry + ofy) * fxS, le.rx * fxS, le.ry * fxS, 0, 0, 6.2832);
+    g.fill();
+    g.restore();
+    g.globalAlpha = 1;
+    // 結晶と針金のまわりは膜がよける
+    if (cr > 0) {
+      var cp = F.proj(potCam, 0, 0, POT.L);
+      g.save(); g.translate(cp[0], cp[1]); g.scale(1, potCam.upv[1]);
+      g.globalCompositeOperation = 'destination-out';
+      var cg = g.createRadialGradient(0, 0, cr * 0.4, 0, 0, cr);
+      cg.addColorStop(0, 'rgba(0,0,0,1)'); cg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = cg; g.beginPath(); g.arc(0, 0, cr, 0, 6.2832); g.fill();
+      g.restore();
+      g.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  // ゆらぐ天井の灯りと波紋（g は鍋の座標系になっていること）
+  function drawLiquidLights(g) {
+    var le = F.ell(potCam, POT.Ri, POT.L);
     var hx = le.x - le.rx * 0.18 + Math.sin(S.t * 0.7) * le.rx * 0.02;
     g.save(); g.translate(hx, le.y - le.ry * 0.12); g.scale(1, 0.4);
     var sh = 0.08 + 0.05 * Math.sin(S.t * 1.3);
@@ -504,34 +567,12 @@
     hg.addColorStop(0, 'rgba(255,255,255,' + sh.toFixed(3) + ')'); hg.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = hg; g.beginPath(); g.arc(0, 0, le.rx * 0.3, 0, 6.2832); g.fill();
     g.restore();
-    // 酸化膜（冷えるとあらわれる）
-    if (S.cool > 0) {
-      g.globalAlpha = 0.5 * ease(S.cool);
-      var tw = le.rx * 1.3, th = tw * potCam.upv[1];
-      var ofx = (S.t * 3) % tw, ofy = (S.t * 1.2) % th;
-      g.save();
-      g.translate(le.x - le.rx - ofx, le.y - le.ry - ofy);
-      for (var ix = 0; ix < 3; ix++) for (var iy = 0; iy < 3; iy++) g.drawImage(filmTex, ix * tw, iy * th, tw, th);
-      g.restore();
-      g.globalAlpha = 1;
-      // 結晶と針金のまわりは膜がよける
-      if (S.wireDrop > 0.9) {
-        var cr = (0.35 + 1.25 * ease(S.p * 1.4)) * potCam.scale;
-        var cp = F.proj(potCam, 0, 0, POT.L);
-        g.save(); g.translate(cp[0], cp[1]); g.scale(1, potCam.upv[1]);
-        g.globalCompositeOperation = 'destination-out';
-        var cg = g.createRadialGradient(0, 0, cr * 0.4, 0, 0, cr);
-        cg.addColorStop(0, 'rgba(0,0,0,1)'); cg.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = cg; g.beginPath(); g.arc(0, 0, cr, 0, 6.2832); g.fill();
-        g.restore();
-        g.globalCompositeOperation = 'source-over';
-      }
-    }
-    // 波紋
+    var clipped = false;
     for (var i = 0; i < S.ripples.length; i++) {
       var rp = S.ripples[i], age = S.t - rp.t0;
       var a = rp.amp * Math.exp(-age * 1.3) * Math.min(1, age * 8);
       if (a < 0.01) continue;
+      if (!clipped) { g.save(); g.beginPath(); F.ellPath(g, le); g.clip(); clipped = true; }
       var rad = 0.08 + age * 0.85;
       var c = F.proj(potCam, rp.x, rp.y, POT.L);
       var rx = rad * potCam.scale, ry = rx * potCam.upv[1];
@@ -546,7 +587,7 @@
         g.beginPath(); g.ellipse(c[0], c[1], r2 * potCam.scale, r2 * potCam.scale * potCam.upv[1], 0, 0, 6.2832); g.stroke();
       }
     }
-    g.restore();
+    if (clipped) g.restore();
   }
 
   var glintPhase = {};
@@ -603,17 +644,20 @@
   // ---------- ループ ----------
   var last = 0, MANUAL = !!Q.get('manual');
   // 重い端末では解像度を少しずつ下げる（2秒ごとにフレーム間隔の中央値を見る）
-  var perf = { buf: [], t: 0, drops: 0 };
+  // 重い端末向け：約2秒ごとのフレーム間隔の中央値が2回続けて 24ms を超えたら、描画解像度を1段下げる
   function adapt(ms) {
-    if (document.hidden) return;
+    if (document.hidden) { perf.buf.length = 0; return; }
     perf.buf.push(ms);
     if (perf.buf.length < 120) return;
     var b = perf.buf.slice().sort(function (a, c) { return a - c; });
     var med = b[b.length >> 1];
     perf.buf.length = 0;
-    if (med > 24 && perf.drops < 3 && dpr > 1.05) {
-      perf.drops++;
-      F.maxPix = Math.max(1.3e6, (F.maxPix || 3.8e6) * 0.7);
+    perf.windows++;
+    if (perf.windows <= 1) return;           // 起動直後の窓は数えない
+    perf.bad = med > 24 ? perf.bad + 1 : 0;
+    perf.lastMed = med;
+    if (perf.bad >= 2 && perf.level < PIX_LEVELS.length - 1 && dpr > 1.01) {
+      perf.level++; perf.drops++; perf.bad = 0;
       layout();
     }
   }
