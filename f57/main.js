@@ -22,6 +22,7 @@
     { pix: 1.6e6, smax: 620 }
   ];
   var qLevel = 0;
+  var FIXQ = /[?&]fixq\b/.test(location.search); // 確認用: 自動画質低下を止める
   var MAX_PIX = QUALITY[0].pix;
   var ART_SMAX = QUALITY[0].smax;
   var ARTPAD = 1.04;          // ビットマップが覆う範囲（貼り絵半径 = 1）
@@ -268,7 +269,8 @@
   }
 
   // 上の偏光板（角度 chi）越しの色をパレットに
-  function paletteAt(art, chi, expo) {
+  function paletteAt(art, chi, expo, sat) {
+    if (sat === undefined) sat = SAT;
     var c = Math.cos(chi), s = Math.sin(chi);
     var cc = c * c, ss = s * s, s2 = 2 * c * s;
     var B = art.basis, pal = art.pal, rf = art.refl, sh = O.shoulder;
@@ -278,7 +280,8 @@
       var g = (B[k + 1] * cc + B[k + 4] * ss + B[k + 7] * s2) * m;
       var b = (B[k + 2] * cc + B[k + 5] * ss + B[k + 8] * s2) * m;
       var L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      r = L + (r - L) * SAT; g = L + (g - L) * SAT; b = L + (b - L) * SAT;
+      r = L + (r - L) * sat; g = L + (g - L) * sat; b = L + (b - L) * sat;
+      if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0;
       pal[i] = pack(sh(r), sh(g), sh(b));
     }
   }
@@ -528,6 +531,17 @@
     nudge: 0
   };
   var particles = [];
+  // 偏光板のホコリ（シート座標 -1..1）
+  var DUST = (function () {
+    var R = rng(9);
+    var specks = [], fibers = [];
+    for (var i = 0; i < 38; i++) specks.push([R() * 1.9 - 0.95, R() * 1.9 - 0.95, 0.7 + R() * R() * 1.6]);
+    for (var j = 0; j < 4; j++) {
+      var x = R() * 1.6 - 0.8, y = R() * 1.6 - 0.8, a = R() * TAU, l = 0.02 + R() * 0.035;
+      fibers.push([x, y, x + Math.cos(a + 0.8) * l, y + Math.sin(a + 0.8) * l, x + Math.cos(a) * l * 1.8, y + Math.sin(a) * l * 1.8]);
+    }
+    return { specks: specks, fibers: fibers };
+  })();
   var dirty = true;
 
   function chiOf(rot) { return rot + SHEET_AXIS; }
@@ -553,7 +567,14 @@
   var AC = null, master = null, noiseBuf = null, rubGain = null, rubFilt = null;
   function audioInit() {
     try {
-      if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+      if (AC) {
+        if (AC.state !== 'running') {
+          AC.resume();
+          // iOS: ユーザー操作の中で無音を 1 回鳴らしてロック解除
+          var sb = AC.createBufferSource(); sb.buffer = AC.createBuffer(1, 1, 22050); sb.connect(AC.destination); sb.start(0);
+        }
+        return;
+      }
       var C = window.AudioContext || window.webkitAudioContext;
       if (!C) return;
       AC = new C();
@@ -805,10 +826,10 @@
     var c2 = Math.cos(2 * chi);
     var placedish = st.mode === 'placed';
     if (placedish) {
-      if (!st.burstDone && Math.abs(c2) > 0.86) {
+      if (!st.burstDone && Math.abs(c2) > 0.93) {
         st.burstDone = true;
         st.revealedOnce = true;
-        st.boost = 0.42;
+        st.boost = 0.5;
         sndBurst();
         spawnBurst();
         st.peakSign = Math.sign(c2); st.peakArmed = false;
@@ -972,7 +993,8 @@
     var hs = L.hs * (1 + 0.012 * st.lift);
     var sp = sheetPath(st.x, st.y, st.rot, hs);
     var chi = chiOf(st.rot);
-    var expo = WHITE * (st.expo + st.boost);
+    var expo = WHITE * (st.expo + st.boost * 0.12);
+    var sat = SAT + st.boost * 0.45;
 
     // 机の上の部分（ライトボックスの外）: 影と、暗い灰色のフィルム
     ctx.save();
@@ -988,8 +1010,8 @@
     ctx.restore();
 
     // ライトボックスの上: 偏光の色
-    if (!(Math.abs(chi - art.lastChi) <= 1e-5) || !(Math.abs(expo - art.lastExpo) <= 1e-4)) {
-      paletteAt(art, chi, expo);
+    if (!(Math.abs(chi - art.lastChi) <= 1e-5) || !(Math.abs(expo - art.lastExpo) <= 1e-4) || !(Math.abs(sat - art.lastSat) <= 1e-3)) {
+      paletteAt(art, chi, expo, sat);
       renderArt(art);
       var srcC = art.canvas;
       for (var bi = 0; bi < art.chain.length; bi++) {
@@ -997,7 +1019,7 @@
         ch.g.drawImage(srcC, 0, 0, ch.c.width, ch.c.height);
         srcC = ch.c;
       }
-      art.lastChi = chi; art.lastExpo = expo;
+      art.lastChi = chi; art.lastExpo = expo; art.lastSat = sat;
     }
     ctx.save();
     ctx.clip(sp);
@@ -1012,7 +1034,7 @@
       ctx.globalCompositeOperation = 'lighter';
       var bsrc = art.chain[art.chain.length - 1].c;
       var bw = aw * 1.05;
-      ctx.globalAlpha = 0.13 * (1 - bgLum / 0.6);
+      ctx.globalAlpha = Math.min(1, (0.13 + st.boost * 0.9) * (1 - bgLum / 0.6));
       ctx.drawImage(bsrc, L.cx - bw / 2, L.cy - bw / 2, bw, bw);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
@@ -1044,6 +1066,26 @@
     gx.addColorStop(1, base);
     ctx.fillStyle = gx;
     ctx.fill(sp);
+
+    // フィルムの上の小さなホコリと繊維（暗い地では光り、明るい地では影になる）
+    ctx.save();
+    ctx.translate(st.x, st.y); ctx.rotate(st.rot);
+    var dk = bgLum > 0.45;
+    ctx.fillStyle = dk ? 'rgba(30,30,30,0.22)' : 'rgba(235,240,255,' + (0.12 + 0.28 * (1 - bgLum)).toFixed(3) + ')';
+    for (var di = 0; di < DUST.specks.length; di++) {
+      var d = DUST.specks[di];
+      ctx.fillRect(d[0] * hs, d[1] * hs, d[2], d[2]);
+    }
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    for (var fi = 0; fi < DUST.fibers.length; fi++) {
+      var f = DUST.fibers[fi];
+      ctx.moveTo(f[0] * hs, f[1] * hs);
+      ctx.quadraticCurveTo(f[2] * hs, f[3] * hs, f[4] * hs, f[5] * hs);
+    }
+    ctx.stroke();
+    ctx.restore();
 
     // ふち
     ctx.lineWidth = 1.2;
@@ -1131,7 +1173,7 @@
         if (win.n >= 90) {
           var avgDraw = win.draw / win.n, avgGap = win.gap / win.n;
           win.n = 0; win.draw = 0; win.gap = 0;
-          if ((avgDraw > 11 || avgGap > 0.038) && qLevel < QUALITY.length - 1) {
+          if ((avgDraw > 11 || avgGap > 0.038) && qLevel < QUALITY.length - 1 && !FIXQ) {
             qLevel++;
             perf.level = qLevel;
             MAX_PIX = QUALITY[qLevel].pix; ART_SMAX = QUALITY[qLevel].smax;
