@@ -73,6 +73,23 @@ const HELPERS = () => {
     await snap('4pearl');
     await page.evaluate(() => __f66.advance(12));
     await snap('5after');
+    // failure and repair: a second can of water tips the leaf, push the raised side, rain refills it
+    await page.evaluate(([w, h]) => {
+      const f = __f66; H.dipAt(w - 60, h * 0.2, 2.2); H.pour(0.15, 0, 3.5);
+      if (f.st.phase !== 'spill') { H.dipAt(w - 60, h * 0.2, 2.2); H.pour(0.3, 0, 3.5); }
+      let n = 0; while (f.st.phase !== 'spill' && n++ < 3000) f.advance(1 / 120); f.advance(1.1);
+    }, [w, h]);
+    await snap('6spill');
+    await page.evaluate(() => __f66.advance(0.5));
+    await snap('6spill_b');
+    await page.evaluate(() => { const f = __f66; let n = 0; while (f.st.phase !== 'tipped' && n++ < 3000) f.advance(1 / 120); n = 0; while (f.st.hint.alpha < 0.9 && n++ < 2400) f.advance(1 / 120); f.advance(0.8); });
+    await snap('7tipped_hint');
+    await page.evaluate(() => {
+      const f = __f66, [x, y] = f.toLeafCss(-f.st.spillDir[0] * 0.6, -f.st.spillDir[1] * 0.6);
+      for (let i = 0; i < 4; i++) { f.down(20, x, y); f.advance(0.15); f.up(20); f.advance(0.3); }
+      let n = 0; while (!f.st.rain && n++ < 2400) f.advance(1 / 120); f.advance(1.6);
+    });
+    await snap('8rain');
     await page.close();
   }
 

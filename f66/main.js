@@ -65,8 +65,9 @@ function colOf(p) {
   const q = f.map((x) => Math.round(x * 4));
   let qs = q[0] + q[1] + q[2];
   if (!qs) { const i = f.indexOf(Math.max(...f)); q[i] = 1; qs = 1; }
-  const rgb = fracRGB([q[0] / qs, q[1] / qs, q[2] / qs]);
+  let rgb = fracRGB([q[0] / qs, q[1] / qs, q[2] / qs]);
   const mud = f[0] > 0.16 && f[1] > 0.16 && f[2] > 0.16;
+  if (mud) rgb = [lerp(rgb[0], 158, 0.75), lerp(rgb[1], 98, 0.75), lerp(rgb[2], 50, 0.75)];   // all three: muddy cocoa
   return { rgb, s, key: q.join(''), mud, f };
 }
 const rgbStr = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
@@ -1097,7 +1098,10 @@ function computeTarget(dt) {
   if (st.phase === 'spill' || st.phase === 'tipped') {
     // the overloaded leaf tipped on its stalk; it stays leaning until pushed back up
     const [dx, dy] = st.spillDir;
-    let amt = st.phase === 'spill' ? 0.5 * smooth(0, 0.45, st.pt) * (1 - 0.68 * smooth(1.3, 2.4, st.pt)) : 0.16 * (1 - st.right);
+    // spill: a little wobble ("oops"), then it leans over and the water slides off
+    let amt = st.phase === 'spill'
+      ? 0.035 * Math.sin(st.pt * 22) * (1 - smooth(0.3, 0.6, st.pt)) + 0.46 * smooth(0.45, 1.6, st.pt) * (1 - 0.56 * smooth(2.2, 3.1, st.pt))
+      : 0.2 * (1 - st.right);
     if (st.phase === 'tipped') amt += 0.012 * Math.sin(st.clock * 2.1);
     tx = dx * amt; ty = dy * amt;
     if (np && st.phase === 'tipped') {
@@ -1181,7 +1185,7 @@ function updateHint(dt) {
   if (h.on) {
     h.t += dt;
     h.alpha = smooth(0, 0.35, h.t) * (1 - smooth(2.7, 3.2, h.t));
-    if (h.t > 3.2) { h.on = false; h.next = st.clock + 4.5; }
+    if (h.t > 3.2) { h.on = false; h.next = st.clock + (h.mode === 'right' ? 1.5 : 4.5); }
   } else h.alpha = 0;
 }
 
@@ -1199,6 +1203,7 @@ function stepDrop(d, dt, env) {
   }
   const wh = Math.min(68, base * 1.15);
   d.hv += (-wh * wh * d.h - 2 * zeta * wh * d.hv) * dt; d.h += d.hv * dt;
+  if (d.h > 0.32) { d.h = 0.32; if (d.hv > 0) d.hv *= -0.5; } else if (d.h < -0.34) { d.h = -0.34; if (d.hv < 0) d.hv *= -0.5; }
   // rolling stretches the drop a little along its path
   const sp = Math.hypot(d.vu, d.vv);
   if (sp > 0.05 && d.z === 0) {
@@ -1268,7 +1273,7 @@ function stepDrop(d, dt, env) {
 }
 
 function escapes(d, vr, nx, ny) {
-  if (st.phase === 'spill') return vr > -0.2;
+  if (st.phase === 'spill') return st.pt > 0.55 && vr > -0.2;
   if (st.phase === 'tipped') return nx * st.spillDir[0] + ny * st.spillDir[1] > 0.25 && vr > -0.1;
   if (d.nm > 0) return false;                         // just burst apart: they stay on the leaf
   if (d.z > 0.012 && vr > 0.3) return true;          // flung while hopping (shaken too hard)
@@ -1277,7 +1282,16 @@ function escapes(d, vr, nx, ny) {
 function fallOff(d, nx, ny) {
   d.dead = true;
   const h0 = -(tilt.x * d.u + tilt.y * d.v) + d.c + d.z;
-  fallers.push({ u: d.u, v: d.v, h: h0, vu: d.vu + nx * 0.35, vv: d.vv + ny * 0.35, vh: Math.max(d.vz, 0.25), a: d.a, col: d.col, V: d.V });
+  // a big drop pours over the edge as several gulps
+  const n = d.a > 0.08 ? 6 : d.a > 0.05 ? 3 : 1, a = n > 1 ? aOf(d.V / n) : d.a;
+  for (let i = 0; i < n; i++) {
+    const j = n > 1 ? (i / (n - 1) - 0.5) * d.a * 1.6 : 0;
+    fallers.push({
+      u: d.u - ny * j, v: d.v + nx * j, h: h0 + (n > 1 ? i * 0.03 : 0),
+      vu: d.vu + nx * (0.35 + 0.08 * i), vv: d.vv + ny * (0.35 + 0.08 * i), vh: Math.max(d.vz, 0.25) + (n > 1 ? 0.1 * i : 0),
+      a, col: d.col, V: d.V / n,
+    });
+  }
   if (st.phase === 'play' || st.phase === 'pearl' || st.phase === 'after') {
     st.round.lost += d.V; st.round.flyT.push([st.clock, d.V]);
   }
@@ -1356,7 +1370,7 @@ function step(dt) {
     env.bowl = 0.06;              // the pearl settles toward the heart of the leaf
     if (drops.length > 1) env.attract = 2.5;
   } else {                        // spill / tipped: the water slides off
-    env.bowl = 0; env.pin = 0; env.drag = st.phase === 'spill' ? 0.8 : 2.2;
+    env.bowl = 0; env.pin = 0; env.drag = 2.2;
   }
   stepSquash(dt);
   for (const d of drops) { if (d.hold > 0) d.hold -= dt; else stepDrop(d, dt, env); if (d.swirl) { d.swirl.t += dt; if (d.swirl.t > 3) d.swirl = null; } }
@@ -1384,8 +1398,8 @@ function step(dt) {
   } else if (st.phase === 'pearl') {
     if (st.pt > 6.5) { st.phase = 'after'; st.pt = 0; }
   } else if (st.phase === 'spill') {
-    if (st.pt > 1.7) for (const d of drops) { d.vu += st.spillDir[0] * 6 * dt; d.vv += st.spillDir[1] * 6 * dt; }
-    if (st.pt > 2.6) {
+    if (st.pt > 2.3) for (const d of drops) { d.vu += st.spillDir[0] * 6 * dt; d.vv += st.spillDir[1] * 6 * dt; }
+    if (st.pt > 3.1) {
       for (const d of drops) if (!d.dead) fallOff(d, st.spillDir[0], st.spillDir[1]);
       drops = [];
       st.phase = 'tipped'; st.pt = 0; st.right = 0;
@@ -1973,14 +1987,15 @@ function drawBigDrop(c, d) {
     cs = lerp(d.swirl.oldS, cs, q);
   }
   if (crgb && cs > 0.02) {
-    const k = 0.8 * cs;
+    cs = Math.min(1, cs * 1.3);
+    const k = 0.92 * cs;
     c.globalCompositeOperation = 'multiply';
     c.fillStyle = rgbStr([lerp(255, crgb[0], k), lerp(255, crgb[1], k), lerp(255, crgb[2], k)], 1);
     c.fillRect(-1.5, -1.5, 3, 3);
     c.globalCompositeOperation = 'source-over';
     const g0 = c.createRadialGradient(0.1, 0.35, 0, 0, 0.1, 1.05);
-    g0.addColorStop(0, rgbStr([lerp(crgb[0], 255, 0.35), lerp(crgb[1], 255, 0.35), lerp(crgb[2], 255, 0.35)], 0.5 * cs));
-    g0.addColorStop(1, rgbStr(crgb, 0.18 * cs));
+    g0.addColorStop(0, rgbStr([lerp(crgb[0], 255, 0.3), lerp(crgb[1], 255, 0.3), lerp(crgb[2], 255, 0.3)], 0.62 * cs));
+    g0.addColorStop(1, rgbStr(crgb, 0.32 * cs));
     c.fillStyle = g0; c.fillRect(-1.5, -1.5, 3, 3);
   }
   if (d.swirl) {
