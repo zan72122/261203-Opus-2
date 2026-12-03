@@ -92,7 +92,8 @@
     S.maxE = maxE;
   };
 
-  // ---- field-line ridge pattern (iron filings line up along field lines) ----
+  // ---- mountain range along the magnet's axis (the strongest field path through both poles) ----
+  //  a band of sand with peaks along it; the peaks rise and fall slowly ("波打つ山脈")
   S.ridges = function (mg, t) {
     const R = S.R;
     if (mg.align < 0.003) {
@@ -101,24 +102,23 @@
     }
     S.rOn = true;
     const NX = S.NX, NY = S.NY, cx = S.cx, cy = S.cy;
-    const a = mg.a, nX = mg.x - a, sX = mg.x + a, py = mg.y, n = mg.lines;
-    const rad2 = 0.42 * 0.42;
+    const L = mg.rangeL, W = mg.rangeW;
+    const k = 2 * Math.PI / mg.rangeWave;
     for (let j = 0; j < NY; j++) {
-      const y = (j + 0.5) * cy, dy = y - py;
-      let k = j * NX;
-      for (let i = 0; i < NX; i++, k++) {
-        const x = (i + 0.5) * cx;
-        const dxN = x - nX, dxS = x - sX;
-        const rc2 = (x - mg.x) * (x - mg.x) + dy * dy;
-        if (rc2 > rad2) { R[k] = 0; continue; }
-        const psi = Math.atan2(dy, dxN) - Math.atan2(dy, dxS);
-        const rN2 = dxN * dxN + dy * dy, rS2 = dxS * dxS + dy * dy;
-        const along = 0.5 * Math.log((rN2 + 1e-5) / (rS2 + 1e-5));
-        const c = 0.5 + 0.5 * Math.cos(n * psi + 0.35 * Math.sin(along * 2.6 + t * 0.35));
-        const bump = 0.7 + 0.3 * Math.cos(along * 4.2 - t * 0.25);
-        let fade = (Math.sqrt(rc2) - 0.26) / 0.16;
-        fade = fade < 0 ? 1 : (fade > 1 ? 0 : 1 - fade * fade * (3 - 2 * fade));
-        R[k] = c * c * c * bump * fade;
+      const y = (j + 0.5) * cy, dy = y - mg.y;
+      let kk = j * NX;
+      if (dy > 0.13 || dy < -0.13) { for (let i = 0; i < NX; i++) R[kk + i] = 0; continue; }
+      for (let i = 0; i < NX; i++, kk++) {
+        const x = (i + 0.5) * cx, dx = x - mg.x;
+        const ax = dx < 0 ? -dx : dx;
+        if (ax > L) { R[kk] = 0; continue; }
+        const yc = 0.011 * Math.sin(dx * 17 + 0.8) * (ax / L);
+        const w = W * (1 + 0.3 * Math.cos(dx * 29 + 1.3));
+        const q = (dy - yc) / w;
+        const band = Math.exp(-q * q);
+        const crest = 0.6 + 0.4 * Math.cos(dx * k - t * 0.55);
+        let f = (L - ax) / 0.1; f = f > 1 ? 1 : f * f * (3 - 2 * f);
+        R[kk] = band * crest * f;
       }
     }
   };
@@ -148,7 +148,7 @@
           uy += (R[k + NX] - R[k - NX]) * st;
         }
         const mm = m[k];
-        if (mm > 2.4) { const c = 1 / (1 + 0.45 * (mm - 2.4)); ux *= c; uy *= c; }
+        if (mm > 2.2) { const c = mm > 3.6 ? 0 : 1 - (mm - 2.2) / 1.4; ux *= c; uy *= c; }
         vx[k] = ux; vy[k] = uy;
         act += Math.sqrt(ux * ux + uy * uy) * (mm < 2 ? mm : 2);
       }
@@ -169,6 +169,13 @@
     }
   };
 
+  // movable part of a cell's sand: the bottom ~0.3 stays put, so the tray is never scraped bare
+  function mob(m) {
+    if (m <= 0.32) return 0;
+    if (m < 0.72) { const t = (m - 0.32) / 0.4; return m * t * t; }
+    return m;
+  }
+
   // upwind, mass-conserving advection
   S.advect = function (h) {
     const NX = S.NX, NY = S.NY, m = S.m, vx = S.vx, vy = S.vy, fx = S.fx, fy = S.fy;
@@ -176,7 +183,7 @@
       let k = j * NX;
       for (let i = 0; i < NX - 1; i++, k++) {
         const u = (vx[k] + vx[k + 1]) * 0.5 * h;
-        fx[k] = u > 0 ? u * m[k] : u * m[k + 1];
+        fx[k] = u > 0 ? u * mob(m[k]) : u * mob(m[k + 1]);
       }
       fx[k] = 0;
     }
@@ -184,7 +191,7 @@
       let k = j * NX;
       for (let i = 0; i < NX; i++, k++) {
         const u = (vy[k] + vy[k + NX]) * 0.5 * h;
-        fy[k] = u > 0 ? u * m[k] : u * m[k + NX];
+        fy[k] = u > 0 ? u * mob(m[k]) : u * mob(m[k + NX]);
       }
     }
     const kl = (NY - 1) * NX;
@@ -237,8 +244,9 @@
 
   // ---- spike target length (world units) per cell ----
   S.target = function (mg) {
-    const NX = S.NX, NY = S.NY, cx = S.cx, cy = S.cy, E = S.E, m = S.m, T = S.T;
+    const NX = S.NX, NY = S.NY, cx = S.cx, cy = S.cy, E = S.E, m = S.m, T = S.T, R = S.R;
     const far = mg.far, farR = mg.farR, gain = mg.gain;
+    const al = S.rOn ? mg.align : 0;
     const a = mg.a, nX = mg.x - a, sX = mg.x + a, py = mg.y, zf = mg.zf;
     for (let j = 0; j < NY; j++) {
       const y = (j + 0.5) * cy, dy = y - py, dy2 = dy * dy;
@@ -248,21 +256,23 @@
         let e = E[k];
         if (far > 0) {
           const dx = x - mg.x, r2 = dx * dx + dy2;
-          if (r2 < 0.2) {
+          if (r2 < 0.3) {
             const r = Math.sqrt(r2);
             if (r < farR) {
               const edge = farR - r;
               const w = edge > 0.06 ? 1 : edge / 0.06;
-              e += far * 1.1 * w * Math.exp(-r2 * 16);
+              e += far * 1.5 * w * Math.exp(-r2 * 12);
             }
           }
         }
         let s = (e - 0.2) / 1.25; s = s < 0 ? 0 : (s > 1 ? 1 : s); s = s * s * (3 - 2 * s);
         let mt = (m[k] - 0.35) / 1.0; mt = mt < 0 ? 0 : (mt > 1.5 ? 1.5 : mt);
         let tl = gain * s * mt;
+        if (al > 0) tl *= 1 - 0.6 * al + 1.45 * al * R[k];
         const dN = (x - nX) * (x - nX) + dy2, dS = (x - sX) * (x - sX) + dy2;
         const cap = 0.8 * zf + 0.9 * Math.sqrt(dN < dS ? dN : dS);
         if (tl > cap) tl = cap;
+        if (tl > 0.052) tl = 0.052;
         T[k] = tl;
       }
     }

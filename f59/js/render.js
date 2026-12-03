@@ -7,7 +7,7 @@
 
   const MAXREC = 8000;
   const HAIR_PX = 7;          // shorter spikes are drawn as batched strokes
-  const CROWN_N = 20;         // spikes in each pole cluster (13 ring + 7 inner)
+  const CROWN_N = 22;         // spikes in each pole cluster (16 ring + 6 inner)
 
   R.init = function (cv, dpr, quality) {
     R.cv = cv; R.dpr = dpr;
@@ -84,8 +84,8 @@
         ang: new Float32Array(CROWN_N), rad: new Float32Array(CROWN_N), r1: new Float32Array(CROWN_N),
         fdx: new Float32Array(CROWN_N), fdy: new Float32Array(CROWN_N), vr: new Uint8Array(CROWN_N) };
       for (let i = 0; i < CROWN_N; i++) {
-        if (i < 13) { c.ang[i] = i / 13 * Math.PI * 2 + (Math.random() - 0.5) * 0.25; c.rad[i] = 0.92 + Math.random() * 0.16; }
-        else { c.ang[i] = (i - 13) / 7 * Math.PI * 2 + Math.random(); c.rad[i] = i === 13 ? 0 : 0.3 + Math.random() * 0.25; }
+        if (i < 16) { c.ang[i] = i / 16 * Math.PI * 2 + (Math.random() - 0.5) * 0.12; c.rad[i] = 0.95 + Math.random() * 0.1; }
+        else { c.ang[i] = (i - 16) / 6 * Math.PI * 2 + Math.random(); c.rad[i] = i === 16 ? 0 : 0.3 + Math.random() * 0.25; }
         c.r1[i] = Math.random();
         const fa2 = c.ang[i] + (Math.random() - 0.5);
         c.fdx[i] = Math.cos(fa2); c.fdy[i] = Math.sin(fa2);
@@ -177,7 +177,7 @@
     const tx = V.px, ty = V.py;
     const dx = tx - bx, dy = ty - by;
     const pl = dx * dx + dy * dy;
-    if (pl < 1.4) return;
+    if (pl < 4) return;
     if (pl < HAIR_PX * HAIR_PX) { pushHair(bx, by, tx, ty); return; }
     let w = L * wf * ps; if (w < 2) w = 2;
     pushSprite(bx, by, tx, ty, w, v, depth);
@@ -221,7 +221,7 @@
       const bl = Math.sqrt(bx * bx + by * by + bz * bz) + 1e-9;
       bx /= bl; by /= bl; bz /= bl;
       // chains in a nearly horizontal field have no "up" side → stand them straight (no seam)
-      const lam = bz * 2.4 > 1 ? 0.8 : bz * 2.4 * 0.8;
+      const lam = bz * 2.4 > 1 ? 0.36 : bz * 2.4 * 0.36;
       bx *= lam; by *= lam; bz = 1;
       { const nl = 1 / Math.sqrt(bx * bx + by * by + 1); bx *= nl; by *= nl; bz = nl; }
       const fieldOn = bl > 0.05 ? 1 : bl / 0.05;
@@ -239,13 +239,15 @@
       }
       const el = 1 / (Math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-9);
       const zb = (m[k] * W0 + m[k + 1] * W1 + m[k2] * W2 + m[k2 + 1] * W3) * t0;
-      emit(x, y, zb, ex * el, ey * el, ez * el, L * (1 - 0.3 * fl), vr[a], 0.36, y);
+      emit(x, y, zb, ex * el, ey * el, ez * el, L * (1 - 0.3 * fl), vr[a], 0.27, y);
     }
   }
 
+  // pole clusters: a ring of tall spikes rising around each leg (the "crown") + a few under the pole
   function updateCrowns(dt, t, mg, st) {
     const MAG = A.MAG;
-    const ca = st.crownAmt, Rc = st.crownR;
+    const ca = st.crownAmt, Rc = st.crownR, t0 = V.t0;
+    const zf = mg.zf;
     for (let p = 0; p < 2; p++) {
       const c = R.crowns[p];
       const px = mg.x + (p ? MAG.a : -MAG.a), py = mg.y;
@@ -254,35 +256,46 @@
       const k = 140, d = 2 * Math.sqrt(k) * 0.75;
       c.vx += ((px - c.x) * k - c.vx * d) * dt; c.vy += ((py - c.y) * k - c.vy * d) * dt;
       c.x += c.vx * dt; c.y += c.vy * dt;
-      const inTray = V.inside(c.x, c.y, 0.012);
-      const e = S.sampleE(c.x, c.y), mm = inTray ? S.sampleM(c.x, c.y) : 0;
+      const e = S.sampleE(c.x, c.y);
       let s = (e - 0.22) / 1.0; s = s < 0 ? 0 : (s > 1 ? 1 : s); s = s * s * (3 - 2 * s);
-      let mt = (mm - 0.25) / 1.2; mt = mt < 0 ? 0 : (mt > 1.6 ? 1.6 : mt);
-      const zf = mg.zf;
-      let H = st.crownGain * s * mt;
-      const cap = zf * 0.86;
-      // drag: when the magnet moves, the cluster leans back
+      const H = st.crownGain * Math.sqrt(s);
       const lagx = (c.x - px) * 6, lagy = (c.y - py) * 6;
-      const zb = mm * V.t0;
       for (let i = 0; i < CROWN_N; i++) {
-        const ring = i < 13;
-        const prof = ring ? (0.55 + 0.45 * ca) * (0.85 + 0.3 * c.r1[i]) : (0.75 - 0.35 * ca) * (0.7 + 0.5 * c.r1[i]) * (i === 13 ? 1.12 : 1);
-        let tgt = H * prof;
-        if (tgt > cap) tgt = cap * (0.9 + 0.1 * c.r1[i]);
+        const ring = i < 16;
+        const rr = ring ? Rc * c.rad[i] : Rc * 0.5 * c.rad[i];
+        const ca2 = Math.cos(c.ang[i]), sa2 = Math.sin(c.ang[i]);
+        const bxp = c.x + ca2 * rr, byp = c.y + sa2 * rr;
+        const inTray = V.inside(bxp, byp, 0.01);
+        const mm = inTray ? S.sampleM(bxp, byp) : 0;
+        let mt = (mm - 0.3) / 1.0; mt = mt < 0 ? 0 : (mt > 1.4 ? 1.4 : mt);
+        const zb = mm * t0;
+        let tgt;
+        if (ring) {
+          // beside the leg: may rise past the pole face, a real crown
+          tgt = H * mt * (0.55 + 0.45 * ca) * (0.9 + 0.2 * c.r1[i]);
+          const cap = Math.min(0.09, zf * 1.25);
+          if (tgt > cap) tgt = cap * (0.88 + 0.12 * c.r1[i]);
+        } else {
+          tgt = H * mt * (0.8 - 0.25 * ca) * (0.7 + 0.5 * c.r1[i]);
+          const cap = Math.max(0, zf - zb) * 0.85;
+          if (tgt > cap) tgt = cap;
+        }
         let L = c.len[i];
-        if (tgt > L) L += (tgt - L) * Math.min(1, dt * (3 + 3 * c.r1[i]));
+        if (tgt > L) L += (tgt - L) * Math.min(1, dt * (2.4 + 3 * c.r1[i]) * (0.7 + 1.3 * st.climax));
         else L += (tgt - L) * Math.min(1, dt * 2.6);
         let fl = c.fall[i];
         if (tgt < L * 0.55 && L > 0.004) { fl += dt * (1.6 + 2 * c.r1[i]); if (fl > 1) fl = 1; }
         else if (fl > 0) { fl -= dt * 2; if (fl < 0) fl = 0; }
         c.len[i] = L; c.fall[i] = fl;
         if (L < 0.0015) continue;
-        const rr = Rc * c.rad[i] * (ring ? 1 : 1);
-        const ca2 = Math.cos(c.ang[i]), sa2 = Math.sin(c.ang[i]);
-        const bxp = c.x + ca2 * rr, byp = c.y + sa2 * rr;
-        // aim at the edge of the pole face above (field lines converge on it)
-        const txp = px + ca2 * MAG.wl * 0.38 * c.rad[i], typ = py + sa2 * MAG.wl * 0.3 * c.rad[i];
-        let ex = (txp - bxp) - lagx * 0.04, ey = (typ - byp) - lagy * 0.04, ez = zf;
+        let ex, ey, ez;
+        if (ring) {
+          // mostly upright, leaning a little in toward the leg
+          ex = -ca2 * 0.2 - lagx * 0.04; ey = -sa2 * 0.2 - lagy * 0.04; ez = 1;
+        } else {
+          const txp = px + ca2 * MAG.wl * 0.3 * c.rad[i], typ = py + sa2 * MAG.wl * 0.25 * c.rad[i];
+          ex = (txp - bxp) - lagx * 0.04; ey = (typ - byp) - lagy * 0.04; ez = Math.max(0.02, zf - zb);
+        }
         let el = 1 / Math.sqrt(ex * ex + ey * ey + ez * ez);
         ex *= el; ey *= el; ez *= el;
         if (st.agit > 0) { ex += st.agit * 0.05 * Math.sin(t * 4.7 + i * 2.1); }
@@ -291,7 +304,7 @@
           ex = ex * (1 - f2) + c.fdx[i] * f2; ey = ey * (1 - f2) + c.fdy[i] * f2; ez = ez * (1 - f2) + 0.18 * f2;
         }
         el = 1 / Math.sqrt(ex * ex + ey * ey + ez * ez);
-        emit(bxp, byp, zb, ex * el, ey * el, ez * el, L * (1 - 0.3 * fl), c.vr[i], ring ? 0.42 : 0.38, byp);
+        emit(bxp, byp, zb, ex * el, ey * el, ez * el, L * (1 - 0.3 * fl), c.vr[i], ring ? 0.3 : 0.28, byp);
       }
     }
   }
@@ -300,20 +313,20 @@
     if (nHair <= 0) return;
     const h = R.hair, dpr = R.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.lineCap = 'round';
+    ctx.lineCap = 'butt';
     ctx.beginPath();
     for (let i = 0; i < nHair; i++) {
       const o = i * 4;
       ctx.moveTo(h[o], h[o + 1]); ctx.lineTo(h[o + 2], h[o + 3]);
     }
-    ctx.strokeStyle = 'rgba(10,10,12,0.92)'; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.strokeStyle = 'rgba(12,12,14,0.82)'; ctx.lineWidth = 1.25; ctx.stroke();
     ctx.beginPath();
     for (let i = 0; i < nHair; i++) {
       const o = i * 4;
       const mx = (h[o] + h[o + 2]) * 0.5, my = (h[o + 1] + h[o + 3]) * 0.5;
       ctx.moveTo(mx - 0.5, my); ctx.lineTo(h[o + 2] - 0.4, h[o + 3]);
     }
-    ctx.strokeStyle = 'rgba(132,134,144,0.5)'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.strokeStyle = 'rgba(140,142,152,0.42)'; ctx.lineWidth = 0.7; ctx.stroke();
   }
 
   function sortSprites() {
@@ -354,7 +367,7 @@
       }
     }
     G.n = j;
-    const rate = Math.min(70, S.activity * 22 + st.climaxRise * 60);
+    const rate = Math.min(70, S.activity * 40 + st.agit * 22 + st.climaxRise * 60);
     let spawn = rate * dt;
     while (spawn > 0 && G.n < 160) {
       if (spawn < 1 && Math.random() > spawn) break;

@@ -14,7 +14,7 @@
 
   // World units: tray interior spans x∈[0,W], y∈[0,D] (y = away from viewer), z = up.
   const V = F.view = {
-    EL: 50 * Math.PI / 180,   // camera elevation (looking down)
+    EL: 45 * Math.PI / 180,   // camera elevation (looking down)
     W: 1, D: 0.7,
     wallH: 0.034, rimW: 0.026, cornerR: 0.05,
     t0: 0.006,                // visual thickness of 1.0 unit of sand
@@ -68,7 +68,7 @@
     add(0, D, 0.075); add(V.W, D, 0.075);
     const h = V.home;
     add(h.x - 0.1, h.y - 0.03, 0); add(h.x + 0.1, h.y - 0.03, 0);
-    add(h.x - 0.1, h.y, 0.2); add(h.x + 0.1, h.y, 0.2);
+    add(h.x - 0.11, h.y, 0.21); add(h.x + 0.11, h.y, 0.21);
     return { x0, x1, y0, y1 };
   };
 

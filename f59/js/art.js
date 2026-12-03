@@ -5,7 +5,7 @@
   const A = F.art = {};
 
   // magnet geometry (world units)
-  const MAG = A.MAG = { a: 0.062, wl: 0.048, zA: 0.094, th: 0.042, tipH: 0.03 };
+  const MAG = A.MAG = { a: 0.07, wl: 0.054, zA: 0.1, th: 0.046, tipH: 0.033 };
   MAG.ro = MAG.a + MAG.wl / 2; MAG.ri = MAG.a - MAG.wl / 2;
 
   function mk(w, h) {
@@ -42,87 +42,103 @@
   A.makeNeedles = function (count) {
     const out = [];
     const sw = A.NEEDLE_W, sh = A.NEEDLE_H, baseY = sh * A.BASEF;
-    for (let v = 0; v < count; v++) {
-      const c = mk(sw, sh), g = c.getContext('2d');
-      const hw0 = sw * (0.36 + rnd() * 0.07);
-      const lean = (rnd() - 0.5) * sw * 0.10;
-      const steps = 46, L = [], R = [];
-      const ph1 = rnd() * 6, ph2 = rnd() * 6;
+    // one rough-edged needle (a chain of grains) from base (bx,by) to tip (tx,ty)
+    function needle(g, bx, by, tx, ty, hw, main) {
+      const steps = 34, L = [], R = [];
+      const dx = tx - bx, dy = ty - by, len = Math.hypot(dx, dy);
+      const nx = -dy / len, ny = dx / len;
+      const ph = rnd() * 9;
       for (let s = 0; s <= steps; s++) {
         const t = s / steps; // 0 tip → 1 base
-        const y = 2 + t * (baseY - 2);
-        const prof = Math.pow(t, 1.45);
-        const wob = 1 + 0.10 * Math.sin(t * 23 + ph1) * t + 0.07 * Math.sin(t * 51 + ph2);
-        const w = hw0 * prof * wob + 0.5;
-        const cxl = sw / 2 + lean * (1 - t) * (1 - t);
-        L.push([cxl - w * (1 + 0.08 * Math.sin(t * 37 + ph2)), y]);
-        R.push([cxl + w * (1 + 0.08 * Math.sin(t * 29 + ph1)), y]);
+        const px = tx - dx * t, py = ty - dy * t;
+        const prof = Math.pow(t, 1.15);
+        const rough = 1 + 0.16 * Math.sin(t * 31 + ph) * t + (rnd() - 0.5) * 0.22;
+        const w = hw * prof * rough + 0.45;
+        L.push([px - nx * w, py - ny * w]);
+        R.push([px + nx * w * (0.9 + rnd() * 0.2), py + ny * w]);
       }
       g.beginPath();
       g.moveTo(L[0][0], L[0][1]);
       for (let i = 1; i < L.length; i++) g.lineTo(L[i][0], L[i][1]);
-      // skirt
-      g.quadraticCurveTo(sw * 0.06, sh * 0.95, sw * 0.02, sh);
-      g.lineTo(sw * 0.98, sh);
-      g.quadraticCurveTo(sw * 0.94, sh * 0.95, R[R.length - 1][0], R[R.length - 1][1]);
-      for (let i = R.length - 2; i >= 0; i--) g.lineTo(R[i][0], R[i][1]);
+      for (let i = R.length - 1; i >= 0; i--) g.lineTo(R[i][0], R[i][1]);
       g.closePath();
-      const gr = g.createLinearGradient(0, 0, sw, 0);
-      gr.addColorStop(0, '#6c6c73');
-      gr.addColorStop(0.3, '#404046');
-      gr.addColorStop(0.52, '#202024');
-      gr.addColorStop(0.75, '#111113');
-      gr.addColorStop(1, '#070708');
+      const cx = (bx + tx) / 2;
+      const gr = g.createLinearGradient(cx - hw * 1.1, 0, cx + hw * 1.1, 0);
+      gr.addColorStop(0, main ? '#77777f' : '#5a5a61');
+      gr.addColorStop(0.28, '#45454b');
+      gr.addColorStop(0.5, '#232327');
+      gr.addColorStop(0.78, '#111113');
+      gr.addColorStop(1, '#060607');
       g.fillStyle = gr;
       g.fill();
+      // metallic streak on the lit flank
+      g.beginPath();
+      for (let i = 3; i < L.length - 2; i++) {
+        const p = L[i], q = R[i];
+        const x = p[0] + (q[0] - p[0]) * 0.22, y = p[1] + (q[1] - p[1]) * 0.22;
+        if (i === 3) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.strokeStyle = main ? 'rgba(185,188,198,0.30)' : 'rgba(160,162,172,0.22)';
+      g.lineWidth = Math.max(0.8, hw * 0.16);
+      g.stroke();
+      return { L, R };
+    }
+    for (let v = 0; v < count; v++) {
+      const c = mk(sw, sh), g = c.getContext('2d');
+      const cx = sw / 2 + (rnd() - 0.5) * 2;
+      // sub-needles behind the main one (a natural tuft)
+      const subs = 1 + (rnd() * 3 | 0);
+      for (let s = 0; s < subs; s++) {
+        const side = (s % 2 === 0 ? -1 : 1) * (rnd() < 0.5 ? 1 : 1);
+        const bx = cx + side * sw * (0.06 + rnd() * 0.12);
+        const tx = cx + side * sw * (0.18 + rnd() * 0.16);
+        const ty = sh * (0.30 + rnd() * 0.32);
+        needle(g, bx, baseY + 2, tx, ty, sw * (0.11 + rnd() * 0.07), false);
+      }
+      const tip = needle(g, cx, baseY + 3, cx + (rnd() - 0.5) * sw * 0.12, 2, sw * (0.27 + rnd() * 0.05), true);
+      // grains + glints inside the main needle
       g.save();
-      g.clip();
-      // vertical tone: tip catches a bit more light
-      const vg = g.createLinearGradient(0, 0, 0, sh);
-      vg.addColorStop(0, 'rgba(150,150,160,0.22)');
-      vg.addColorStop(0.35, 'rgba(120,120,130,0.06)');
-      vg.addColorStop(0.85, 'rgba(0,0,0,0.12)');
-      vg.addColorStop(1, 'rgba(0,0,0,0.3)');
-      g.fillStyle = vg; g.fillRect(0, 0, sw, sh);
-      // grains
-      for (let i = 0; i < 900; i++) {
+      g.beginPath();
+      g.moveTo(tip.L[0][0], tip.L[0][1]);
+      for (let i = 1; i < tip.L.length; i++) g.lineTo(tip.L[i][0], tip.L[i][1]);
+      for (let i = tip.R.length - 1; i >= 0; i--) g.lineTo(tip.R[i][0], tip.R[i][1]);
+      g.closePath(); g.clip();
+      for (let i = 0; i < 520; i++) {
         const x = rnd() * sw, y = rnd() * sh;
-        const lit = x < sw * 0.5 ? (1 - x / (sw * 0.5)) : 0;
-        if (rnd() < 0.55) { g.fillStyle = 'rgba(0,0,0,' + (0.25 + rnd() * 0.45).toFixed(2) + ')'; }
-        else { g.fillStyle = 'rgba(' + (120 + lit * 90 | 0) + ',' + (120 + lit * 90 | 0) + ',' + (128 + lit * 92 | 0) + ',' + (0.12 + lit * 0.5 * rnd()).toFixed(2) + ')'; }
-        const s = 0.8 + rnd() * 1.6;
+        const lit = x < cx ? (1 - (x - cx + sw * 0.3) / (sw * 0.3)) : 0;
+        if (rnd() < 0.6) g.fillStyle = 'rgba(0,0,0,' + (0.25 + rnd() * 0.4).toFixed(2) + ')';
+        else g.fillStyle = 'rgba(' + (125 + lit * 80 | 0) + ',' + (126 + lit * 80 | 0) + ',' + (134 + lit * 84 | 0) + ',' + (0.1 + Math.max(0, lit) * 0.4 * rnd()).toFixed(2) + ')';
+        const s = 0.8 + rnd() * 1.4;
         g.fillRect(x, y, s, s);
       }
-      g.restore();
-      // bristles sticking out of the sides
-      g.lineCap = 'round';
-      for (let i = 0; i < 46; i++) {
-        const side = rnd() < 0.5 ? L : R;
-        const idx = 4 + (rnd() * (side.length - 6) | 0);
-        const p = side[idx];
-        const t = idx / steps;
-        const dir = side === L ? -1 : 1;
-        const len = (2 + rnd() * 6) * (0.4 + t);
-        g.strokeStyle = side === L ? 'rgba(95,95,104,0.75)' : 'rgba(8,8,9,0.85)';
-        g.lineWidth = 0.7 + rnd() * 0.9;
-        g.beginPath();
-        g.moveTo(p[0] - dir * 1, p[1]);
-        g.lineTo(p[0] + dir * len * 0.8, p[1] - len * (0.5 + rnd() * 0.6));
-        g.stroke();
+      for (let i = 0; i < 6; i++) {
+        const idx = 2 + (rnd() * (tip.L.length - 6) | 0);
+        const p = tip.L[idx], q = tip.R[idx];
+        const x = p[0] + (q[0] - p[0]) * (0.1 + rnd() * 0.25);
+        g.fillStyle = 'rgba(220,224,234,' + (0.35 + rnd() * 0.4).toFixed(2) + ')';
+        g.fillRect(x, p[1], 1 + rnd() * 1.2, 1 + rnd() * 1.4);
       }
-      // specular glints on the lit flank
+      g.restore();
+      // a few loose strands along the needle (not regular bristles)
+      g.lineCap = 'butt';
       for (let i = 0; i < 7; i++) {
-        const idx = 3 + (rnd() * (L.length - 8) | 0);
-        const p = L[idx], q = R[idx];
-        const x = p[0] + (q[0] - p[0]) * (0.12 + rnd() * 0.25);
-        g.fillStyle = 'rgba(215,220,230,' + (0.35 + rnd() * 0.4).toFixed(2) + ')';
-        g.fillRect(x, p[1], 1.2 + rnd() * 1.2, 1.2 + rnd() * 1.6);
+        const side = rnd() < 0.5 ? tip.L : tip.R;
+        const idx = 8 + (rnd() * (side.length - 12) | 0);
+        const p = side[idx];
+        const dir = side === tip.L ? -1 : 1;
+        const len = 3 + rnd() * 6;
+        g.strokeStyle = side === tip.L ? 'rgba(80,80,88,0.6)' : 'rgba(6,6,7,0.8)';
+        g.lineWidth = 0.6 + rnd() * 0.6;
+        g.beginPath();
+        g.moveTo(p[0], p[1]);
+        g.lineTo(p[0] + dir * len * 0.35, p[1] - len);
+        g.stroke();
       }
       // fade the skirt into the sand
       g.globalCompositeOperation = 'destination-in';
       const mg = g.createLinearGradient(0, 0, 0, sh);
       mg.addColorStop(0, 'rgba(0,0,0,1)');
-      mg.addColorStop(A.BASEF - 0.01, 'rgba(0,0,0,1)');
+      mg.addColorStop(A.BASEF - 0.015, 'rgba(0,0,0,1)');
       mg.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = mg; g.fillRect(0, 0, sw, sh);
       g.globalCompositeOperation = 'source-over';
