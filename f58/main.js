@@ -270,7 +270,7 @@
   function crustSector(a) { return ((Math.floor((a + Math.PI) / TAU * NSEC) % NSEC) + NSEC) % NSEC; }
 
   // ---------- 入力 ----------
-  var ptr = { id: -1, down: false, x: 0, y: 0, lx: 0, ly: 0, sx: 0, sy: 0, t0: 0, moved: 0, mode: '', lastMoveT: 0, lts: 0, ang: null, revT: -9, revTy: -9, lastSx: 0, lastSy: 0, idx: -1, segDx: 0, segDy: 0, segT0: 0, segX0: 0 };
+  var ptr = { id: -1, down: false, x: 0, y: 0, lx: 0, ly: 0, sx: 0, sy: 0, t0: 0, moved: 0, mode: '', lastMoveT: 0, ang: null, revT: -9, revTy: -9, lastSx: 0, lastSy: 0, idx: -1, segDx: 0, segDy: 0, segT0: 0, segX0: 0 };
   function potView() {
     return S.zoom < 0.25 && (S.phase === 'intro' || S.phase === 'cool' || S.phase === 'pull' || S.phase === 'return');
   }
@@ -363,7 +363,7 @@
     try { cv.setPointerCapture(e.pointerId); } catch (er) { /* noop */ }
     ptr.id = e.pointerId; ptr.down = true;
     ptr.x = ptr.lx = ptr.sx = e.clientX; ptr.y = ptr.ly = ptr.sy = e.clientY;
-    ptr.t0 = S.t; ptr.moved = 0; ptr.lastMoveT = S.t; ptr.lts = e.timeStamp; ptr.ang = null;
+    ptr.t0 = S.t; ptr.moved = 0; ptr.lastMoveT = S.t; ptr.ang = null;
     ptr.lastSx = ptr.lastSy = 0; ptr.hist = [{ t: S.t, y: e.clientY }];
     ptr.segDx = ptr.segDy = 0; ptr.segT0 = S.t; ptr.segX0 = e.clientX;
     S.idle = 0; S.touched = true;
@@ -820,9 +820,10 @@
       var d = S.flyDrops[i];
       d.vz -= 9.8 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
       if (d.z <= POT.stoveZ + 0.02 && d.vz < 0) {
+        S.flyDrops.splice(i, 1);
+        if (S.puddles.length >= 10) continue;   // こんろの上は多くても10粒まで
         var spot2 = stoveSpot(Math.atan2(d.y, d.x), Math.max(POT.Ro * 1.25, hyp(d.x, d.y)));
         S.puddles.push({ x: spot2[0], y: spot2[1], z: POT.stoveZ, r: d.r * 1.8, t0: S.t });
-        S.flyDrops.splice(i, 1);
         discover('puddle'); sfx('plop', -1);
       }
     }
