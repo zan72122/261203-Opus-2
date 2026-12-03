@@ -24,7 +24,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await sleep(500);
     await page.mouse.click(40, cy + R * 0.12);
     const t0 = Date.now();
-    while ((await st()).scene !== 'wall' && Date.now() - t0 < 20000) await sleep(300);
+    while ((await st()).paper !== 'soak' && Date.now() - t0 < 8000) await sleep(100);
+    await sleep(1500 + (r % 3) * 1200); // 少し待ってから持ち上げる
+    await page.mouse.click(cx, cy);
+    while ((await st()).scene !== 'wall' && Date.now() - t0 < 30000) await sleep(300);
     await sleep(1300);
     const s = await st();
     console.log('round', r + 1, 'scene', s.scene, 'hung', s.hung, 'heapMB', s.heap, 'secs', ((Date.now() - t0) / 1000).toFixed(1));
@@ -32,6 +35,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.mouse.click(W / 2, H / 2);
     await sleep(1800);
   }
+  // 保存: 読み込み直しても干した紙と見つけた印が残っているか
+  const before = await st();
+  await page.reload(); await sleep(1500);
+  const after = await st();
+  console.log('reload hung', before.hung, '->', after.hung, 'seen', JSON.stringify(before.seen), '->', JSON.stringify(after.seen));
   console.log('errors', errors.length ? errors : 'none');
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

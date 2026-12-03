@@ -1166,7 +1166,7 @@
     if (knockE >= 3.4) { slosh(ang); knockE = 1.8; return; }
     if (hasInk()) {
       round.waveKnocks++;
-      waves.push({ sx, sy, t0: now, A: 0.03 + Math.random() * 0.012, k: TAU / (0.3 + Math.random() * 0.12), ph: Math.random() * TAU, c: 2.0, dur: 1.25 });
+      waves.push({ sx, sy, t0: now, A: 0.045 + Math.random() * 0.015, k: TAU / (0.2 + Math.random() * 0.07), ph: Math.random() * TAU, c: 2.0, dur: 1.25 });
     }
     note('knock');
   }
@@ -1237,7 +1237,7 @@
     fan.sv += 7 + s * 4; fan.lift = 1;
     const [ex, ey] = fanN(), px = -ey, py = ex;
     round.puffs++;
-    if (hasInk()) { round.windPuffs++; winds.push({ ex, ey, t0: now + 0.08, dur: 0.8, S: 0.06 * s, ph: Math.random() * TAU }); }
+    if (hasInk()) { round.windPuffs++; winds.push({ ex, ey, t0: now + 0.08, dur: 0.8, S: 0.15 * s, ph: Math.random() * TAU }); }
     windFx.push({ t0: now, s });
     for (let i = 0; i < 3; i++) { const o = (i - 1) * 0.3 + (Math.random() - 0.5) * 0.1; addRipple(ex * 0.8 + px * o, ey * 0.8 + py * o, 0.07 + 0.03 * s, 0.7, 0.35); }
     sPuff(s);
@@ -1254,7 +1254,7 @@
       const p = polys[k], v = p.v, m = p.n * 2;
       for (let i = 0; i < m; i += 2) {
         const rx = v[i] - w.ex, ry = v[i + 1] - w.ey, uu = rx * dx + ry * dy, vv = rx * px + ry * py;
-        const f = Math.exp(-vv * vv * 1.6 - uu * 0.8) * (1 + 0.5 * Math.sin(vv * 13 + w.ph)) * amt;
+        const f = Math.exp(-vv * vv * 1.2 - uu * 0.6) * (1 + 0.85 * Math.sin(vv * 11 + w.ph)) * amt;
         v[i] += dx * f + px * f * vv * 0.5; v[i + 1] += dy * f + py * f * vv * 0.5;
       }
     }
@@ -1266,7 +1266,7 @@
     sGale(); shake(0.5, 3);
     const [ex, ey] = fanN(), px = -ey, py = ex;
     if (hasInk()) {
-      winds.push({ ex, ey, t0: now, dur: 1.1, S: 0.26, ph: Math.random() * TAU });
+      winds.push({ ex, ey, t0: now, dur: 1.1, S: 0.4, ph: Math.random() * TAU });
       for (let i = 0; i < 3; i++) {
         const o = (Math.random() - 0.5) * 0.9;
         glides.push({ x: ex * 0.7 + px * o, y: ey * 0.7 + py * o, vx: -ex * 1.8 + px * (Math.random() - 0.5) * 2.4, vy: -ey * 1.8 + py * (Math.random() - 0.5) * 2.4 });
@@ -1478,7 +1478,7 @@
       if (sp > 3) { sSplash(); for (let i = 0; i < 5; i++) addRipple(P.ox + (Math.random() - 0.5) * 0.8, P.oy + (Math.random() - 0.5) * 0.6, 0.2, 0.8, 0.7); }
       note('place', { ox: +P.ox.toFixed(2), oy: +P.oy.toFixed(2), rot: +P.rot.toFixed(2), sp: +sp.toFixed(2) });
     } else {
-      P.nb = auto ? 0 : (Math.random() < 0.3 ? 1 : 0);
+      P.nb = auto ? 0 : (Math.random() < 0.15 ? 1 : 0);
       sRustle(0.9);
       note(auto ? 'autoPaper' : 'paper');
     }
@@ -1940,6 +1940,7 @@
       if (now - q.t > 3) newSeals.splice(i, 1);
     }
     if (paper && paper.ph === 'show' && !paper.stamped && now >= paper.stampT) { paper.stamped = true; sStamp(); }
+    updateBoardParty();
 
     // 水をかく音
     if (AC && swishG) {
@@ -2299,7 +2300,7 @@
   function drawMarks(type, grade, th, dw, dh, s, k, age) {
     const one = Math.abs(Math.sin(th)) > 0.2 && Math.abs(Math.cos(th)) > 0.2;
     const sx = one ? 0 : dw / 2 - s * 0.95, sy = one ? dh / 2 - s * 1.5 : dh / 2 - s * 0.95;
-    const gx = one ? 0 : dw / 2 - s * 1.1, gy = one ? -dh / 2 + s * 2.3 : -dh / 2 + s * 1.15;
+    const gx = one ? 0 : -dw / 2 + s * 1.15, gy = one ? -dh / 2 + s * 2.3 : dh / 2 - s * 1.1; // 洗濯ばさみに重ならない左下
     const z = 1 + 1.4 * (1 - eOut(k));
     drawSeal(ctx, type, sx, sy, s * z, k);
     if (age > 0.25) {
@@ -2726,12 +2727,17 @@
     gr.addColorStop(0, '#f6f0e2'); gr.addColorStop(1, '#e6dcc6');
     ctx.fillStyle = gr; rrect(ctx, x0, y0, B.w, B.h, B.s * 0.2); ctx.fill();
     ctx.strokeStyle = 'rgba(150,120,80,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+    if (SEALS.every(id => seen[id] > 0) && (!boardParty || boardParty.done)) {
+      // 全部そろった板は金のふち
+      ctx.strokeStyle = 'rgba(214,170,70,0.9)'; ctx.lineWidth = Math.max(2, B.s * 0.08);
+      rrect(ctx, x0 + 2, y0 + 2, B.w - 4, B.h - 4, B.s * 0.18); ctx.stroke();
+    }
     for (let k = 0; k < SEALS.length; k++) {
       const id = SEALS[k], [x, y] = boardPos(k), ns = newSeals.find(q => q.id === id);
       const got = seen[id] > 0 && !(ns && now < ns.t);
       let s = B.s, dy = 0;
       const hop = boardHop[id];
-      if (hop !== undefined && now - hop < 0.5) dy = -Math.sin((now - hop) / 0.5 * Math.PI) * B.s * 0.35;
+      if (hop !== undefined && now >= hop && now - hop < 0.5) dy = -Math.sin((now - hop) / 0.5 * Math.PI) * B.s * 0.35;
       if (ns && now >= ns.t) { const e = now - ns.t; s *= 1 + 0.8 * Math.exp(-e * 4) * Math.abs(Math.cos(e * 10)); }
       if (got) {
         drawSeal(ctx, id, x, y + dy, s * 0.92, 1);
@@ -2833,6 +2839,18 @@
       if (!seen[id]) { newSeals.push({ id, t: now + d, snd: false }); d += 0.5; }
       seen[id] = (seen[id] || 0) + 1;
     }
+    // 印が全部そろった → 板のお祝い (金のふち。そろった時だけ印がつぎつぎ跳ねる)
+    if (!boardParty && newSeals.length && SEALS.every(id => seen[id])) boardParty = { t: now + d + 0.4, done: false };
+  }
+  let boardParty = null;
+  function updateBoardParty() {
+    const bp = boardParty;
+    if (!bp || bp.done || now < bp.t || scene !== 'wall') return;
+    bp.done = true;
+    SEALS.forEach((id, k) => { boardHop[id] = now + k * 0.07; });
+    sChime([0, 4, 7, 12, 16], 0.11);
+    for (let k = 0; k < SEALS.length; k += 2) { const [x, y] = boardPos(k); setTimeout(() => spark(x, y, 8, '255,215,110', 120), k * 70); }
+    note('board');
   }
   function sheetJPEG(sh) {
     const w = 480, h = Math.round(w * SH / SW), c = mk(w, h), g = c.getContext('2d');
@@ -3065,6 +3083,7 @@
       paper: paper ? { ox: paper.ox, oy: paper.oy, rot: paper.rot, bubbles: paper.bubbles.filter(b => !b.gone).map(b => { const c = Math.cos(paper.rot), s = Math.sin(paper.rot); return [L.cx + (paper.ox + b.x * c - b.y * s) * L.R, L.cy + (paper.oy + b.x * s + b.y * c) * L.R]; }) } : null }),
     // 確認用: 紙をちょうどの位置・角度に置く (ドラッグで置くのと同じ処理)
     place: (ox, oy, rot, speed) => { if (scene === 'tub' && !paper) startPaper(false, { ox, oy, rot, speed: speed || 0 }); },
+    seeAll: (but) => { for (const id of SEALS) if (id !== but) seen[id] = seen[id] || 1; },
     sheetURL: i => hung[i] && hung[i].sheet.c.toDataURL('image/png'),
     prof,
     sampleMs: () => sampleMs,
