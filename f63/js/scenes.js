@@ -129,6 +129,8 @@ function firTree(a, x, w, h, o) {
 }
 function house(a, o) {
   const { x, w, h } = o; const wh = h * (o.wallFrac || 0.58);
+  // 窓の位置を記録（あかりを灯す重ね絵に使う）
+  const wn = (a, cx, y, ww, hh, op) => { if (o.wins) o.wins.push([cx, y, ww, hh, !!(op && op.arch)]); win(a, cx, y, ww, hh, op); };
   const wx = w * 0.84;
   if (o.chimney) {
     const cx = x + w * 0.22;
@@ -144,7 +146,7 @@ function house(a, o) {
   }
   gableRoof(a, x, wh - 0.003, w, h - wh, o.roof, o.roofD, o.tiles);
   // 屋根の丸窓
-  if (o.attic) win(a, x, wh + (h - wh) * 0.22, w * 0.12, w * 0.12, { arch: true, glass: o.glass, frame: o.frame });
+  if (o.attic) wn(a, x, wh + (h - wh) * 0.22, w * 0.12, w * 0.12, { arch: true, glass: o.glass, frame: o.frame });
   // 窓とドア
   const ww = w * 0.15, wy = wh * 0.58;
   if (o.door !== false) {
@@ -153,9 +155,9 @@ function house(a, o) {
     a.fill(o.doorC || '#8a5232', S.arch(dx - dw / 2, 0, dw, wh * 0.46));
     a.fill('#f3d27a', S.circ(dx + dw * 0.28, wh * 0.2, w * 0.012, 6));
     const wins = o.doorX === undefined ? [x - w * 0.27, x + w * 0.27] : [x - o.doorX * w * 0.9];
-    for (const wx2 of wins) win(a, wx2, wy * 0.42, ww, wh * 0.26, { cross: true, glass: o.glass, frame: o.frame, sill: o.sill || '#8d6a4a', flowers: o.flowers, shutters: o.shutters, lit: o.lit });
+    for (const wx2 of wins) wn(a, wx2, wy * 0.42, ww, wh * 0.26, { cross: true, glass: o.glass, frame: o.frame, sill: o.sill || '#8d6a4a', flowers: o.flowers, shutters: o.shutters, lit: o.lit });
   }
-  for (const wx2 of [x - w * 0.22, x + w * 0.22]) win(a, wx2, wh * 0.64, ww * 0.9, wh * 0.22, { cross: true, glass: o.glass, frame: o.frame, shutters: o.shutters, lit: o.lit });
+  for (const wx2 of [x - w * 0.22, x + w * 0.22]) wn(a, wx2, wh * 0.64, ww * 0.9, wh * 0.22, { cross: true, glass: o.glass, frame: o.frame, shutters: o.shutters, lit: o.lit });
 }
 
 /* =========================================================
@@ -335,7 +337,7 @@ function scene1() {
     const birds = [];
     for (const [x, y, s] of [[0.2, 0.3, 1], [0.27, 0.32, 0.8], [0.13, 0.33, 0.7], [-0.35, 0.22, 0.8]]) birds.push([[x - 0.02 * s, y + 0.008 * s], [x - 0.008 * s, y + 0.006 * s], [x, y], [x + 0.008 * s, y + 0.006 * s], [x + 0.02 * s, y + 0.008 * s]]);
     a.line('#4b5d72', 0.004, birds);
-    pieces.push({ type: 'v', y0: 0.5, alpha: 85, art: a });
+    pieces.push({ type: 'v', y0: 0.5, alpha: 85, art: a, kind: 'sky', glow: rainbowArt() });
   }
   // ---- 城壁と塔（V字折り）
   {
@@ -373,7 +375,7 @@ function scene1() {
       win(a, x, 0.2, 0.03, 0.06, { arch: true, glass: '#3d3448', frame: '#d4c4a3' });
       win(a, x, 0.07, 0.022, 0.04, { arch: true, glass: '#3d3448', frame: '#d4c4a3' });
     }
-    pieces.push({ type: 'v', y0: 0.32, alpha: 82, art: a });
+    pieces.push({ type: 'v', y0: 0.32, alpha: 82, art: a, kind: 'walls' });
   }
   // ---- 天守（角が手前を向くV字折り）
   {
@@ -393,7 +395,7 @@ function scene1() {
       win(a, x, 0.1, 0.03, 0.06, { arch: true, glass: '#384a6e', frame: '#d7c7a6' });
       a.fill('#d23f3a', S.poly(x - 0.035, 0.24, x + 0.035, 0.24, x + 0.035, 0.235, x - 0.035, 0.235));
     }
-    pieces.push({ type: 'v', y0: 0.12, alpha: 40, art: a });
+    pieces.push({ type: 'v', y0: 0.12, alpha: 40, art: a, kind: 'keep' });
   }
   // ---- 石の橋（V字折り）
   {
@@ -431,10 +433,13 @@ function scene1() {
     }
     // こけ
     a.fill('#7fae5a', [S.blob(-0.4, 0.02, 0.03, 0.018, 4, 0.3, 16), S.blob(0.12, 0.012, 0.025, 0.012, 5, 0.3, 16), S.blob(0.4, 0.02, 0.03, 0.02, 6, 0.3, 16)]);
-    pieces.push({ type: 'v', y0: -0.1, alpha: 86, art: a });
+    pieces.push({ type: 'v', y0: -0.1, alpha: 86, art: a, kind: 'bridge' });
   }
   // ---- 家々（フラップ）
-  const H = (x, y, w, h, o, t0) => { const a = new Art(); house(a, Object.assign({ x: 0, w, h }, o)); pieces.push({ type: 'f', x, y, art: a, t0: t0 || 100, t1: (t0 || 100) + 66 }); };
+  const H = (x, y, w, h, o, t0) => {
+    const a = new Art(), wins = []; house(a, Object.assign({ x: 0, w, h, wins }, o));
+    pieces.push({ type: 'f', x, y, art: a, t0: t0 || 100, t1: (t0 || 100) + 66, kind: 'house', lit: litArt(wins) });
+  };
   H(-0.58, 0.2, 0.25, 0.31, { wall: '#f6ead0', roof: '#cf5a43', roofD: '#a5402f', timber: '#7a4e33', chimney: 1, flowers: '#e8506a', sill: '#7a4e33', shutters: null }, 96);
   H(-0.85, 0.33, 0.18, 0.28, { wall: '#f3d98a', roof: '#4d77b8', roofD: '#3a5c93', chimney: 1, shutters: '#4d77b8', wallFrac: 0.62 }, 104);
   H(-0.36, -0.3, 0.2, 0.21, { wall: '#f5c7bd', roof: '#e08b3a', roofD: '#b96a26', flowers: '#f7d24c', doorX: 0.18 }, 112);
@@ -450,22 +455,24 @@ function scene1() {
     a.sil('#b84a3b', S.poly(-0.048, 0.235, 0.048, 0.235, 0.03, 0.27, 0, 0.285, -0.03, 0.27));
     a.fill('#6a4732', S.arch(-0.014, 0, 0.028, 0.06));
     win(a, 0, 0.13, 0.018, 0.03, { arch: true, glass: '#3a465e', frame: '#d8ccb4' });
-    const hub = [0, 0.245];
+    // 羽根は別の部品（くるくる回る・外れることがある）
+    const bl = new Art();
     for (let i = 0; i < 4; i++) {
       const an = 0.35 + i * Math.PI / 2;
-      const sail = S.tf(S.rect(0.012, -0.018, 0.13, 0.036), hub[0], hub[1], 1, 1, an);
-      a.sil('#efe2c2', sail);
+      const sail = S.tf(S.rect(0.012, -0.018, 0.13, 0.036), 0, 0, 1, 1, an);
+      bl.sil('#efe2c2', sail);
       const lat = [];
-      for (let t = 0.03; t < 0.14; t += 0.025) lat.push(S.tf([[t, -0.018], [t, 0.018]], hub[0], hub[1], 1, 1, an));
-      lat.push(S.tf([[0.01, 0], [0.142, 0]], hub[0], hub[1], 1, 1, an));
-      a.line('#8a6040', 0.0035, lat);
-      a.line('#8a6040', 0.003, [S.tf(S.rect(0.012, -0.018, 0.13, 0.036), hub[0], hub[1], 1, 1, an)], { closed: true });
+      for (let t = 0.03; t < 0.14; t += 0.025) lat.push(S.tf([[t, -0.018], [t, 0.018]], 0, 0, 1, 1, an));
+      lat.push(S.tf([[0.01, 0], [0.142, 0]], 0, 0, 1, 1, an));
+      bl.line('#8a6040', 0.0035, lat);
+      bl.line('#8a6040', 0.003, [S.tf(S.rect(0.012, -0.018, 0.13, 0.036), 0, 0, 1, 1, an)], { closed: true });
     }
-    a.sil('#6a4732', S.circ(hub[0], hub[1], 0.013, 12));
-    pieces.push({ type: 'f', x: 0.8, y: -0.1, art: a, t0: 108, t1: 172 });
+    bl.sil('#6a4732', S.circ(0, 0, 0.013, 12));
+    a.fill('#6a4732', S.circ(0, 0.245, 0.01, 10));
+    pieces.push({ type: 'f', x: 0.8, y: -0.1, art: a, t0: 108, t1: 172, kind: 'windmill', parts: { blades: { art: bl, pivot: [0, 0.245] } } });
   }
   // 木
-  const T = (x, y, w, h, seed, o, t0) => { const a = new Art(); roundTree(a, 0, w, h, seed, o); pieces.push({ type: 'f', x, y, art: a, t0: t0 || 110, t1: (t0 || 110) + 62 }); };
+  const T = (x, y, w, h, seed, o, t0) => { const a = new Art(); roundTree(a, 0, w, h, seed, o); pieces.push({ type: 'f', x, y, art: a, t0: t0 || 110, t1: (t0 || 110) + 62, kind: 'tree', fruit: !!o.fruit }); };
   T(-0.82, -0.1, 0.17, 0.26, 31, {}, 106);
   T(-0.62, -0.42, 0.13, 0.16, 32, { leaf: '#6cae4f', fruit: '#e8534a' }, 118);
   T(0.62, -0.43, 0.14, 0.19, 33, { leaf: '#5aa04a' }, 118);
@@ -480,7 +487,7 @@ function scene1() {
       const r = RNG(sd); const fl = [];
       for (let i = 0; i < 12; i++) fl.push(S.circ((r() - 0.5) * 0.16, 0.02 + r() * 0.05, 0.008, 8));
       a.fill(fc, fl);
-      pieces.push({ type: 'f', x, y, art: a, t0: 122, t1: 176 });
+      pieces.push({ type: 'f', x, y, art: a, t0: 122, t1: 176, kind: 'bush' });
     }
   }
   // ひつじ
@@ -490,7 +497,7 @@ function scene1() {
     a.sil('#f7f3ea', S.blob(0, 0.04, 0.042, 0.025, sd, 0.25, 30));
     a.sil('#2f2a28', S.ell(-0.045, 0.05, 0.014, 0.012, 12));
     a.fill('#ffffff', S.circ(-0.049, 0.053, 0.0035, 6));
-    pieces.push({ type: 'f', x, y, art: a, t0: 126, t1: 176 });
+    pieces.push({ type: 'f', x, y, art: a, t0: 126, t1: 176, kind: 'sheep' });
   }
   return { print: p, pieces };
 }
@@ -557,7 +564,7 @@ function scene2() {
     const birds = [];
     for (const [x, y, s] of [[-0.2, 0.28, 1], [-0.1, 0.31, 0.8], [0.1, 0.3, 0.9], [0.75, 0.22, 0.7]]) birds.push([[x - 0.022 * s, y + 0.01 * s], [x - 0.009 * s, y + 0.006 * s], [x, y], [x + 0.009 * s, y + 0.006 * s], [x + 0.022 * s, y + 0.01 * s]]);
     a.line('#5a4a6a', 0.004, birds);
-    pieces.push({ type: 'v', y0: 0.52, alpha: 85, art: a });
+    pieces.push({ type: 'v', y0: 0.52, alpha: 85, art: a, kind: 'sky' });
   }
   // ---- 奥の波
   const waves = (y0, alpha, W, h, c, cD, foam, seed, n) => {
@@ -576,7 +583,7 @@ function scene2() {
     const sp = []; const r = RNG(seed);
     for (let i = 0; i < k * 2; i++) sp.push(S.circ(-W + r() * 2 * W, h * (0.2 + r() * 0.3), h * 0.04, 6));
     a.fill('#ffffff90', sp);
-    pieces.push({ type: 'v', y0, alpha, art: a });
+    pieces.push({ type: 'v', y0, alpha, art: a, kind: 'wave' });
   };
   waves(0.38, 84, 0.93, 0.11, '#2f6aa6', '#2a5d92', '#bfe0f2', 71, 13);
   // ---- 岩の島
@@ -592,7 +599,7 @@ function scene2() {
     a.sil('#f4efe6', S.rect(0.14, 0.1, 0.07, 0.05));
     a.sil('#c44d3e', S.poly(0.13, 0.148, 0.22, 0.148, 0.175, 0.185));
     a.fill('#3c4a66', S.rect(0.16, 0.115, 0.014, 0.018));
-    pieces.push({ type: 'v', y0: 0.07, alpha: 80, art: a });
+    pieces.push({ type: 'v', y0: 0.07, alpha: 80, art: a, kind: 'rock' });
   }
   // ---- 灯台（角が手前のV字折り）
   {
@@ -623,7 +630,7 @@ function scene2() {
     a.fill('#fff1a855', S.circ(0, Ht + 0.057, 0.085, 28), { em: 1 });
     a.fill('#fff4c066', S.circ(0, Ht + 0.057, 0.055, 24), { em: 1 });
     a.out(S.circ(0, Ht + 0.057, 0.085, 28));
-    pieces.push({ type: 'v', y0: 0.18, alpha: 45, art: a });
+    pieces.push({ type: 'v', y0: 0.18, alpha: 45, art: a, kind: 'lighthouse' });
   }
   waves(-0.07, 86, 0.9, 0.09, '#3d82be', '#356fa6', '#e8f6ff', 72, 12);
   waves(-0.24, 87, 0.78, 0.065, '#6bb2dd', '#5aa0cd', '#ffffff', 73, 11);
@@ -639,7 +646,7 @@ function scene2() {
     a.sil('#f4ecd8', S.poly(-0.074, 0.07, -0.074, 0.22, -0.11, 0.075));
     a.fill('#e5d9bf', S.poly(0.008, 0.08, 0.05, 0.08, 0.008, 0.18));
     flag(a, 0, 0.34, 0.035, '#e2463c', 1);
-    pieces.push({ type: 'f', x: -0.6, y: 0.18, art: a, t0: 100, t1: 166 });
+    pieces.push({ type: 'f', x: -0.6, y: 0.18, art: a, t0: 100, t1: 166, kind: 'ship' });
   }
   // ---- くじら
   {
@@ -656,7 +663,7 @@ function scene2() {
     a.sil('#cde9f7', sp);
     a.fill('#ffffff', [S.circ(-0.06, 0.245, 0.012, 8), S.circ(0.0, 0.26, 0.012, 8), S.circ(0.06, 0.245, 0.012, 8)]);
     a.sil('#5fa5d6', S.blob(0, 0.012, 0.19, 0.02, 81, 0.3, 30, 0.5));
-    pieces.push({ type: 'f', x: 0.58, y: 0.14, art: a, t0: 104, t1: 168 });
+    pieces.push({ type: 'f', x: 0.58, y: 0.14, art: a, t0: 104, t1: 168, kind: 'whale' });
   }
   // ---- 小さな漁船
   {
@@ -667,7 +674,7 @@ function scene2() {
     a.fill('#3b4a66', S.rect(-0.02, 0.05, 0.015, 0.015));
     a.sil('#5d3c2a', S.rect(0.045, 0.04, 0.005, 0.1));
     flag(a, 0.0475, 0.13, 0.025, '#4aa0d8', 1);
-    pieces.push({ type: 'f', x: 0.87, y: 0.3, art: a, t0: 106, t1: 168 });
+    pieces.push({ type: 'f', x: 0.87, y: 0.3, art: a, t0: 106, t1: 168, kind: 'boat' });
   }
   // ---- 砂の城・パラソル・カニ・ヤシ
   {
@@ -680,7 +687,7 @@ function scene2() {
     a.fill('#8f7448', [S.arch(-0.012, 0.05, 0.024, 0.04), S.arch(-0.065, 0.07, 0.012, 0.02), S.arch(0.055, 0.07, 0.012, 0.02)]);
     flag(a, 0, 0.155, 0.04, '#3da5d9', 1);
     a.fill('#f6d6dc', [S.ell(-0.05, 0.025, 0.01, 0.007, 8), S.ell(0.03, 0.02, 0.009, 0.006, 8)]);
-    pieces.push({ type: 'f', x: -0.42, y: -0.42, art: a, t0: 118, t1: 174 });
+    pieces.push({ type: 'f', x: -0.42, y: -0.42, art: a, t0: 118, t1: 174, kind: 'sandcastle' });
   }
   {
     const a = new Art();
@@ -690,7 +697,7 @@ function scene2() {
     a.sil('#e64f45', top.concat(und.slice(1, -1)));
     for (let i = 0; i < 3; i++) { const a0 = Math.PI * (i * 2 + 1) / 6, a1 = Math.PI * (i * 2 + 2) / 6; a.fill('#ffffff', [[0, 0.19], [Math.cos(a0) * 0.12, 0.19 + Math.sin(a0) * 0.07], ...S.arc(0, 0.19, 0.12, 0.07, a0, a1, 4).slice(1), [Math.cos(a1) * 0.12, 0.19]]); }
     a.sil('#f4efe6', S.circ(0, 0.262, 0.008, 8));
-    pieces.push({ type: 'f', x: 0.52, y: -0.4, art: a, t0: 120, t1: 174 });
+    pieces.push({ type: 'f', x: 0.52, y: -0.4, art: a, t0: 120, t1: 174, kind: 'parasol' });
   }
   {
     const a = new Art();
@@ -700,7 +707,7 @@ function scene2() {
     a.sil('#ffffff', [S.circ(-0.012, 0.055, 0.008, 8), S.circ(0.012, 0.055, 0.008, 8)]);
     a.fill('#222', [S.circ(-0.012, 0.055, 0.004, 6), S.circ(0.012, 0.055, 0.004, 6)]);
     a.line('#8a2a22', 0.003, [S.arc(0, 0.03, 0.012, 0.008, Math.PI * 1.15, Math.PI * 1.85, 6)]);
-    pieces.push({ type: 'f', x: 0.22, y: -0.54, art: a, t0: 128, t1: 176 });
+    pieces.push({ type: 'f', x: 0.22, y: -0.54, art: a, t0: 128, t1: 176, kind: 'crab' });
   }
   {
     const a = new Art();
@@ -717,7 +724,19 @@ function scene2() {
       a.line('#2f7a43', 0.003, [lf]);
     }
     a.sil('#6b4a30', [S.circ(0.05, 0.29, 0.012, 8), S.circ(0.07, 0.288, 0.011, 8)]);
-    pieces.push({ type: 'f', x: -0.84, y: -0.36, art: a, t0: 110, t1: 170 });
+    pieces.push({ type: 'f', x: -0.84, y: -0.36, art: a, t0: 110, t1: 170, kind: 'palm' });
+  }
+  // ---- イルカ（ていねいに開いたときだけ海から跳び出すごほうび）
+  for (const [x, y, dir] of [[-0.3, -0.13, 1], [0.3, -0.17, -1]]) {
+    const a = new Art();
+    const body = curve([[-0.1, 0.02], [-0.06, 0.07], [0.02, 0.1], [0.09, 0.085], [0.12, 0.07], [0.09, 0.06], [0.03, 0.05], [-0.04, 0.03], [-0.09, 0.0]], 5).map(([px, py]) => [px * dir, py]);
+    a.sil('#7d9fc4', body);
+    a.fill('#c9dbee', curve([[-0.07, 0.03], [0.0, 0.055], [0.08, 0.065], [0.03, 0.05], [-0.04, 0.03]], 4).map(([px, py]) => [px * dir, py]));
+    a.sil('#7d9fc4', S.poly(-0.1 * dir, 0.02, -0.14 * dir, 0.05, -0.135 * dir, 0.0));
+    a.sil('#6a8cb3', S.poly(0.0, 0.095, 0.03 * dir, 0.13, 0.035 * dir, 0.09));
+    a.fill('#1f2a38', S.circ(0.075 * dir, 0.078, 0.006, 8));
+    a.sil('#a9d4f0', S.blob(0, 0.008, 0.13, 0.016, 90 + x * 10, 0.4, 26, 0.5));
+    pieces.push({ type: 'f', x, y, art: a, t0: 120, t1: 170, kind: 'dolphin', bonus: true, lean: 80 });
   }
   return { print: p, pieces };
 }
@@ -777,7 +796,7 @@ function scene3() {
     for (const [x, y] of [[-0.42, 0.26], [0, 0.24], [0.42, 0.27], [-0.75, 0.22], [0.8, 0.21]]) caps.push(S.poly(x - 0.06, y - 0.05, x - 0.03, y - 0.035, x, y - 0.05, x + 0.03, y - 0.03, x + 0.065, y - 0.05, x, y + 0.002));
     a.fill('#e9eef8', caps);
     a.fill('#7d91bd', curve([[-W, 0.06], [-0.5, 0.09], [0, 0.06], [0.5, 0.09], [W, 0.06]], 6).concat([[W, 0], [-W, 0]]));
-    pieces.push({ type: 'v', y0: 0.5, alpha: 85, art: a });
+    pieces.push({ type: 'v', y0: 0.5, alpha: 85, art: a, kind: 'sky', glow: auroraArt() });
   }
   // ---- 雪山（中景）
   {
@@ -798,7 +817,7 @@ function scene3() {
     for (let i = 1; i < peaks.length - 1; i++) { const [x, y] = peaks[i]; const n = peaks[i + 1]; shd.push(S.poly(x, y, n[0], n[1], (x + n[0]) / 2 - 0.02, 0)); }
     a.fill('#00000022', shd);
     a.fill('#8aa0c8', curve([[-W, 0.0], [-W, 0.05], [-0.4, 0.07], [0, 0.05], [0.4, 0.07], [W, 0.05], [W, 0]], 6));
-    pieces.push({ type: 'v', y0: 0.33, alpha: 83, art: a });
+    pieces.push({ type: 'v', y0: 0.33, alpha: 83, art: a, kind: 'mount' });
   }
   // ---- 山小屋（角が手前のV字折り）
   {
@@ -826,10 +845,14 @@ function scene3() {
     a.fill('#5a3726', S.rect(-0.02, 0, 0.04, 0.12));
     a.fill('#3f7a4a', S.circ(0, 0.09, 0.014, 12));
     a.fill('#7a3b32', S.circ(0, 0.09, 0.007, 8));
-    pieces.push({ type: 'v', y0: 0.04, alpha: 45, art: a });
+    pieces.push({ type: 'v', y0: 0.04, alpha: 45, art: a, kind: 'cabin' });
   }
   // ---- もみの木
-  const FT = (x, y, w, h, o, t0) => { const a = new Art(); firTree(a, 0, w, h, Object.assign({ snow: true }, o)); pieces.push({ type: 'f', x, y, art: a, t0: t0 || 104, t1: (t0 || 104) + 64 }); };
+  const FT = (x, y, w, h, o, t0) => {
+    const a = new Art(); firTree(a, 0, w, h, Object.assign({ snow: true }, o));
+    const b = new Art(); firTree(b, 0, w, h, Object.assign({}, o, { snow: false }));
+    pieces.push({ type: 'f', x, y, art: a, alt: b, t0: t0 || 104, t1: (t0 || 104) + 64, kind: 'fir' });
+  };
   FT(-0.52, 0.17, 0.19, 0.36, { lights: 5 }, 100);
   FT(-0.8, 0.31, 0.21, 0.42, {}, 98);
   FT(-0.3, -0.24, 0.14, 0.26, {}, 112);
@@ -841,18 +864,23 @@ function scene3() {
   {
     const a = new Art();
     a.sil('#f8fbff', S.circ(0, 0.055, 0.058, 24));
-    a.sil('#f8fbff', S.circ(0, 0.14, 0.042, 20));
     a.fill('#dfe7f4', S.circ(0.018, 0.045, 0.04, 20));
-    a.sil('#2e2f3a', S.rect(-0.03, 0.17, 0.06, 0.012));
-    a.sil('#2e2f3a', S.rect(-0.02, 0.18, 0.04, 0.04));
-    a.fill('#c8463b', S.rect(-0.02, 0.183, 0.04, 0.008));
+    a.sil('#6b4a35', [band([[-0.05, 0.11], [-0.09, 0.15], [-0.1, 0.17]], 0.008), band([[0.05, 0.11], [0.09, 0.14], [0.11, 0.17]], 0.008)]);
+    a.sil('#f8fbff', S.ell(0, 0.105, 0.03, 0.012, 14));
     a.fill('#d6403a', S.rect(-0.04, 0.1, 0.08, 0.016));
     a.sil('#d6403a', S.poly(0.02, 0.105, 0.035, 0.105, 0.045, 0.06, 0.03, 0.06));
-    a.fill('#222', [S.circ(-0.014, 0.15, 0.005, 6), S.circ(0.014, 0.15, 0.005, 6), S.circ(0, 0.07, 0.005, 6), S.circ(0, 0.045, 0.005, 6)]);
-    a.fill('#f08a3a', S.poly(0, 0.14, 0.035, 0.135, 0, 0.13));
-    a.line('#222', 0.003, [S.arc(0, 0.135, 0.013, 0.01, Math.PI * 1.2, Math.PI * 1.8, 5)]);
-    a.sil('#6b4a35', [band([[-0.05, 0.11], [-0.09, 0.15], [-0.1, 0.17]], 0.008), band([[0.05, 0.11], [0.09, 0.14], [0.11, 0.17]], 0.008)]);
-    pieces.push({ type: 'f', x: -0.6, y: -0.32, art: a, t0: 116, t1: 172 });
+    a.fill('#222', [S.circ(0, 0.07, 0.005, 6), S.circ(0, 0.045, 0.005, 6)]);
+    // 頭（ころがることがある部品）：中心 (0, 0.14) を原点に
+    const hd = new Art(), hy = -0.14;
+    hd.sil('#f8fbff', S.circ(0, 0, 0.042, 20));
+    hd.fill('#e6edf7', S.circ(0.012, -0.008, 0.028, 16));
+    hd.sil('#2e2f3a', S.rect(-0.03, 0.17 + hy, 0.06, 0.012));
+    hd.sil('#2e2f3a', S.rect(-0.02, 0.18 + hy, 0.04, 0.04));
+    hd.fill('#c8463b', S.rect(-0.02, 0.183 + hy, 0.04, 0.008));
+    hd.fill('#222', [S.circ(-0.014, 0.15 + hy, 0.005, 6), S.circ(0.014, 0.15 + hy, 0.005, 6)]);
+    hd.fill('#f08a3a', S.poly(0, 0.14 + hy, 0.035, 0.135 + hy, 0, 0.13 + hy));
+    hd.line('#222', 0.003, [S.arc(0, 0.135 + hy, 0.013, 0.01, Math.PI * 1.2, Math.PI * 1.8, 5)]);
+    pieces.push({ type: 'f', x: -0.6, y: -0.32, art: a, t0: 116, t1: 172, kind: 'snowman', parts: { head: { art: hd, pivot: [0, 0.14] } } });
   }
   // ---- ランタンの柱
   {
@@ -862,7 +890,7 @@ function scene3() {
     a.fill('#ffd46a', S.rect(-0.014, 0.172, 0.028, 0.032), { em: 1 });
     a.sil('#3d3f4c', S.poly(-0.026, 0.21, 0.026, 0.21, 0, 0.23));
     a.fill('#f6f9fc', S.poly(-0.026, 0.21, 0.026, 0.21, 0, 0.232, -0.02, 0.215));
-    pieces.push({ type: 'f', x: 0.25, y: -0.5, art: a, t0: 124, t1: 176 });
+    pieces.push({ type: 'f', x: 0.25, y: -0.5, art: a, t0: 124, t1: 176, kind: 'lantern' });
   }
   // ---- しか（シルエットに近いやさしい形）
   {
@@ -875,9 +903,38 @@ function scene3() {
     a.fill('#f4e6d2', [S.circ(0.01, 0.08, 0.006, 6), S.circ(0.03, 0.075, 0.005, 6), S.circ(-0.01, 0.072, 0.005, 6), S.ell(0.065, 0.075, 0.01, 0.012, 8)]);
     a.fill('#222', [S.circ(-0.09, 0.145, 0.004, 6), S.circ(-0.106, 0.138, 0.004, 6)]);
     a.sil('#6b4a35', [band([[-0.08, 0.152], [-0.085, 0.18], [-0.1, 0.2]], 0.006), band([[-0.084, 0.17], [-0.07, 0.19]], 0.005), band([[-0.07, 0.152], [-0.06, 0.18], [-0.045, 0.2]], 0.006)]);
-    pieces.push({ type: 'f', x: 0.5, y: -0.47, art: a, t0: 122, t1: 176 });
+    pieces.push({ type: 'f', x: 0.5, y: -0.47, art: a, t0: 122, t1: 176, kind: 'deer' });
   }
   return { print: p, pieces };
+}
+
+/* ---------- 重ね絵（状態によって現れる絵） ---------- */
+// 家の窓のあかり
+function litArt(wins) {
+  const a = new Art();
+  for (const [cx, y, w, h, arch] of wins) a.fill('#ffe28a66', S.rect(cx - w * 0.9, y - h * 0.25, w * 1.8, h * 1.5), { em: 1 });
+  for (const [cx, y, w, h, arch] of wins) a.fill('#ffd35a', arch ? S.arch(cx - w / 2, y, w, h) : S.rect(cx - w / 2, y, w, h), { em: 1 });
+  for (const [cx, y, w, h] of wins) a.fill('#fff4c4', S.rect(cx - w * 0.22, y + h * 0.18, w * 0.44, h * 0.5), { em: 1 });
+  return a;
+}
+// にじ（お城の空。ていねいに開いたときのごほうび）
+function rainbowArt() {
+  const a = new Art();
+  const cs = ['#ef6f6c', '#f6a15a', '#f7d35c', '#8fd16d', '#69b7e6', '#9b86d9'];
+  const cx = 0.12, cy = 0.0, r0 = 0.33, bw = 0.013;
+  cs.forEach((c, i) => { const ro = r0 - i * bw, ri = ro - bw; a.fill(c + 'd0', S.arc(cx, cy, ro * 1.25, ro, 0.12, Math.PI - 0.12, 28).concat(S.arc(cx, cy, ri * 1.25, ri, Math.PI - 0.12, 0.12, 28)), { em: 1 }); });
+  return a;
+}
+// オーロラ（雪の夜空。ていねいに開いたときのごほうび）
+function auroraArt() {
+  const a = new Art();
+  const au = curve([[-0.95, 0.27], [-0.5, 0.35], [-0.1, 0.28], [0.3, 0.37], [0.95, 0.3]], 8);
+  a.fill('#5fe3b0aa', band(au, 0.09, 0.07), { em: 1 });
+  a.fill('#a6f5d0aa', band(au.map(([x, y]) => [x, y + 0.035]), 0.045, 0.035), { em: 1 });
+  a.fill('#e59ad877', band(au.map(([x, y]) => [x, y + 0.075]), 0.04, 0.03), { em: 1 });
+  const st = []; for (let i = 0; i < 18; i++) { const t = i / 17; st.push(S.rect(-0.9 + t * 1.8, 0.22 + Math.sin(t * 9) * 0.03, 0.006, 0.11)); }
+  a.fill('#c8ffe455', st, { em: 1 });
+  return a;
 }
 
 const SCENES = [scene1, scene2, scene3];

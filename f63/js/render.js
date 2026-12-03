@@ -5,7 +5,7 @@
    ・板どうしは「背まわりの扇」の順序で、しかけは平面テスト＋トポロジカルソート
    ・影は低解像度キャンバスに描いて拡大（自然にぼける）
    ========================================================= */
-const R = { cv: null, ctx: null, W: 1, H: 1, dpr: 1, k: 1, sh: null, shx: null, shf: 6, tex: null, texInfo: null };
+const R = { cv: null, ctx: null, W: 1, H: 1, dpr: 1, k: 1, sh: null, shx: null, shf: 6, tex: null, texInfo: null, hits: [] };
 const cam = { pos: [0, 0, 0], se: 0, ce: 1, F: 1000, cx: 0, cy: 0, elev: 0.9 };
 const LIGHT = vnorm([-0.42, -0.5, 0.76]);
 const AMB = 0.5, DIF = 0.62;
@@ -183,7 +183,8 @@ function paintArt(ctx, art, front, bright, scale, spec, edge) {
 }
 // 面の情報（法線・見える側・明るさ）
 function prepFace(fc) {
-  const N = vnorm(vcross(fc.S, fc.V));
+  let N = vnorm(vcross(fc.S, fc.V));
+  if (fc.flipN) N = vscl(N, -1);
   const toC = vsub(cam.pos, fc.O);
   fc.N = N;
   fc.front = vdot(N, toC) > 0;
@@ -349,6 +350,8 @@ function drawBoard(ctx, i) {
     // ページ面は中心で明るさが決まるとムラが出ないので面全体で一定
     projectArt(fc.art, fc.O, fc.S, fc.V);
     paintArt(ctx, fc.art, true, fc.b, fc.scale, fc.spec);
+    const ov = fc.art === b.front ? b.frontEx : b.backEx;
+    if (ov) { projectArt(ov, fc.O, fc.S, fc.V); paintArt(ctx, ov, true, fc.b, fc.scale, fc.spec); }
   }
 }
 
@@ -392,7 +395,10 @@ function drawWedge(ctx, k, now) {
   if (BOOK.theta[k] < 1.2) return;
   const faces = [];
   pieceFaces(k, faces, now);
-  for (const fc of faces) { prepFace(fc); projectArt(fc.art, fc.O, fc.S, fc.V); faceKeys(fc); }
+  for (const fc of faces) {
+    prepFace(fc); projectArt(fc.art, fc.O, fc.S, fc.V); faceKeys(fc);
+    if (fc.kids) for (const kd of fc.kids) { prepFace(kd); projectArt(kd.art, kd.O, kd.S, kd.V); }
+  }
   // 影（このウェッジの2ページへ）
   const F = BOOK.frames, Lb = F[k], Rb = F[k + 1];
   const pages = [
@@ -414,7 +420,10 @@ function drawWedge(ctx, k, now) {
     q.forEach((p, i) => { const sp = proj(p); if (sp[0] < bb[0]) bb[0] = sp[0]; if (sp[0] > bb[2]) bb[2] = sp[0]; if (sp[1] < bb[1]) bb[1] = sp[1]; if (sp[1] > bb[3]) bb[3] = sp[1]; if (i === 0) s.moveTo(sp[0] * kk, sp[1] * kk); else s.lineTo(sp[0] * kk, sp[1] * kk); });
     s.closePath(); s.clip();
     // 面ごとに塗る（投影で向きが反転した面どうしが打ち消し合わないように）
-    for (const fc of faces) { s.beginPath(); castPoints(s, fc, pg.O, N, LN, kk); s.fill('nonzero'); }
+    for (const fc of faces) {
+      s.beginPath(); castPoints(s, fc, pg.O, N, LN, kk); s.fill('nonzero');
+      if (fc.kids) for (const kd of fc.kids) { s.beginPath(); castPoints(s, kd, pg.O, N, LN, kk); s.fill('nonzero'); }
+    }
     // 向かいのページ（めくれている板）も影を落とす
     const o = pg.other, ob = pg.otherBase;
     const oq = [[0, -o.h / 2], [o.w, -o.h / 2], [o.w, o.h / 2], [0, o.h / 2]].map(([r, y]) => [ob[0] + o.d[0] * r, y, ob[2] + o.d[2] * r]);
@@ -425,7 +434,47 @@ function drawWedge(ctx, k, now) {
   if (any) shadowComposite(ctx, 0.3, bb);
   // しかけ本体
   const order = sortFaces(faces);
-  for (const fc of order) paintArt(ctx, fc.art, fc.front, fc.b, fc.scale, 0, true);
+  for (const fc of order) {
+    paintArt(ctx, fc.art, fc.front, fc.b, fc.scale, 0, true);
+    if (fc.front && fc.ex) {
+      for (const e of fc.ex) {
+        projectArt(e.art, fc.O, fc.S, fc.V);
+        ctx.globalAlpha = clamp(e.alpha, 0, 1);
+        paintArt(ctx, e.art, true, fc.b, fc.scale, 0, false);
+      }
+      ctx.globalAlpha = 1;
+    }
+    R.hits.push(fc);
+    if (fc.kids) for (const kd of fc.kids) { paintArt(ctx, kd.art, kd.front, kd.b, kd.scale, 0, true); R.hits.push(kd); }
+  }
+}
+
+/* ---------- 画面上の点がどのしかけに当たるか ---------- */
+function inPoly(sp, st, cnt, x, y) {
+  let c = false;
+  for (let i = 0, j = cnt - 1; i < cnt; j = i++) {
+    const xi = sp[(st + i) * 2], yi = sp[(st + i) * 2 + 1], xj = sp[(st + j) * 2], yj = sp[(st + j) * 2 + 1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function faceHit(fc, x, y) {
+  const sp = fc.art.sp;
+  for (const [st, cnt] of fc.art.outline) if (inPoly(sp, st, cnt, x, y)) return true;
+  return false;
+}
+// 正確でなくてよい：直接当たらなければ近くのしかけを選ぶ
+function hitTest(x, y, slop) {
+  const H = R.hits;
+  for (let i = H.length - 1; i >= 0; i--) if (faceHit(H[i], x, y)) return H[i];
+  let best = null, bd = slop * slop;
+  for (let i = H.length - 1; i >= 0; i--) {
+    const fc = H[i]; if (!fc.bb) continue;
+    const cx = clamp(x, fc.bb[0], fc.bb[2]), cy = clamp(y, fc.bb[1], fc.bb[3]);
+    const d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+    if (d < bd && fc.pc.type === 'f') { bd = d; best = fc; }
+  }
+  return best;
 }
 
 /* ---------- 机に落ちる本の影 ---------- */
@@ -463,7 +512,8 @@ function drawBook(ctx, now) {
   const F = BOOK.frames, N = F.length;
   const ang = F.map(f => { let a = Math.atan2(f.d[2], f.d[0]) / D2R; if (a < -90) a += 360; return a; });
   const gz = 0.07;
-  const gamma = Math.atan2(cam.pos[2] - gz, cam.pos[0]) / D2R;
+  R.hits.length = 0;
+  const gamma = Math.atan2(cam.pos[2] - gz, cam.pos[0] - BOOK.ox) / D2R;
   let m = -1;
   for (let i = 0; i < N; i++) if (ang[i] > gamma) m = i;
   drawSpine(ctx);
