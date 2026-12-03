@@ -438,7 +438,7 @@
   // ---------------------------------------------------------------- 絞り
   function addRing(uv) {
     if (state !== 'ready' && state !== 'intro') return;
-    if (binder.list.length >= 14) { puff(uv ? 0 : 0, 0, 0); return; }
+    if (binder.list.length >= 14) { puff(ptrX, ptrY, 1); return; }
     binder.add('ring', { u: uv.u, v: Math.max(0.06, uv.v), r: 0.075, seed: (time * 53) % 100 });
     flags.binds++;
     A.tie(1);
@@ -598,7 +598,6 @@
     setState('drop');
     flags.dropped = true;
     A.slip();
-    setTimeout(() => { if (state === 'drop') { cloth.free = true; startDip(); } }, 220);
   }
   function fish() {
     if (state !== 'drop' || !cloth.free) return;
@@ -640,7 +639,7 @@
       A.water(amt);
     } else if (inVat(x, y)) {
       vat = Math.max(0.5, vat - 0.09 * amt); flags.dilute++;
-      const P = WS; const wx = (x - gW.cx) / (gW.R) * R, wz = 0;
+      const wx = (x - gW.cx) / (gW.R) * R, wz = 0;
       WS.addRipple(liq, F.clamp(wx, -R * 0.8, R * 0.8), wz, 1.0, R * 0.7, 1.6);
       pushers.push({ x: wx, z: 0, r: R * 0.5, s: R * 12 });
       liq.disturb = Math.max(liq.disturb, 0.5);
@@ -722,7 +721,8 @@
       }
       case 'drop': {
         rodK = 0;
-        if (cloth.free) soakT += dt * 0; // soakT は液の中にいる間だけ（下で数える）
+        // 竿が傾いてから少しして布が外れ、液の中へ落ちる（ゲーム時間で数える）
+        if (!cloth.free && st > 0.22) { cloth.free = true; startDip(); }
         if (idle > 14 && !ptr) fish();
         break;
       }

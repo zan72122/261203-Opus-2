@@ -173,6 +173,7 @@
   };
 
   // ---------------------------------------------------------------- 描く
+  const PUD_X = new Float32Array(12), PUD_Y = new Float32Array(12);
   // 床の上のもの（液だまり・手桶）。布より先に
   PR.drawFloor = function (ctx, g, L, st, time) {
     const R = g.R;
@@ -182,12 +183,15 @@
       const ox = Math.min(1, p.age / 6), a = Math.max(0, Math.min(1, p.amt * 1.4)) * p.grow;
       const rx = p.r * P[2] * (0.6 + 0.4 * p.grow), ry = rx * g.sin * 1.05;
       const rnd = F.rng((p.seed * 1000) | 0);
-      ctx.beginPath();
-      for (let k = 0; k <= 14; k++) {
-        const an = k / 14 * 6.283, w = 0.75 + 0.35 * Math.sin(an * 3 + p.seed) + 0.15 * (k < 14 ? rnd() : 0) * (k % 2);
-        const X = P[0] + Math.cos(an) * rx * w, Y = P[1] + Math.sin(an) * ry * w;
-        if (!k) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+      // なめらかな水たまり（点の中点を二次曲線でつなぐ）
+      const N = 12, XS = PUD_X, YS = PUD_Y;
+      for (let k = 0; k < N; k++) {
+        const an = k / N * 6.283, w = 0.86 + 0.12 * Math.sin(an * 2 + p.seed) + 0.07 * Math.sin(an * 5 + p.seed * 2.3) + 0.1 * rnd();
+        XS[k] = P[0] + Math.cos(an) * rx * w; YS[k] = P[1] + Math.sin(an) * ry * w;
       }
+      ctx.beginPath();
+      ctx.moveTo((XS[N - 1] + XS[0]) / 2, (YS[N - 1] + YS[0]) / 2);
+      for (let k = 0; k < N; k++) { const n = (k + 1) % N; ctx.quadraticCurveTo(XS[k], YS[k], (XS[k] + XS[n]) / 2, (YS[k] + YS[n]) / 2); }
       ctx.closePath();
       const c = [F.lerp(110, 26, ox), F.lerp(118, 46, ox), F.lerp(52, 96, ox)];
       ctx.fillStyle = F.rgba(c[0], c[1], c[2], 0.78 * a); ctx.fill();

@@ -296,7 +296,7 @@
         const du = (b.u - u0) / rad, dv = (b.v - v0) / rad * (b.v > v0 ? 0.45 : 1);
         let f = b.kind === 'band' || b.kind === 'ball' ? amt * 0.6 : Math.max(0, 1 - du * du - dv * dv) * amt;
         if (f <= 0) continue;
-        b.got *= 1 - f * 0.45; b.tot *= 1 - f * 0.2;
+        b.got *= 1 - f * 0.32; b.tot *= 1 - f * 0.2;
         b.lastProt = b.lastProt + (1 - b.lastProt) * f * 0.6;
       }
       this.ver++;
