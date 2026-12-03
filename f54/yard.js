@@ -76,24 +76,20 @@
       x.lineWidth = 0.6 + d;
       x.beginPath(); x.moveTo(px, py); x.lineTo(px + (rnd() - 0.4) * l * 0.4, py - l); x.stroke();
     }
-    // 物干しの柱（丸太）
+    // 物干しの柱の根元の影（柱そのものは雲より手前なので毎フレーム描く）
     for (const s of [-1, 1]) {
-      const px = g.cx + s * g.postX;
-      const top = g.poleY - g.cw * 0.06, bot = g.groundY + H * 0.01;
-      const pw = Math.max(10, g.cw * 0.07);
-      gr = x.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
-      gr.addColorStop(0, '#8a6e4c'); gr.addColorStop(0.4, '#6b5236'); gr.addColorStop(1, '#3a2b1b');
-      x.fillStyle = gr; x.fillRect(px - pw / 2, top, pw, bot - top);
+      const px = g.cx + s * g.postX, bot = g.groundY + H * 0.01, pw = Math.max(10, g.cw * 0.07);
       x.fillStyle = 'rgba(30,22,14,0.35)';
       x.beginPath(); x.ellipse(px + pw * 0.4, bot, pw * 1.6, pw * 0.35, 0, 0, 6.283); x.fill();
-      x.strokeStyle = 'rgba(40,28,16,0.35)'; x.lineWidth = 1;
-      for (let k = 0; k < 5; k++) { const xx = px - pw / 2 + rnd() * pw; x.beginPath(); x.moveTo(xx, top + 5); x.lineTo(xx + (rnd() - 0.5) * 3, bot); x.stroke(); }
     }
     return c;
   };
 
+  // 雲の絵は、ふくらみが切れないよう周りに余白をとって描く
+  const CPX = 0.15, CPY = 0.6;
   Y.buildCloud = function (seed, w, h) {
-    const c = F.canvas(w, h), x = c.getContext('2d'), rnd = F.rng(seed);
+    const c = F.canvas(w * (1 + 2 * CPX), h * (1 + CPY + 0.1)), x = c.getContext('2d'), rnd = F.rng(seed);
+    x.translate(w * CPX, h * CPY);
     const blobs = [];
     for (let i = 0; i < 26; i++) {
       const u = rnd(), px = w * (0.12 + 0.76 * u), r = h * (0.16 + 0.26 * Math.sin(u * Math.PI) * (0.6 + 0.4 * rnd()));
@@ -138,7 +134,7 @@
     st.wind = 0.45 + 0.25 * Math.sin(st.t * 0.37) + 0.15 * Math.sin(st.t * 1.13 + 1) + st.gust;
     for (const c of st.clouds) {
       c.x += c.v * dt;
-      if (c.x > g.W + 20) c.x = -c.w - 20;
+      if (c.x - c.w * 0.2 > g.W) c.x = -c.w * 1.2;
     }
     // 風に運ばれる葉
     st.leafT -= dt * (0.4 + st.wind);
@@ -193,7 +189,26 @@
   };
 
   Y.drawSky = function (ctx, g, st) {
-    for (const c of st.clouds) ctx.drawImage(c.c, c.x, c.y, c.w, c.h);
+    for (const c of st.clouds) ctx.drawImage(c.c, c.x - c.w * CPX, c.y - c.h * CPY, c.w * (1 + 2 * CPX), c.h * (1 + CPY + 0.1));
+  };
+
+  // 物干しの柱（丸太）。雲や鳥より手前
+  Y.drawPosts = function (ctx, g) {
+    const H = g.H, pw = Math.max(10, g.cw * 0.07);
+    const top = g.poleY - g.cw * 0.06, bot = g.groundY + H * 0.01;
+    for (const s of [-1, 1]) {
+      const px = g.cx + s * g.postX;
+      const gr = ctx.createLinearGradient(px - pw / 2, 0, px + pw / 2, 0);
+      gr.addColorStop(0, '#8a6e4c'); gr.addColorStop(0.4, '#6b5236'); gr.addColorStop(1, '#3a2b1b');
+      ctx.fillStyle = gr; ctx.fillRect(px - pw / 2, top, pw, bot - top);
+      // 切り口（上の端）
+      ctx.fillStyle = '#9c8260'; ctx.beginPath(); ctx.ellipse(px, top, pw / 2, pw * 0.12, 0, 0, 6.283); ctx.fill();
+      ctx.strokeStyle = 'rgba(40,28,16,0.35)'; ctx.lineWidth = 1;
+      for (let k = 0; k < 5; k++) {
+        const f = (k * 0.618 + (s > 0 ? 0.31 : 0.07)) % 1, xx = px - pw / 2 + (0.08 + 0.84 * f) * pw;
+        ctx.beginPath(); ctx.moveTo(xx, top + 5); ctx.lineTo(xx + (f - 0.5) * 3, bot); ctx.stroke();
+      }
+    }
   };
 
   Y.drawGrass = function (ctx, g, st) {

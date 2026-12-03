@@ -515,6 +515,7 @@
     ctx.clearRect(0, 0, W, H);
     YD.drawSky(ctx, g, yst);
     YD.drawBirds(ctx, g, yst);
+    YD.drawPosts(ctx, g);
     YD.drawShadow(ctx, g, cloth, 1);
     const view = {
       cx: g.cx, cy: g.poleY, sin: 0, cos: 1, F: g.F, L: LIGHT_YARD,
