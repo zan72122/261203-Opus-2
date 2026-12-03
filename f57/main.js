@@ -904,7 +904,7 @@
     var n, id = null, ex = activeExtras();
     if (!ex.length) {
       var c2 = Math.cos(2 * chiOf(st.rot)), a = Math.abs(c2);
-      n = a > 0.978 ? 3 : a > 0.81 ? 2 : 1;
+      n = a > 0.96 ? 3 : a > 0.81 ? 2 : 1;   // ★★★ はぴったり ±8° 以内（5 歳でも狙える幅）
       if (n === 3) id = c2 < 0 ? 'perfect' : 'pastel';
       else if (a < 0.3) id = 'gray';
     } else {
