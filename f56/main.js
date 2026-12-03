@@ -94,7 +94,15 @@
   }
 
   // ---------- 砂 ----------
-  const N = clamp(parseInt(Q.get('n') || '34000', 10) || 34000, 2000, 80000);
+  // 粒の数は画面（板の大きさ）に合わせる。小さい画面で砂が多すぎると線が太く潰れるため。
+  function defaultGrains() {
+    const w = window.innerWidth || 1024, h = window.innerHeight || 768;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const s0 = Math.min(w, h) * 0.86;
+    const l0 = clamp(s0 * Math.min(dpr, 1.15), 240, 1040);
+    return Math.round(clamp(34000 * Math.pow(l0 / 1000, 1.6), 8000, 34000));
+  }
+  const N = clamp(parseInt(Q.get('n') || '0', 10) || defaultGrains(), 2000, 80000);
   const gx = new Float32Array(N), gy = new Float32Array(N), gz = new Float32Array(N);
   const gvx = new Float32Array(N), gvy = new Float32Array(N), gvz = new Float32Array(N);
   const gcol = new Uint8Array(N), gbig = new Uint8Array(N), gdead = new Uint8Array(N);
@@ -202,7 +210,7 @@
   const P = { x: 0, y: 0, s: 0 };
   const BA = { x: 0, y: 0, w: 0, h: 0, land: true };
   const bars = []; // {x,y,w,h,cx,cy} CSS px
-  let barSprites = [], barGlowSprites = [];
+  let barSprites = [], barGlowSprites = [], frameSprite = null;
   let L = 0, sandImg = null, sand32 = null;
   let sandDirty = true, uiDirty = true;
 
@@ -416,8 +424,54 @@
         bars.push({ x: cx - th / 2, y: cy - len / 2, w: th, h: len, cx, cy });
       }
     }
+    frameSprite = makeFrameSprite();
     barSprites = bars.map((b, i) => makeBarSprite(b, i, false));
     barGlowSprites = bars.map((b, i) => makeBarSprite(b, i, true));
+  }
+
+  // 鉄琴の台形の木枠（音板はフェルトを貼ったレールの上に乗っている）
+  function makeFrameSprite() {
+    const n = bars.length, pad = 30;
+    const cw = BA.w + pad * 2, ch = BA.h + pad * 2;
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(cw * DPR); cv.height = Math.ceil(ch * DPR);
+    const c = cv.getContext('2d');
+    c.scale(DPR, DPR); c.translate(pad - BA.x, pad - BA.y);
+    const b0 = bars[0], b1 = bars[n - 1];
+    const land = BA.land;
+    const th = land ? b0.h : b0.w;              // 音板の太さ
+    const railW = th * 0.42;
+    const ext = (land ? BA.h : BA.w) / n * 0.55; // 端の音板より少し外まで
+    const rails = [];
+    for (const sgn of [-1, 1]) {
+      if (land) {
+        const xa = b0.cx + sgn * b0.w * 0.28, xb = b1.cx + sgn * b1.w * 0.28;
+        const ya = b0.cy + ext, yb = b1.cy - ext;
+        rails.push([xa + (xa - xb) * ext / (ya - yb), ya, xb - (xa - xb) * ext / (ya - yb), yb]);
+      } else {
+        const ya = b0.cy + sgn * b0.h * 0.28, yb = b1.cy + sgn * b1.h * 0.28;
+        const xa = b0.cx - ext, xb = b1.cx + ext;
+        rails.push([xa, ya - (yb - ya) * ext / (xb - xa), xb, yb + (yb - ya) * ext / (xb - xa)]);
+      }
+    }
+    const seg = (x0, y0, x1, y1, w, style, shadow) => {
+      c.save();
+      if (shadow) { c.shadowColor = 'rgba(0,0,0,0.65)'; c.shadowBlur = w * 0.8; c.shadowOffsetX = w * 0.15; c.shadowOffsetY = w * 0.4; }
+      c.strokeStyle = style; c.lineWidth = w; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      c.restore();
+    };
+    const wood = '#5b3a22', woodLight = 'rgba(255,220,170,0.16)', felt = '#6e2427';
+    // 端の横木
+    const [r0, r1] = rails;
+    seg(r0[0], r0[1], r1[0], r1[1], railW * 1.1, wood, true);
+    seg(r0[2], r0[3], r1[2], r1[3], railW * 1.1, wood, true);
+    for (const r of rails) {
+      seg(r[0], r[1], r[2], r[3], railW, wood, true);
+      seg(r[0], r[1], r[2], r[3], railW * 0.35, woodLight, false);
+      seg(r[0], r[1], r[2], r[3], railW * 0.5, felt, false);
+    }
+    return { cv, pad, cw, ch };
   }
 
   function makeBarSprite(b, i, glow) {
@@ -971,6 +1025,10 @@
 
     // 音板
     if (S.revealT >= 0 && T > S.revealT) {
+      const fe = easeOut(clamp((T - S.revealT) / 0.9, 0, 1));
+      ui.globalAlpha = fe;
+      ui.drawImage(frameSprite.cv, BA.x - frameSprite.pad, BA.y - frameSprite.pad, frameSprite.cw, frameSprite.ch);
+      ui.globalAlpha = 1;
       for (let i = 0; i < bars.length; i++) {
         const t = clamp((T - S.revealT - i * 0.13) / 0.9, 0, 1);
         if (t <= 0) continue;
