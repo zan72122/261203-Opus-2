@@ -455,13 +455,13 @@ function dyeStep(dt){
   const qs = GM==='polar' ? Qs/(TAU*Sx) : Qs/(Sx*NT*COLW);
   const aL=ALPHA_L*(1+3*blurK), aT=ALPHA_T*(1+3*blurK);
   // CFL（中心のごく近くは速すぎるので上限を付ける）
-  let vmax=0; const r0=Math.max(rF[0],0.06);
+  let vmax=0; const r0=Math.max(rF[0],0.12);
   for (let j=0;j<NT;j++){ const Fj=F[j]; if (Fj<=r0) continue;
     const u = GM==='polar' ? MOB[j]*(qf+qs)/r0+r0*Fd[j]/Fj : MOB[j]*(qf+qs)+Fd[j];
     if (u>vmax) vmax=u; }
   vmax *= RF[2]*1.12*(1+NL);
   if (vmax<1e-5 && !(qs>0)) return any;
-  const ns = Math.min(10, Math.max(1, Math.ceil(vmax*dt/(0.5*DR))));
+  const ns = Math.min(6, Math.max(1, Math.ceil(vmax*dt/(0.5*DR))));
   // 移流（クーラン数）＋分散（拡散数×2）が 1 を超えないように上限を付ける
   const h = dt/ns, vcap = 0.5*DR/h;
   const Dmax = 0.17*DR*DR/h;
@@ -609,7 +609,7 @@ function dishStep(dt){
   }
   // 少しの水はゆっくり乾く
   let s=0;
-  const ev = dwTot<0.6 ? Math.exp(-0.05*dt) : 1;
+  const ev = Math.exp(-(dwTot<0.6 ? 0.05 : 0.012)*dt);   // たくさんの水もとてもゆっくり減る（スポンジなら一気に）
   for (let i=0;i<dwH.length;i++){ if (ev<1) dwH[i]*=ev; s+=dwH[i]; }
   dwTot=s; if (dwTot<0.004){ dwH.fill(0); for (let d=0;d<3;d++) dwC[d].fill(0); dwTot=0; }
   bath = dwTot>BATH;
@@ -622,7 +622,7 @@ function renderDish(){
     const a=clamp(dep/2.2,0,1);
     if (a<0.01){ d[i*4+3]=0; continue; }
     const iv=1/(h+1e-6);
-    const c0=Math.min(3,dwC[0][i]*iv*4), c1=Math.min(3,dwC[1][i]*iv*4), c2=Math.min(3,dwC[2][i]*iv*4);
+    const c0=Math.min(1.5,dwC[0][i]*iv*4), c1=Math.min(1.5,dwC[1][i]*iv*4), c2=Math.min(1.5,dwC[2][i]*iv*4);
     const ar=c0*KA[0][0]+c1*KA[1][0]+c2*KA[2][0], ag=c0*KA[0][1]+c1*KA[1][1]+c2*KA[2][1], ab=c0*KA[0][2]+c1*KA[1][2]+c2*KA[2][2];
     d[i*4]=200*Math.exp(-ar); d[i*4+1]=222*Math.exp(-ag); d[i*4+2]=238*Math.exp(-ab);
     d[i*4+3]=255*(0.18+0.42*a)*Math.min(1,a*3);
@@ -635,7 +635,7 @@ function dishWipe(x,y,rad,dt){
   let got=0; const gd=[0,0,0];
   const ix0=clamp(Math.floor((x-rad-DW0)/DWS),0,DWN-1), ix1=clamp(Math.floor((x+rad-DW0)/DWS),0,DWN-1);
   const iy0=clamp(Math.floor((y-rad-DW0)/DWS),0,DWN-1), iy1=clamp(Math.floor((y+rad-DW0)/DWS),0,DWN-1);
-  const fr=Math.min(1,dt*10);
+  const fr=Math.min(1,dt*14);
   for (let iy=iy0;iy<=iy1;iy++) for (let ix=ix0;ix<=ix1;ix++){
     const cxx=DW0+(ix+0.5)*DWS, cyy=DW0+(iy+0.5)*DWS; if (Math.hypot(cxx-x,cyy-y)>rad) continue;
     const i=iy*DWN+ix; const t=dwH[i]*fr; if (t<=0) continue;
@@ -982,6 +982,7 @@ const sWipe=()=>snd(t=>{ tone(1500+Math.random()*300,t,0.08,0.025,'sine',2300); 
 const sWhoosh=(p)=>snd(t=>nz(t,0.32,0.03+0.04*Math.min(1,p),'bandpass',450,0.8,1500));
 const sFlip=()=>snd(t=>{ nz(t,0.25,0.06,'bandpass',1200,0.8); tone(160,t+0.22,0.16,0.08,'sine',95); });
 const sOops=()=>snd(t=>{ tone(660,t,0.35,0.05,'sine',560); tone(560,t+0.26,0.6,0.05,'sine',470); });
+const sParade=()=>snd(t=>{ [523,659,784,1047,784,1047,1319,1568].forEach((f,i)=>{ tone(f,t+i*0.13,0.9,0.05,'sine'); tone(f*2,t+i*0.13+0.02,0.3,0.012,'sine'); }); });
 const sStamp=()=>snd(t=>{ tone(520,t,0.14,0.10,'sine',380); tone(1560,t,0.06,0.02,'sine'); });
 const sClick=()=>snd(t=>{ tone(1500,t,0.04,0.05,'triangle',1100); });
 const sBoing=()=>snd(t=>{ tone(260,t,0.22,0.06,'sine',400); });
@@ -1280,11 +1281,11 @@ function flipBack(){ if (flipT===0) return; flipT=0; sFlip(); }
 const sponge={state:'rest', x:0, y:0, dye:[0,0,0], wet:0, sq:0, hint:0, lastSnd:0};
 function updateSponge(dt){
   if (sponge.hint>0) sponge.hint=Math.max(0,sponge.hint-dt);
-  if (dwTot>DW_BLOCK*0.8 && (state==='settle'||state==='dry'||state==='done') && sponge.state==='rest') sponge.hint=Math.max(sponge.hint,0.6);
+  if ((bath || (dwTot>DW_BLOCK*0.8 && (state==='settle'||state==='dry'||state==='done'))) && sponge.state==='rest') sponge.hint=Math.max(sponge.hint,0.6);
   if (sponge.state==='held'){
     const pc=toPaper(sponge.x,sponge.y);
     if (pc.x*pc.x+pc.y*pc.y<DISH_R*DISH_R){
-      const [got,gd]=dishWipe(pc.x,pc.y,0.30,dt);
+      const [got,gd]=dishWipe(pc.x,pc.y,0.36,dt);
       if (got>0){ sponge.wet=Math.min(1,sponge.wet+got*1.2); for (let d=0;d<3;d++) sponge.dye[d]+=gd[d]; sponge.sq=1;
         if (T-sponge.lastSnd>0.12){ sWipe(); sponge.lastSnd=T; } }
       // 濡れた紙をおさえると水を吸う（広がりが止まる）＋色が少し抜ける
@@ -1417,7 +1418,26 @@ document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 
 /* ---------------- 結果と棚（ずかん） ---------------- */
 const coll={};    // type → {q, n, img, sh}
-let papersMade=0, resultFx=null, lastResult=null;
+let papersMade=0, resultFx=null, lastResult=null, parade=null;
+// 棚が全部うまったら：棚から色の紙ふぶきが上がる（最後のごほうび）
+function shelfFull(){ return TYPES.every(t=>coll[t]); }
+function startParade(){
+  const ps=[], cols=['#3fb6e6','#ec5d9c','#f6cf2e','#7ac26b','#a46ad8'];
+  for (let i=0;i<Lo.slots.length;i++){ const sl=Lo.slots[i];
+    for (let k=0;k<4;k++) ps.push({x:sl.x, y:sl.y, vx:(Math.random()-0.5)*0.9*R, vy:-(0.9+Math.random()*0.7)*R, a:Math.random()*TAU, va:(Math.random()-0.5)*8,
+      r:(0.025+Math.random()*0.025)*R, c:cols[(i+k)%cols.length], d:0.15*k+i*0.06}); }
+  parade={t:0, ps}; for (let i=0;i<slotHint.length;i++) slotHint[i]=Math.max(slotHint[i],1.5+i*0.06);
+  sParade();
+}
+function drawParade(){
+  if (!parade) return;
+  const t=parade.t, a=t<4.5?1:Math.max(0,1-(t-4.5));
+  for (const c of parade.ps){ const tt=t-c.d; if (tt<=0) continue;
+    if (c.y<-0.2*R || c.y>CH+0.2*R) continue;
+    drawStar(ctx,c.x,c.y,c.r,c.c,a*Math.min(1,tt*4));
+  }
+  mark(0,0,CW,CH);
+}
 const paperHint={round:0,strip:0,star:0}, slotHint=TYPES.map(()=>0);
 const SAVE_KEY='f65.v2';
 function classify(){
@@ -1537,6 +1557,9 @@ function update(dt){
   updateCup(dt);
   updateFan(dt);
   updateSponge(dt);
+  // 道具が「机（下の層）」と「上の層」のどちらに描かれるかが変わったら机を描き直す
+  const topKey = (sponge.state!=='rest'||sponge.hint>0 ? 1:0) + (cup.state!=='rest'||cupOnTop() ? 2:0) + (fan.state!=='rest' ? 4:0);
+  if (topKey!==lastTopKey){ lastTopKey=topKey; bgDirty=true; }
   for (let i=ripples.length-1;i>=0;i--){ ripples[i].t+=dt; if (ripples[i].t>0.6) ripples.splice(i,1); }
   for (let i=bubbles.length-1;i>=0;i--){ const b=bubbles[i]; b.t+=dt; if (b.t>(b.inCup?0.7:0.9)) bubbles.splice(i,1); }
   const targetPool = pool>0.0015 ? 0.068*Math.sqrt(pool/VDROP) : 0;
@@ -1588,7 +1611,9 @@ function update(dt){
   }
   if (state==='ready' && dryT>0) dryT=0;
   if (fly){ fly.t+=dt; if (fly.t>=0.9){ if (fly.slot>=0){ slotHint[fly.slot]=Math.max(slotHint[fly.slot],0.5); sStamp(); bgDirty=true; } fly=null; } }
-  if (resultFx){ resultFx.t+=dt; if (resultFx.isNew && resultFx.t>2.4 && !resultFx.landed){ resultFx.landed=true; slotHint[resultFx.slot]=1.2; sStamp(); bgDirty=true; } }
+  if (resultFx){ resultFx.t+=dt; if (resultFx.isNew && resultFx.t>2.4 && !resultFx.landed){ resultFx.landed=true; slotHint[resultFx.slot]=1.2; sStamp(); bgDirty=true;
+    if (shelfFull()) startParade(); } }
+  if (parade){ parade.t+=dt; for (const c of parade.ps){ if (parade.t<c.d) continue; c.x+=c.vx*dt; c.y+=c.vy*dt; c.vy+=0.35*R*dt; c.vx*=Math.exp(-dt*0.8); c.a+=c.va*dt; } if (parade.t>5.5){ parade=null; bgDirty=true; } }
   for (const k in paperHint) paperHint[k]=Math.max(0,paperHint[k]-dt);
   for (let i=0;i<slotHint.length;i++) if (slotHint[i]>0){ slotHint[i]=Math.max(0,slotHint[i]-dt); if (slotHint[i]===0) bgDirty=true; }
   if (viewer) viewer.t+=dt;
@@ -1609,6 +1634,7 @@ function drawShelfBase(g){
   } else {
     g.fillStyle='rgba(60,32,12,0.16)'; g.fillRect(0,y0,CW,h);
   }
+  if (shelfFull()){ g.fillStyle='rgba(255,214,90,0.55)'; g.fillRect(0,y0+3*dpr,CW,2*dpr); g.fillRect(0,y0+h-4*dpr,CW,2*dpr); }
 }
 function drawSlot(g,i,hl){
   const s=Lo.slots[i], t=TYPES[i], e=coll[t];
@@ -1774,7 +1800,8 @@ function drawFan(g,x,y,s,ang){
 function spongeColor(){
   const d=sponge.dye, k=6;
   const ar=(d[0]*KA[0][0]+d[1]*KA[1][0]+d[2]*KA[2][0])*k, ag=(d[0]*KA[0][1]+d[1]*KA[1][1]+d[2]*KA[2][1])*k, ab=(d[0]*KA[0][2]+d[1]*KA[1][2]+d[2]*KA[2][2])*k;
-  const r=245*Math.exp(-ar), gg=210*Math.exp(-ag), b=80*Math.exp(-ab), wk=1-0.18*sponge.wet;
+  const mx=Math.max(ar,ag,ab), sc=mx>0.55?0.55/mx:1;   // 色は付いても黒くはならない
+  const r=245*Math.exp(-ar*sc), gg=210*Math.exp(-ag*sc), b=80*Math.exp(-ab*sc), wk=1-0.18*sponge.wet;
   return `rgb(${(r*wk)|0},${(gg*wk)|0},${(b*wk)|0})`;
 }
 function drawSponge(g,x,y,w,h,sq){
@@ -2109,6 +2136,7 @@ function drawToolsTop(){
   }
 }
 const hintShown={round:false,star:false,strip:false};
+let lastTopKey=-1;
 function drawBreeze(){
   if (fan.wind<0.08) return;
   const a=Math.min(1,fan.wind);
@@ -2180,6 +2208,7 @@ function drawTopLayer(){
   if (falling.length) drawFalling();
   drawBubbles();
   drawResultFx();
+  drawParade();
   drawViewer();
 }
 function draw(){
@@ -2226,6 +2255,7 @@ window.__f65={
     o.fanFace={x:cv(Lo.fan.x),y:cv(Lo.fan.y-Lo.fan.s*0.85)}; o.cupBody={x:cv(Lo.cup.x),y:cv(Lo.cup.y-Lo.cup.h*0.5)}; return o; },
   paper(x,y){ return {x:(cx+x*R)/dpr, y:(cy+y*R*TILT)/dpr}; },
   pause(v){ paused=!!v; },
+  fillShelf(){ for (const t of TYPES) if (!coll[t] && t!=='great') coll[t]={q:2,n:1,img:null,sh:'round',url:null}; bgDirty=true; },
   fanPos(){ return {x:fan.x/dpr, y:(fan.y-Lo.fan.s*0.8)/dpr, st:fan.state}; },
   texpx(u,v){ const x=Math.floor((u+1)/2*TEX), y=Math.floor((v+1)/2*TEX), p=y*TEX+x; const d=tctx.getImageData(x,y,1,1).data; return {d:[...d], tS:tS[p], tR:tR[p], tA:tA[p], wj:tWj[p], wk:tWk[p], i0:tI0[p], F:F[tJa[p]], ins:INS.length}; },
   argmax(d){ let mx=-1,mi=0; const t=mob[d]; for (let i=0;i<NN;i++) if (t[i]>mx){mx=t[i];mi=i;} const j=(mi/NR)|0,k=mi%NR; return {mx,j,k,F:F[j],Fd:Fd[j],KM:KM[j],kF:F[j]/DR, nb:[t[mi-2],t[mi-1],t[mi],t[mi+1],t[mi+2]]}; },
