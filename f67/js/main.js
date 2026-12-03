@@ -534,7 +534,7 @@
       S.exploreT += dt;
       if (lamp.z < 1.52) S.closeT += dt;
       else S.closeT = Math.max(0, S.closeT - dt * 0.5);
-      if (S.closeT > 0.9 || S.t > 34) startReveal();
+      if ((S.closeT > 1.0 && S.t > 7) || S.t > 34) startReveal();
     } else if (S.phase === 'reveal') {
       if (S.revealT > 6.5) { S.phase = 'play'; S.tp = 0; }
     }
