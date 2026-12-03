@@ -75,7 +75,7 @@
     L.cabTop = H * 0.655;
     L.cabFront = H * 0.8;
     L.vatY = H * 0.728;
-    const nV = 7;
+    const nV = 8; // 7色のロウ＋右はしに水おけ
     const margin = W * 0.04;
     L.vatSp = (W - margin * 2) / nV;
     L.vatX = [];
@@ -296,12 +296,12 @@
     // 温度つまみ（色の目印つき）
     const ky = f + lipH + (H - f - lipH) * 0.45;
     const kr = Math.min(L.vatRX * 0.26, (H - f) * 0.26);
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 8; i++) {
       const x = L.vatX[i];
       g.fillStyle = 'rgba(0,0,0,0.35)';
       F.ellipse(g, x + kr * 0.12, ky + kr * 0.2, kr * 1.25, kr * 1.25);
       g.fill();
-      g.fillStyle = F.rgb(F.WAX[i]);
+      g.fillStyle = F.rgb(i < 7 ? F.WAX[i] : F.WATER);
       F.ellipse(g, x, ky, kr * 1.22, kr * 1.22);
       g.fill();
       rg = g.createRadialGradient(x - kr * 0.3, ky - kr * 0.4, 0, x, ky, kr);
@@ -320,13 +320,15 @@
       g.stroke();
     }
     // 槽
-    for (let i = 0; i < 7; i++) drawVat(g, i);
+    for (let i = 0; i < 8; i++) drawVat(g, i);
     vignette(g, W, H, 0.45);
   }
 
+  F.WATER = [150, 205, 236];
   function drawVat(g, i) {
     const x = L.vatX[i], y = L.vatY, rx = L.vatRX, ry = L.vatRY;
-    const col = F.WAX[i];
+    const water = i === 7;
+    const col = water ? F.WATER : F.WAX[i];
     g.fillStyle = 'rgba(0,0,0,0.22)';
     F.ellipse(g, x, y + ry * 0.16, rx * 1.12, ry * 1.2);
     g.fill();
@@ -375,6 +377,29 @@
     g.arc(0, 0, 1, 0, TAU);
     g.fill();
     g.restore();
+    if (water) {
+      // 水：底が透けて見える＋氷
+      g.fillStyle = 'rgba(255,255,255,0.12)';
+      F.ellipse(g, x + rx * 0.1, ly + lry * 0.2, lrx * 0.6, lry * 0.45);
+      g.fill();
+      for (const c of [[-0.35, -0.05, 0.2, 0.3], [0.25, 0.15, 0.16, -0.4]]) {
+        g.save();
+        g.translate(x + rx * c[0], ly + lry * c[1]);
+        g.rotate(c[3]);
+        const s = rx * c[2];
+        g.fillStyle = 'rgba(235,248,255,0.85)';
+        F.roundRect(g, -s, -s * 0.55, s * 2, s * 1.1, s * 0.3);
+        g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.9)';
+        F.roundRect(g, -s * 0.7, -s * 0.4, s * 0.8, s * 0.3, s * 0.12);
+        g.fill();
+        g.strokeStyle = 'rgba(120,170,210,0.6)';
+        g.lineWidth = Math.max(1, s * 0.08);
+        F.roundRect(g, -s, -s * 0.55, s * 2, s * 1.1, s * 0.3);
+        g.stroke();
+        g.restore();
+      }
+    }
     g.restore();
     // 手前のふちの厚み
     g.strokeStyle = 'rgba(30,30,34,0.55)';

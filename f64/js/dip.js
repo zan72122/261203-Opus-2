@@ -29,8 +29,19 @@
       this.hang = 0; // 吊るし下がった滴の成長
       this.dripT = 0;
       this.dotPop = [0, 0, 0, 0, 0, 0, 0, 0];
-      this.vatGlow = [0, 0, 0, 0, 0, 0, 0];
+      this.dotGone = []; // 溶けて消えていく丸
+      this.vatGlow = [0, 0, 0, 0, 0, 0, 0, 0];
       this.doneT = -1;
+      this.heat = 0.3; // ろうそくの温度
+      this.lastOp = ''; // 'wax' | 'water'
+      this.cur = null; // いま浸している依頼 { i, busy }
+      this.press = null; // 押したままの槽
+      this.soak = 0;
+      this.meltT = 0;
+      this.melted = 0;
+      this.swirls = [];
+      this.cpuffs = [];
+      this.bubbles = [];
       this.swing = 0;
       this.swingV = 0;
       this.lastDripSnd = 0;
@@ -39,8 +50,12 @@
     resize() {
       this.x = F.clamp(this.x, 0, L.W);
     },
+    // これから増える層の数（水は数えない）
     pending() {
-      return this.cd.layers.length + this.queue.length + (this.phase !== 'idle' ? 1 : 0);
+      let n = this.cd.layers.length;
+      for (const q of this.queue) if (q.i < 7) n++;
+      if (this.phase !== 'idle' && this.cur && this.cur.i < 7 && (this.phase === 'move' || this.phase === 'down')) n++;
+      return n;
     },
     suggest() {
       const used = this.cd.layers;
@@ -48,27 +63,33 @@
       return used.length % 7;
     },
     request(i) {
-      if (this.pending() >= 8) return;
+      if (i < 7 && this.pending() >= 8) return;
+      if (i === 7 && this.doneT > 0.9) return;
       if (this.queue.length >= 2) return;
-      this.queue.push(i);
+      // 前の浸しが終わらないうちに次をたのむ＝連打（熱いまま重ねる→色がまざる）
+      const busy = this.phase !== 'idle' || this.queue.length > 0;
+      this.queue.push({ i, busy });
       this.vatGlow[i] = 1;
       F.audio.pop();
     },
     onDown(x, y) {
       this.idle = 0;
-      if (this.doneT >= 0) return;
       let best = 0, bd = 1e9;
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 8; i++) {
         const d = Math.abs(L.vatX[i] - x);
         if (d < bd) {
           bd = d;
           best = i;
         }
       }
+      this.press = { i: best };
+      if (this.doneT >= 0 && best < 7) return;
       this.request(best);
     },
     onMove() {},
-    onUp() {},
+    onUp() {
+      this.press = null;
+    },
     spawnSteam(i, life) {
       this.steam.push({
         x: L.vatX[i] + (Math.random() - 0.5) * L.vatRX * 1.1,
@@ -96,11 +117,22 @@
       this.idle += dt;
       const cd = this.cd;
       // 槽の光
-      for (let i = 0; i < 7; i++) this.vatGlow[i] = Math.max(0, this.vatGlow[i] - dt * 1.5);
+      for (let i = 0; i < 8; i++) this.vatGlow[i] = Math.max(0, this.vatGlow[i] - dt * 1.5);
       for (let k = 0; k < 8; k++) this.dotPop[k] = Math.max(0, this.dotPop[k] - dt * 2);
+      for (let k = this.dotGone.length - 1; k >= 0; k--) {
+        this.dotGone[k].life += dt / 0.8;
+        if (this.dotGone[k].life >= 1) this.dotGone.splice(k, 1);
+      }
       // 揺れ（移動で振り子のように）
       this.swingV += (-this.swing * 30 - this.swingV * 3.2) * dt;
       this.swing += this.swingV * dt;
+      // 温度：空気中ではゆっくり冷める
+      const inLiquid = this.phase === 'hold' || (this.phase === 'down' && this.bottomY() > this.liqY());
+      if (!inLiquid) this.heat += ((0.04 - this.heat) * dt) / 25;
+      cd.hot = F.smooth((this.heat - 0.8) / 0.25);
+      cd.frost = F.smooth((0.22 - this.heat) / 0.16) * (cd.layers.length ? 1 : 0.4);
+      // 太さはなめらかに（溶けると細くなる）
+      cd.Rvis += (cd.radius() - cd.Rvis) * Math.min(1, dt * 5);
       // 自動進行（ヒント→自動で浸す）
       if (this.phase === 'idle' && !this.queue.length && cd.layers.length < 8 && this.doneT < 0) {
         if (this.idle > 5 || (this.time > 30 && this.idle > 0.5)) {
@@ -110,12 +142,17 @@
       }
       // 動作
       if (this.phase === 'idle' && this.queue.length) {
-        this.vat = this.queue.shift();
+        this.cur = this.queue.shift();
+        this.vat = this.cur.i;
         this.phase = 'move';
         this.pt = 0;
         this.fromX = this.x;
         this.moveDur = 0.25 + (Math.abs(L.vatX[this.vat] - this.x) / L.W) * 0.8;
+        this.soak = 0;
+        this.meltT = 0;
+        this.melted = 0;
       }
+      const water = this.vat === 7;
       if (this.phase === 'move') {
         this.pt += dt / this.moveDur;
         const e = F.easeInOut(this.pt);
@@ -131,35 +168,94 @@
         const before = this.bottomY() > this.liqY();
         this.lower = F.easeInOut(this.pt);
         if (!before && this.bottomY() > this.liqY()) {
-          F.audio.plunge();
+          if (water) {
+            F.audio.splash();
+            if (this.heat > 0.5 && cd.layers.length) {
+              // 熱いロウを水に入れると、じゅっ（湯気がもくもく）
+              F.audio.sizzle();
+              this.addCPuff(10);
+              F.discover('sizzle');
+            }
+          } else F.audio.plunge();
           this.addRipple(3);
         }
         if (this.pt >= 1) {
           this.phase = 'hold';
           this.pt = 0;
-          cd.layers.push(this.vat);
-          cd.Rvis = cd.radius();
-          cd.wet = 1;
-          this.dotPop[cd.layers.length - 1] = 1;
+          if (water) {
+            this.heat = Math.min(this.heat, 0.12);
+            this.lastOp = 'water';
+            cd.wet = 0;
+            F.discover('water');
+          } else {
+            // 連打で、前のロウが熱いうちに重ねると色がまざってマーブルに
+            let mixWith = -1;
+            const n = cd.layers.length;
+            if (this.cur && this.cur.busy && this.lastOp === 'wax' && n > 0 && cd.layers[n - 1] !== this.vat) {
+              mixWith = cd.layers[n - 1];
+              F.discover('marble');
+            }
+            cd.addLayer(this.vat, mixWith);
+            cd.wet = 1;
+            this.heat = Math.min(1.05, Math.max(this.heat, 0.66) + (this.cur && this.cur.busy ? 0.12 : 0));
+            this.lastOp = 'wax';
+            this.dotPop[cd.layers.length - 1] = 1;
+          }
           this.addRipple(2);
         }
       } else if (this.phase === 'hold') {
-        this.pt += dt / 0.35;
+        // 押したままなら、浸したまま
+        const held = this.press && this.press.i === this.vat;
+        if (held) {
+          this.soak += dt;
+          this.pt = Math.min(this.pt + dt / 0.35, 0.99);
+          if (water) {
+            this.heat = Math.max(0, this.heat - dt * 0.2);
+            if (Math.random() < dt * 6) this.bubbles.push({ x: this.x + (Math.random() - 0.5) * L.dipSc * 0.25, life: 0, vat: 7 });
+          } else {
+            this.heat = Math.min(1.1, this.heat + dt * 0.12);
+            // 少し持ち上げて、細くなっていくのが見えるように
+            this.lower = 1 - 0.32 * F.smooth((this.soak - 0.5) / 0.8);
+            if (this.soak > 1.0) {
+              // 長く浸けすぎると、外側の層からとけて細くなっていく
+              this.meltT += dt;
+              if (this.meltT > 0.8 && cd.layers.length > 0) {
+                this.meltT = 0;
+                const k = cd.layers.length - 1;
+                const c = cd.layers[k];
+                cd.popLayer();
+                this.melted++;
+                this.dotGone.push({ k, c, life: 0 });
+                this.swirls.push({ vat: this.vat, col: F.WAX[c], life: 0 });
+                F.audio.melt();
+                if (this.melted >= 2) F.discover('melt');
+                if (cd.layers.length === 0) F.discover('white');
+              }
+            }
+          }
+        } else this.pt += dt / 0.35;
         if (this.pt >= 1) {
           this.phase = 'up';
           this.pt = 0;
+          this.upFrom = this.lower;
           F.audio.lift();
+          // とけたあとは、この槽の色をひと皮まとって上がる
+          if (!water && this.melted > 0) {
+            cd.addLayer(this.vat, -1);
+            this.dotPop[cd.layers.length - 1] = 1;
+          }
         }
       } else if (this.phase === 'up') {
         this.pt += dt / 0.8;
-        this.lower = 1 - F.easeInOut(this.pt);
-        cd.wet = 1;
+        this.lower = (this.upFrom === undefined ? 1 : this.upFrom) * (1 - F.easeInOut(this.pt));
+        if (!water) cd.wet = 1;
         if (this.pt >= 1) {
           this.phase = 'idle';
           this.lower = 0;
           this.idle = 0;
-          this.hang = 0.2;
+          this.hang = water ? 0 : 0.2;
           this.dripT = 0;
+          this.cur = null;
         }
       }
       if (this.phase !== 'up' && this.phase !== 'hold' && this.phase !== 'down') cd.wet = Math.max(0, cd.wet - dt / 2.6);
@@ -212,9 +308,40 @@
           F.audio.shine();
         }
         this.doneT += dt;
-        if (this.doneT > 1.4 && cd.wet < 0.55) {
-          F.go('peel', { cd, cx: this.x, topY: this.topY(), sc: L.dipSc, swing: this.swing });
+        if (this.doneT > 1.4 && cd.wet < 0.55 && !this.queue.length) {
+          F.go('peel', { cd, cx: this.x, topY: this.topY(), sc: L.dipSc, swing: this.swing, heat: this.heat });
         }
+      } else if (this.doneT >= 0 && cd.layers.length < 8) this.doneT = -1;
+      // 熱い・冷たいのしるし
+      if (cd.hot > 0.05 && Math.random() < dt * cd.hot * 6) this.addCPuff(1);
+      for (let i = this.cpuffs.length - 1; i >= 0; i--) {
+        const c = this.cpuffs[i];
+        c.life += dt / c.dur;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        if (c.life >= 1) this.cpuffs.splice(i, 1);
+      }
+      for (let i = this.swirls.length - 1; i >= 0; i--) {
+        this.swirls[i].life += dt / 1.6;
+        if (this.swirls[i].life >= 1) this.swirls.splice(i, 1);
+      }
+      for (let i = this.bubbles.length - 1; i >= 0; i--) {
+        this.bubbles[i].life += dt / 0.6;
+        if (this.bubbles[i].life >= 1) this.bubbles.splice(i, 1);
+      }
+    },
+    addCPuff(n) {
+      const R = this.cd.Rvis * L.dipSc;
+      for (let k = 0; k < n; k++) {
+        this.cpuffs.push({
+          x: this.x + (Math.random() - 0.5) * R * 2.4,
+          y: Math.min(this.liqY(), this.topY() + Math.random() * L.dipSc * 0.8),
+          vx: (Math.random() - 0.5) * L.m * 0.03,
+          vy: -L.m * (0.08 + Math.random() * 0.08),
+          life: 0,
+          dur: 1.2 + Math.random() * 0.8,
+          size: L.m * (0.05 + Math.random() * 0.06),
+        });
       }
     },
     addRipple(n) {
@@ -227,7 +354,7 @@
       const W = L.W, H = L.H;
       const t = this.time;
       // 槽のゆらめき・選択の光
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 8; i++) {
         const x = L.vatX[i], ly = this.liqY();
         g.globalAlpha = 0.18;
         const hx = x - L.vatRX * 0.25 + Math.sin(t * 0.7 + i) * L.vatRX * 0.08;
@@ -316,7 +443,7 @@
       // 液面とのふち
       if (inVat && this.topY() < ly) {
         const Rp = cd.Rvis * sc;
-        const col = F.WAX[this.vat];
+        const col = this.vat === 7 ? F.WATER : F.WAX[this.vat];
         g.strokeStyle = F.rgb(F.shade(col, 1.3), 0.85);
         g.lineWidth = Math.max(1.5, Rp * 0.12);
         F.ellipse(g, cx, ly, Rp * 1.12, Rp * 1.12 * L.vatRatio);
@@ -336,6 +463,38 @@
         g.globalAlpha = a;
         const sz = s.size * (0.6 + s.life * 1.2);
         g.drawImage(SP.steam, s.x - sz / 2, s.y - sz / 2, sz, sz);
+      }
+      // とけたロウが槽の中でうずを巻く
+      for (const w of this.swirls) {
+        const vx = L.vatX[w.vat], ly2 = this.liqY();
+        g.save();
+        F.ellipse(g, vx, ly2, L.vatRX * 0.99, L.vatRY * 0.88);
+        g.clip();
+        g.globalAlpha = 0.75 * (1 - w.life);
+        g.strokeStyle = F.rgb(w.col);
+        g.lineWidth = Math.max(2, L.vatRY * 0.16);
+        const rr = L.vatRX * (0.25 + w.life * 0.6);
+        g.beginPath();
+        g.ellipse(vx, ly2, rr, rr * L.vatRatio, 0, w.life * 4, w.life * 4 + Math.PI * 1.4);
+        g.stroke();
+        g.restore();
+      }
+      // 水の中のあわ
+      for (const b of this.bubbles) {
+        g.globalAlpha = 0.8 * (1 - b.life);
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.arc(b.x, this.liqY() - b.life * L.vatRY * 0.6, L.m * 0.006 * (1 + b.life), 0, TAU);
+        g.stroke();
+      }
+      // ろうそくから立つ湯気（熱い・水でじゅっ）
+      for (const c of this.cpuffs) {
+        const a = Math.sin(Math.PI * c.life) * 0.4;
+        if (a <= 0.005) continue;
+        g.globalAlpha = a;
+        const sz = c.size * (0.6 + c.life * 1.3);
+        g.drawImage(SP.steam, c.x - sz / 2, c.y - sz / 2, sz, sz);
       }
       g.globalAlpha = 1;
       F.sparks.draw(g, this.sparks);
@@ -372,17 +531,37 @@
           g.stroke();
         } else {
           const s = L.dotR * (1 + this.dotPop[k] * 0.45);
-          const col = F.WAX[lay];
-          const rg = g.createRadialGradient(x - s * 0.35, y - s * 0.35, 0, x, y, s);
-          rg.addColorStop(0, F.rgb(F.shade(col, 1.35)));
-          rg.addColorStop(0.6, F.rgb(col));
-          rg.addColorStop(1, F.rgb(F.shade(col, 0.7)));
-          g.fillStyle = rg;
-          g.beginPath();
-          g.arc(x, y, s, 0, TAU);
-          g.fill();
+          this.dot(g, x, y, s, F.WAX[lay]);
+          const mx = this.cd.mix[k];
+          if (mx >= 0) {
+            // マーブル：半分がまざった色
+            g.save();
+            g.beginPath();
+            g.arc(x, y, s, -Math.PI * 0.75, Math.PI * 0.25);
+            g.closePath();
+            g.clip();
+            this.dot(g, x, y, s, F.WAX[mx]);
+            g.restore();
+          }
         }
       }
+      // とけて消えていく丸（ふわっと上へ）
+      for (const d of this.dotGone) {
+        const x = cx + (d.k - (n - 1) / 2) * L.dotGap;
+        g.globalAlpha = 1 - d.life;
+        this.dot(g, x, L.dotY - d.life * L.dotR * 2, L.dotR * (1 - d.life * 0.6), F.WAX[d.c]);
+        g.globalAlpha = 1;
+      }
+    },
+    dot(g, x, y, s, col) {
+      const rg = g.createRadialGradient(x - s * 0.35, y - s * 0.35, 0, x, y, s);
+      rg.addColorStop(0, F.rgb(F.shade(col, 1.35)));
+      rg.addColorStop(0.6, F.rgb(col));
+      rg.addColorStop(1, F.rgb(F.shade(col, 0.7)));
+      g.fillStyle = rg;
+      g.beginPath();
+      g.arc(x, y, s, 0, TAU);
+      g.fill();
     },
   });
 
