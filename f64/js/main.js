@@ -184,11 +184,39 @@
         s.phase = F.DipScene.phase;
       }
       if (sceneName === 'peel') {
-        s.phase = F.PeelScene.phase;
-        s.petals = F.PeelScene.cd.petals.map((p) => p.state);
-        s.firstCut = F.PeelScene.firstCutAt;
+        const P = F.PeelScene;
+        s.phase = P.phase;
+        s.petals = P.cd.petals.map((p) => p.state);
+        s.detail = P.cd.petals.map((p) => ({ st: p.state, dl: p.dl, q: p.q, dr: +p.drT.toFixed(2), sp: p.spT, crk: +p.crk.toFixed(2), fx: p.fixed }));
+        s.firstCut = P.firstCutAt;
+        s.heat = +P.heat.toFixed(3);
+        s.pieces = P.pieces.map((pc) => [Math.round(pc.x), Math.round(pc.y + pc.hopY)]);
+        s.trimmed = P.cd.flat >= 0.5;
+        s.lamp = [Math.round(P.lamp.hx), Math.round(P.lamp.hy)];
+        s.fan = [Math.round(P.fan.hx), Math.round(P.fan.hy)];
+        s.rot = P.rot;
+        s.view = P.view();
+        s.hint = P.hint ? { kind: P.hint.kind, x: Math.round(P.hint.x), y: Math.round(P.hint.y), tool: P.hint.tool || '' } : null;
       }
+      if (sceneName === 'finale' && F.FinaleScene.info) s.finale = F.FinaleScene.info();
+      s.found = F.disc.run.slice();
       return s;
+    },
+    log: () => F.disc.log.slice(),
+    setHeat: (h) => {
+      if (sceneName === 'peel') F.PeelScene.heat = h;
+      if (sceneName === 'dip') F.DipScene.heat = h;
+    },
+    // 花びら k の画面上の位置（検証用）
+    petalPt: (k, fj) => {
+      const P = F.PeelScene;
+      const p = P.cd.petals[k];
+      if (p.state === 0) {
+        const q = F.surfacePoint(P.cd, P.view(), p.phi, p.yb + p.L * 0.9);
+        return [q.x, q.y, q.z];
+      }
+      const q = P.gridPt(p, fj || 0.5);
+      return [q.x, q.y, q.z];
     },
     perf: () => {
       const a = stats.work.slice().sort((x, y) => x - y);
