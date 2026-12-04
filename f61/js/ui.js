@@ -223,6 +223,7 @@
     ctx.closePath();
   }
 
+  U.handPath = handPath;
   U.drawHint = function (ctx, t, a) {
     if (a <= 0.01) return;
     const Rd = U.Rd;
