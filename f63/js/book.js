@@ -14,6 +14,11 @@ const BOOK = {
   peek: 0,        // ヒント用のちょい持ち上げ角
   frames: [],     // 各ボードの姿勢
   theta: [],      // 各見開きの開き角（公称, deg）
+  ox0: 0,         // 本の置き場所（机の上での x のずれ）
+  ox: 0,          // いまの背の位置（ox0 + 裏返しの分）
+  rev: false,     // 本を裏返して「うしろから」読んでいる（さかさまの世界）
+  Wc: 1.035,      // 表紙の幅
+  half: 0,        // 途中で止めているときのぷるぷる
 };
 
 /* ---- ボードの姿勢 ---- */
@@ -58,7 +63,8 @@ function computeFrames() {
   let mv = BOOK.mv;
   if (!mv && BOOK.peek > 0.01) {
     // ヒント：次にめくる板をすこしだけ持ち上げる
-    if (BOOK.split <= N - 2) mv = { from: BOOK.split, to: BOOK.split, phi: BOOK.peek };
+    if (!BOOK.rev && BOOK.split <= N - 2) mv = { from: BOOK.split, to: BOOK.split, phi: BOOK.peek };
+    else if (BOOK.rev && BOOK.split >= 1) mv = { from: BOOK.split - 1, to: BOOK.split - 1, phi: 180 - BOOK.peek };
   }
   BOOK.mvEff = mv;
   let a, b, phi;
@@ -76,10 +82,15 @@ function computeFrames() {
     setGroup(a, b, [0, 0, lerp(TR, TL + TM, w)], phi);
     const p = mv.phi;
     if (a - 1 >= 0) { th[a - 1] = 180 - p; gutterAdjust(a - 1, a, 180 - p); }
-    th[b] = p; gutterAdjust(b, b + 1, p);
+    if (b + 1 < N) { th[b] = p; gutterAdjust(b, b + 1, p); }
   } else if (a > 0 && a < N) {
     th[a - 1] = 180; gutterAdjust(a - 1, a, 180);
   }
+  // 本の置き場所：まるごと裏返すときは本の真ん中を軸にその場でくるりと返る
+  let ox = BOOK.ox0 + (BOOK.rev ? BOOK.Wc : 0);
+  if (mv && mv.flip) ox = BOOK.ox0 + BOOK.Wc * (1 - Math.cos(mv.phi * D2R)) / 2;
+  BOOK.ox = ox;
+  if (ox) for (const f of BOOK.frames) { f.back = [f.back[0] + ox, f.back[1], f.back[2]]; f.front = [f.front[0] + ox, f.front[1], f.front[2]]; }
 }
 
 /* ---- 見開きのページ座標系 ---- */
@@ -92,15 +103,22 @@ function spreadPages(k) {
 }
 
 /* ---- しかけの面（Face）をつくる ----
-   Face: {art, O, S, V}  点 = O + s*S + v*V（s:横, v:上） */
+   Face: {art, O, S, V}  点 = O + s*S + v*V（s:横, v:上）
+   しかけの状態（pc.st）で姿勢が変わる：やぶれ・かたむき・しわ・押しつぶし・ジャンプ・すべり・大きさ・さかさま */
 const YAX = [0, 1, 0];
+function rotSV(S, V, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [[S[0] * c + V[0] * s, S[1] * c + V[1] * s, S[2] * c + V[2] * s], [-S[0] * s + V[0] * c, -S[1] * s + V[1] * c, -S[2] * s + V[2] * c]];
+}
 function pieceFaces(k, out, now) {
   const sp = BOOK.spreads[k];
   if (!sp) return;
   const th = BOOK.theta[k];
   if (th < 1.2) return;
   const pg = spreadPages(k);
+  const up = BOOK.rev;
   for (const pc of sp.pieces) {
+    const st = pc.st;
     if (pc.type === 'v') {
       const ca = Math.cos(pc.alpha * D2R), sa = Math.sin(pc.alpha * D2R);
       const gL = [ca * YAX[0] + sa * pg.dL[0], ca + sa * pg.dL[1], sa * pg.dL[2]];
@@ -112,28 +130,114 @@ function pieceFaces(k, out, now) {
       const into = vadd(pg.nL, pg.nR);
       if (vdot(c, into) < 0) c = vscl(c, -1);
       const vL = vmad(pg.OL, YAX, pc.y0), vR = vmad(pg.OR, YAX, pc.y0);
-      const O = vscl(vadd(vL, vR), 0.5);
-      out.push({ art: pc.artL, O, S: vscl(gL, -1), V: c, pc, spread: k });
-      out.push({ art: pc.artR, O, S: gR, V: c, pc, spread: k });
-    } else {
-      // フラップ：手前に伏せて寝ている紙が起き上がる
-      const left = pc.x < 0;
-      const Op = left ? pg.OL : pg.OR, dP = left ? pg.dL : pg.dR, nP = left ? pg.nL : pg.nR;
-      const r = Math.abs(pc.x);
-      const H = [Op[0] + dP[0] * r, Op[1] + pc.y, Op[2] + dP[2] * r];
-      const Sx = left ? vscl(dP, -1) : dP;
-      let rise = easeOut(smooth(pc.t0, pc.t1, th));
-      let psi = rise * pc.lean;
-      if (pc.wob) {
-        const dt = now - pc.wob.t;
-        if (dt > 0 && dt < 2.5) psi += pc.wob.a * Math.exp(-dt / 0.32) * Math.sin(dt * pc.wob.f * 6.283 + pc.wob.p) * rise;
-      }
-      psi *= D2R;
-      const V = [-YAX[0] * Math.cos(psi) + nP[0] * Math.sin(psi), -Math.cos(psi) + nP[1] * Math.sin(psi), nP[2] * Math.sin(psi)];
-      pc.psi = psi;
-      out.push({ art: pc.art, O: H, S: Sx, V, pc, spread: k });
+      let O = vscl(vadd(vL, vR), 0.5), V = c;
+      // たたいたときの小さなふるえ
+      if (st.shake > 0) O = vmad(O, YAX, Math.sin(now * 40) * 0.004 * st.shake);
+      if (up) { O = vmad(O, c, pc.top); V = vscl(c, -1); }
+      const SL = vscl(gL, -1);
+      pc.fr = { O, SL, SR: gR, V };
+      const fl = { art: pc.artL, O, S: SL, V, pc, spread: k, flipN: up };
+      const fr = { art: pc.artR, O, S: gR, V, pc, spread: k, flipN: up };
+      if (pc.glowL && st.glow > 0.01) { fl.ex = [{ art: pc.glowL, alpha: st.glow * (0.8 + 0.2 * Math.sin(now * 2.2)) }]; fr.ex = [{ art: pc.glowR, alpha: st.glow * (0.8 + 0.2 * Math.sin(now * 2.2 + 1)) }]; }
+      out.push(fl, fr);
+      continue;
     }
+    // フラップ：手前に伏せて寝ている紙が起き上がる
+    const left = pc.x < 0;
+    const Op = left ? pg.OL : pg.OR, dP = left ? pg.dL : pg.dR, nP = left ? pg.nL : pg.nR;
+    const X = pc.x + (st.dx || 0), Y = pc.y + (st.dy || 0);
+    const r = Math.max(0.07, left ? -X : X);
+    let H = [Op[0] + dP[0] * r, Op[1] + Y, Op[2] + dP[2] * r];
+    const Sx = left ? vscl(dP, -1) : dP;
+    let rise = easeOut(smooth(pc.t0, pc.t1, th));
+    if (pc.bonus) rise *= st.bonus || 0;
+    if (st.stand > rise) rise = st.stand;
+    if (rise <= 0.001 && pc.bonus) continue;
+    let lean = pc.lean;
+    if (st.crumple) lean += 22 * st.crumple;   // しわしわの紙はうしろへくたっと
+    let psi = rise * lean, tilt = 0;
+    if (st.crook) { psi += st.crook[0] * rise; tilt += st.crook[1] * rise; }
+    if (st.tear) { psi = rise * (lean + 36) + Math.sin(now * 15 + pc.i) * 2.5 * rise; tilt += (st.tearTilt + Math.sin(now * 2.1 + pc.i) * 2) * rise; }
+    if (st.press) psi *= 1 - st.press;
+    // 途中で止めた本：起き上がりかけの紙が「立とうか、どうしようか」とぷるぷる
+    if (BOOK.half > 0 && rise > 0.02 && rise < 0.98) psi += Math.sin(now * 9 + pc.i * 1.7) * 9 * BOOK.half * (1 - rise) * rise;
+    if (pc.wob) {
+      const dt = now - pc.wob.t;
+      if (dt > 0 && dt < 2.5) psi += pc.wob.a * Math.exp(-dt / (pc.wob.tau || 0.32)) * Math.sin(dt * pc.wob.f * 6.283 + pc.wob.p) * Math.max(rise, 0.3);
+    }
+    if (st.rockA) tilt += st.rockA * Math.sin(now * 3.1 + pc.i);
+    if (st.twirl > 0) tilt += st.twirl * 6.283 / D2R;
+    psi *= D2R;
+    let V = [-YAX[0] * Math.cos(psi) + nP[0] * Math.sin(psi), -Math.cos(psi) + nP[1] * Math.sin(psi), nP[2] * Math.sin(psi)];
+    let S = Sx;
+    pc.psi = psi;
+    if (st.hop) H = vmad(H, nP, st.hop);
+    if (tilt) {
+      // 傾く側の下の角を軸に回す（紙が台紙にめりこまないように）
+      const t = tilt * D2R, ps = tilt > 0 ? pc.bounds[0] : pc.bounds[2];
+      const [S2, V2] = rotSV(S, V, t);
+      H = vadd(vmad(H, S, ps), vscl(S2, -ps));
+      S = S2; V = V2;
+    }
+    const sc = st.scale || 1, sq = (st.squash === undefined ? 1 : st.squash) * (1 - 0.94 * (st.dive || 0));
+    if (sc !== 1 || sq !== 1) { S = vscl(S, sc); V = vscl(V, sc * sq); }
+    if (up) { H = vmad(H, V, pc.top); V = vscl(V, -1); }
+    pc.fr = { O: H, S, V, nP, Sx, page: { Op, dP, left } };
+    const art = (pc.alt && st.snow !== undefined && st.snow < 0.5) ? pc.alt : pc.art;
+    const fc = { art, O: H, S, V, pc, spread: k, flipN: up };
+    // 重ね絵（あかり・しわ・やぶれ・テープ）
+    let ex = null;
+    if (pc.lit && st.lit > 0.01) (ex = ex || []).push({ art: pc.lit, alpha: st.lit });
+    if (st.crumple > 0.01 && pc.crArt) (ex = ex || []).push({ art: pc.crArt, alpha: Math.min(1, st.crumple * 1.2) });
+    if (st.tear && pc.ripArt) (ex = ex || []).push({ art: pc.ripArt, alpha: 1 });
+    if (st.tape && st.tape.length) for (const tp of st.tape) (ex = ex || []).push({ art: tp.art, alpha: 1 });
+    fc.ex = ex;
+    // 部品（風車の羽・雪だるまの頭）
+    if (pc.parts) {
+      const kids = [];
+      const bl = pc.parts.blades;
+      if (bl) {
+        if (!st.off) {
+          const [S2, V2] = rotSV(S, V, -(st.ang || 0));
+          kids.push({ art: bl.art, O: vadd(vmad(H, S, bl.pivot[0]), vscl(V, bl.pivot[1])), S: S2, V: V2, pc, part: 'blades', flipN: up });
+        } else {
+          // 外れた羽は台紙の上にぺたんと落ちている（ofs: 0=落ちた位置 → 1=元の位置へ戻る途中）
+          const f = st.back || 0;
+          const land = [Op[0] + dP[0] * (r + 0.13), Op[1] + Y - 0.1, Op[2] + dP[2] * (r + 0.13)];
+          const hub = vadd(vmad(H, S, bl.pivot[0]), vscl(V, bl.pivot[1]));
+          let O2 = vadd(vscl(land, 1 - f), vscl(hub, f));
+          O2 = vmad(O2, nP, 0.003 + Math.sin(f * Math.PI) * 0.12);
+          const [Sa, Va] = rotSV(Sx, YAX, 0.6 + (st.ang || 0));
+          const [Sb, Vb] = rotSV(S, V, -(st.ang || 0));
+          const mix = (a, b) => vadd(vscl(a, 1 - f), vscl(b, f));
+          out.push({ art: bl.art, O: O2, S: mix(Sa, Sb), V: mix(Va, Vb), pc, part: 'blades', spread: k });
+        }
+      }
+      const hd = pc.parts.head;
+      if (hd) {
+        if (!st.headOff) kids.push({ art: hd.art, O: vadd(vmad(H, S, hd.pivot[0]), vscl(V, hd.pivot[1])), S, V, pc, part: 'head', flipN: up });
+        else {
+          // ころがった頭：台紙の上に立ってころころ
+          const f = st.back || 0, d = st.roll || 0;
+          const R0 = 0.042 * sc;
+          const ground = vmad(vmad(H, Sx, d), nP, R0);
+          const hub = vadd(vmad(H, S, hd.pivot[0]), vscl(V, hd.pivot[1]));
+          let O2 = vadd(vscl(ground, 1 - f), vscl(hub, f));
+          O2 = vmad(O2, nP, Math.sin(f * Math.PI) * 0.1);
+          const [Sa, Va] = rotSV(vscl(Sx, sc), vscl(nP, sc), (1 - f) * (-d / R0));
+          out.push({ art: hd.art, O: O2, S: Sa, V: Va, pc, part: 'head', spread: k });
+        }
+      }
+      fc.kids = kids.length ? kids : null;
+    }
+    out.push(fc);
   }
+}
+// しかけの上の1点（世界座標）
+function pcPoint(pc, s, v) {
+  const f = pc.fr; if (!f) return null;
+  if (pc.type === 'v') return vadd(vmad(f.O, s < 0 ? f.SL : f.SR, Math.abs(s)), vscl(f.V, v));
+  return vadd(vmad(f.O, f.S, s), vscl(f.V, v));
 }
 
 /* ---- 本の組み立て ---- */
@@ -157,13 +261,26 @@ function buildBook() {
     else b.back = pageArt(scenes[i].print, -1, b).compile();
   }
   BOOK.boards = boards;
-  BOOK.spreads = scenes.map(sc => {
-    const pieces = sc.pieces.map(p => {
-      if (p.type === 'v') { p.artL = p.art.clipX(-1).compile(); p.artR = p.art.clipX(1).compile(); }
-      else { p.art = p.art.compile(); p.lean = p.lean || 90; p.t0 = p.t0 || 96; p.t1 = p.t1 || 168; }
+  BOOK.spreads = scenes.map((sc, k) => {
+    const pieces = sc.pieces.map((p, i) => {
+      p.k = k; p.i = i; p.id = k + ':' + i;
+      if (p.type === 'v') {
+        p.artL = p.art.clipX(-1).compile(); p.artR = p.art.clipX(1).compile();
+        p.top = Math.max(p.artL.bounds[3], p.artR.bounds[3]);
+        p.bounds = [p.artL.bounds[0], 0, p.artR.bounds[2], p.top];
+        if (p.glow) { p.glowL = p.glow.clipX(-1).compile(); p.glowR = p.glow.clipX(1).compile(); }
+      } else {
+        p.outl = p.art.O;
+        p.art = p.art.compile(); p.lean = p.lean || 90; p.t0 = p.t0 || 96; p.t1 = p.t1 || 168;
+        p.bounds = p.art.bounds.slice(); p.top = p.bounds[3];
+        if (p.alt) p.alt = p.alt.compile();
+        if (p.lit) p.lit = p.lit.compile();
+        if (p.parts) for (const n in p.parts) p.parts[n].art = p.parts[n].art.compile();
+      }
+      p.st = {};
       return p;
     });
-    return { pieces };
+    return { pieces, k };
   });
   BOOK.frames = new Array(N);
   BOOK.theta = new Array(N - 1).fill(0);
