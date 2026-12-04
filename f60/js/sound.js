@@ -106,5 +106,68 @@ F60.Sound = (function () {
     },
     thud(v) { if (!ok()) return; tone('sine', 140, 60, 0.18, 0.18 * (v || 1)); noiseBurst(400, 1, 0.1, 0.05 * (v || 1), 'lowpass'); },
     whoosh() { noiseBurst(600, 0.5, 0.6, 0.06); },
+    // ちくっ（ニードル）：連打で音が上がる
+    chiku(k) {
+      if (!ok()) return;
+      const f = 1900 + (k || 0) * 160;
+      tone('sine', f, f * 1.5, 0.045, 0.05);
+      noiseBurst(4200, 2, 0.04, 0.035, 'highpass');
+      tone('sine', 220, 160, 0.06, 0.05);
+    },
+    // コツン（カチカチの玉）
+    kotsun() { if (!ok()) return; tone('triangle', 900, 820, 0.09, 0.09); tone('sine', 1800, 1700, 0.05, 0.03); noiseBurst(2500, 3, 0.04, 0.04); },
+    // ほろほろ（崩れる）：やさしく下がる
+    horo() {
+      if (!ok()) return;
+      [660, 587, 494, 440].forEach((f, i) => tone('sine', f, f * 0.97, 0.22, 0.07, i * 0.09));
+      noiseBurst(900, 0.5, 0.5, 0.05, 'lowpass');
+    },
+    // ぽふん（まとまる・混ざる）
+    pofu(p) { if (!ok()) return; const f = p || 330; tone('sine', f, f * 1.5, 0.16, 0.12); noiseBurst(800, 0.7, 0.18, 0.05, 'lowpass'); },
+    // ぷしゅー（しぼむ）
+    pushu() {
+      if (!ok()) return;
+      const t = ac.currentTime;
+      const s = ac.createBufferSource(); s.buffer = noiseBuf;
+      const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 3;
+      f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(400, t + 0.7);
+      const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + 0.04); g.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+      s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random()); s.stop(t + 0.8);
+      tone('sine', 880, 300, 0.6, 0.05);
+    },
+    // ぷく（ふくらむ）
+    puku(k) { if (!ok()) return; const f = 300 + k * 500; tone('sine', f, f * 1.8, 0.09, 0.06); },
+    // めぇ（ひつじ）：やわらかい合成声
+    mee(p) {
+      if (!ok()) return;
+      const t = ac.currentTime, f0 = p || 330, dur = 0.55;
+      const o = ac.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f0 * 1.06, t); o.frequency.linearRampToValueAtTime(f0, t + dur);
+      const lfo = ac.createOscillator(); lfo.frequency.value = 17; const lg = ac.createGain(); lg.gain.value = f0 * 0.05;
+      lfo.connect(lg); lg.connect(o.frequency);
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1050; bp.Q.value = 2.2;
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+      const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.06); g.gain.setValueAtTime(0.12, t + dur * 0.6); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(bp); bp.connect(lp); lp.connect(g); g.connect(master);
+      o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+    },
+    // スポンジのじゅわっ
+    squish() { noiseBurst(500, 0.8, 0.3, 0.08, 'lowpass'); },
+    drip() { if (!ok()) return; const f = 900 + Math.random() * 500; tone('sine', f, f * 1.9, 0.07, 0.05); },
+    // 氷のカラン
+    clink(v) { if (!ok()) return; const f = 2600 + Math.random() * 900; tone('sine', f, f * 1.01, 0.25, 0.05 * (v || 1)); tone('sine', f * 1.51, f * 1.5, 0.12, 0.025 * (v || 1)); },
+    // ぼよん（もどる）
+    boyon() { if (!ok()) return; tone('sine', 180, 420, 0.22, 0.13); tone('sine', 420, 260, 0.2, 0.06, 0.12); },
+    // ぎゅー（押しつぶす）
+    gyu() { if (!ok()) return; tone('triangle', 260, 170, 0.3, 0.08); noiseBurst(350, 1, 0.3, 0.05, 'lowpass'); },
+    // 大成功のきらーん
+    kira() {
+      if (!ok()) return;
+      [1046.5, 1318.5, 1568, 2093].forEach((f, i) => tone('sine', f, f * 1.003, 0.5, 0.05, i * 0.06));
+    },
+    // いまいちのぽふっ
+    meh(p) { if (!ok()) return; tone('triangle', p * 0.5, p * 0.6, 0.18, 0.12); noiseBurst(500, 0.8, 0.15, 0.04, 'lowpass'); },
+    // あふれる水のちょろちょろ
+    trickle() { noiseBurst(2200 + Math.random() * 800, 2, 0.12, 0.04); },
   };
 })();
