@@ -7,7 +7,13 @@
   const LOOSE = 1.45; // 転がし途中のゆるい玉の大きさ（仕上がりに対する比）
 
   // 繊維の生成（正規化座標：半径1 ≒ かたまりの半径）
-  function genFibers(r, n, bundles, accentFrac, hasAccent) {
+  function pickCol(r, wts) { let u = r() * wts.sum; for (let i = 0; i < wts.length; i++) { u -= wts[i]; if (u <= 0) return i; } return 0; }
+  function colWeights(nC, accentFrac) {
+    const w = nC <= 1 ? [1] : nC === 2 ? [1 - accentFrac, accentFrac] : new Array(nC).fill(1);
+    w.sum = w.reduce((a, b) => a + b, 0); return w;
+  }
+  function genFibers(r, n, bundles, wts) {
+    const hasAccent = wts.length > 1;
     const out = [];
     const flow = r() * TAU;
     const bs = [];
@@ -17,7 +23,7 @@
         cx: Math.cos(ang) * rad, cy: Math.sin(ang) * rad,
         dir: flow + r.gauss() * 0.75 + (r() < 0.25 ? Math.PI / 2 : 0),
         len: 0.35 + r() * 0.55, wid: 0.07 + r() * 0.2,
-        col: hasAccent && r() < accentFrac ? 1 : 0,
+        col: pickCol(r, wts),
       });
     }
     for (let i = 0; i < n; i++) {
@@ -32,13 +38,13 @@
         L = b.len * (0.55 + r() * 0.6);
         A = 0.014 + r() * 0.03; K = 1.0 + r() * 1.6;
         col = b.col;
-        if (hasAccent && r() < 0.08) col = 1 - col;
+        if (hasAccent && r() < 0.08) col = (col + 1 + Math.floor(r() * (wts.length - 1))) % wts.length;
       } else {
         const a = r() * TAU, rad = 0.55 + r() * 0.45;
         cx = Math.cos(a) * rad; cy = Math.sin(a) * rad;
         dir = a + (r() - 0.5) * 1.6;
         L = 0.25 + r() * 0.5; A = 0.03 + r() * 0.06; K = 1 + r() * 2.5;
-        col = hasAccent && r() < accentFrac ? 1 : 0;
+        col = pickCol(r, wts);
       }
       ph = r() * TAU; bend = (r() - 0.5) * 0.5;
       const ux = Math.cos(dir), uy = Math.sin(dir);
@@ -89,11 +95,28 @@
       this.hop = 0; // 余韻での跳ね
       this.pullX = 0; this.pullY = 0; this.pullVX = 0; this.pullVY = 0; this.time = Math.random() * 10;
       this.alpha = 1;
+      // ---- 遊びの状態（どう触ったかで結果が変わる）
+      this.felt = 0;        // フェルト化の度合い（0:ばらばら 〜 0.85-1.12:ちょうど 〜 1.3超:カチカチ）
+      this.water = 0;       // しみこみ過ぎの水（びしょびしょ）
+      this.swell = 0;       // ふくらみ（お湯を注ぎつづけると）
+      this.flat = 0;        // ぎゅーっと押した平たさ
+      this.elong = 0; this.elongA = 0; // 往復こすりの伸び
+      this.tens = [0, 0, 0]; // こすった向きの統計
+      this.rough = 0;       // ごしごし強すぎ
+      this.cold = 0; this.warm = 0;
+      this.done = false; this.res = null; this.shock = null; this.broken = false; this.hat = false;
+      this.finalR = o.ballR; this.shrinkBase = 0; this.loosenT = 1; this.loosenFrom = 0;
+      this.mixN = o.mixN || 1; this.src = o.src || [o.colors[0]];
+      this.group = null; this.gdx = 0; this.gdy = 0;
+      this.combo = 0; this.lastPoke = -9; this.dimple = 0; this.dimX = 0; this.dimY = 0; this.hardHint = 0;
+      this.pourStreak = 0; this.held = false; this.dryRub = 0;
       const r = rng(o.seed);
       this.r = r;
-      const hasAccent = !!this.colors[1];
+      const nC = Math.min(3, this.colors.length);
+      this.nC = nC;
+      this.wts = colWeights(nC, o.mixN > 1 ? 0.5 : 0.32);
       // 生きた繊維
-      this.fibers = genFibers(r, o.nFibers || 240, 22, 0.32, hasAccent);
+      this.fibers = genFibers(r, o.nFibers || 240, 22, this.wts);
       const nf = this.fibers.length;
       this.sph = new Float32Array(nf * NP * 3);
       this.dispX = new Float32Array(nf); this.dispY = new Float32Array(nf);
@@ -105,7 +128,7 @@
       }
       // 描画グループ（色×濃淡）
       this.groups = [];
-      for (let c = 0; c < 2; c++) for (let s = 0; s < 3; s++) this.groups.push({ c, s, list: [] });
+      for (let c = 0; c < nC; c++) for (let s = 0; s < 3; s++) this.groups.push({ c, s, list: [] });
       for (let i = 0; i < nf; i++) this.groups[this.fibers[i].col * 3 + this.fibers[i].shade].list.push(i);
       // 色テーブル [group][wetBucket]
       this.styles = this.groups.map((g) => {
@@ -130,11 +153,11 @@
       const S = Math.ceil(R * ext * 2 * ss);
       this.cloudExt = ext; this.cloudS = S;
       const rr = rng(this.seed + 77);
-      const hasAcc = !!this.colors[1];
+      const nC = this.nC, hasAcc = nC > 1, wts = this.wts;
       const puffs = [];
       for (let i = 0; i < 46; i++) {
         const rad = Math.pow(rr(), 0.75) * 0.7, a = rr() * TAU;
-        puffs.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad * 0.94, r: (0.15 + rr() * 0.2) * (1.1 - rad * 0.45), col: hasAcc && rr() < 0.3 ? 1 : 0, k: 0.93 + rr() * 0.14 });
+        puffs.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad * 0.94, r: (0.15 + rr() * 0.2) * (1.1 - rad * 0.45), col: pickCol(rr, wts), k: 0.93 + rr() * 0.14 });
       }
       const flow = rr() * TAU;
       const fib = [];
@@ -148,12 +171,12 @@
           cx = p.x + Math.cos(a) * d; cy = p.y + Math.sin(a) * d;
           dir = flow + rr.gauss() * 0.85;
           L = 0.16 + rr() * 0.4; A = 0.01 + rr() * 0.02; K = 2 + rr() * 3.5; col = p.col;
-          if (hasAcc && rr() < 0.1) col = 1 - col;
+          if (hasAcc && rr() < 0.1) col = (col + 1 + Math.floor(rr() * (nC - 1))) % nC;
         } else {
           const a = rr() * TAU, rad = 0.66 + rr() * 0.36;
           cx = Math.cos(a) * rad; cy = Math.sin(a) * rad;
           dir = a + (rr() - 0.5) * 1.8; L = 0.22 + rr() * 0.42; A = 0.022 + rr() * 0.035; K = 1.5 + rr() * 2.5;
-          col = hasAcc && rr() < 0.3 ? 1 : 0;
+          col = pickCol(rr, wts);
         }
         fib.push({ cx, cy, dir, L, A, K, ph: rr() * TAU, bend: (rr() - 0.5) * 0.6, col, sh: rr(), fly });
       }
@@ -170,7 +193,7 @@
       const c = canvas(S, S), x = c.getContext('2d');
       x.translate(S / 2, S / 2);
       const K = R * ss * (wet ? 0.9 : 1);
-      const cols = [this.colors[0], this.colors[1] || this.colors[0]].map((q) => (wet ? wetColor(q) : q));
+      const cols = this.colors.slice(0, this.nC).map((q) => (wet ? wetColor(q) : q));
       // 下地
       let g = x.createRadialGradient(0, 0, 0, 0, 0, K * 0.9);
       g.addColorStop(0, css(cols[0], wet ? 0.88 : 0.8)); g.addColorStop(0.55, css(cols[0], wet ? 0.62 : 0.5)); g.addColorStop(1, css(cols[0], 0));
@@ -197,7 +220,7 @@
       const wd = wet ? [1.25, 1.0, 0.75] : [0.85, 0.68, 0.52];
       x.lineCap = 'round'; x.lineJoin = 'round';
       for (let pass = 0; pass < 3; pass++) {
-        for (let ci = 0; ci < 2; ci++) {
+        for (let ci = 0; ci < this.nC; ci++) {
           x.strokeStyle = css(lighten(mul(cols[ci], sk[pass]), sl[pass] * (wet ? 0.5 : 1)), al[pass]);
           x.lineWidth = wd[pass] * ss * (U / 10);
           x.beginPath();
@@ -246,13 +269,10 @@
     }
 
     // ジョブキュー用：玉スプライト
-    *fuzzySteps() { this.fuzzy = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR * LOOSE, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss }); }
-    *finalSteps() { this.final = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 0, seed: this.seed + 5, ss: this.ss }); }
+    *fuzzySteps() { if (this.fuzzy) return; const f = yield* F60.S.renderFeltSteps({ shape: 'ball', r: this.ballR * LOOSE, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss }); if (!this.fuzzy && !this.disposed) this.fuzzy = f; }
     buildFuzzy() {
+      if (this.fuzzy) return;
       this.fuzzy = F60.S.renderFelt({ shape: 'ball', r: this.ballR * LOOSE, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 1, seed: this.seed + 5, ss: this.ss });
-    }
-    buildFinal() {
-      this.final = F60.S.renderFelt({ shape: 'ball', r: this.ballR, colors: this.colors, pattern: this.colors[1] ? this.pattern : 'solid', fuzz: 0, seed: this.seed + 5, ss: this.ss });
     }
 
     // ------------------------------------------------ 濡らす
@@ -381,16 +401,21 @@
       this.M = o;
     }
 
+    // 状態による大きさ：ふくらみ・平たさ・締まりすぎ
+    sizeK() {
+      return (1 + this.swell * 0.75) * (1 - clamp(this.felt - 1.0, 0, 0.45) * 0.6) * (1 + this.flat * 0.3);
+    }
     sphereR() {
       const F = this.F;
-      const base = lerp(this.R * 0.78, this.ballR * LOOSE, smooth(0, 1, F));
+      const base = lerp(this.R * 0.78, this.ballR * LOOSE, smooth(0, 1, F)) * this.sizeK();
+      if (this.loosenT < 1) return lerp(this.loosenFrom, base, M.easeInOut(this.loosenT));
       if (this.shrink <= 0) return base;
-      return this.shrinkR(base);
+      return this.shrinkR(this.shrinkBase || base);
     }
     shrinkR(base) {
       // ぎゅっ：ふわ玉 → 一度縮みすぎてから ぷっくり戻る
       const s = this.shrink;
-      const target = this.ballR;
+      const target = this.finalR;
       // ふくらんで（ため）→ 一気に縮む
       if (s < 0.12) return base * (1 + 0.05 * Math.sin(s / 0.12 * Math.PI / 2));
       if (s < 0.45) return lerp(base * 1.05, target * 0.86, M.easeInOut((s - 0.12) / 0.33));
@@ -417,6 +442,7 @@
       if (Math.abs(this.spin) > 0.001) { this.rotate(0, 0, 1, this.spin * dt); this.spin *= Math.exp(-dt * 3); }
       if (this.quiver > 0) this.quiver = Math.max(0, this.quiver - dt);
       if (this.squash > 0) this.squash = Math.max(0, this.squash - dt * 2.5);
+      if (this.dimple > 0) this.dimple = Math.max(0, this.dimple - dt * 0.8);
     }
 
     // ------------------------------------------------ 描画
@@ -439,21 +465,29 @@
     }
 
     draw(ctx, q) {
+      if (this.alpha <= 0.005) return;
       const F = this.F;
       const w = smooth(0.0, 1.0, F);
       const R = this.R;
       const br = 1 + Math.sin(this.breath) * 0.012 * (1 - w);
       const qv = this.quiver > 0 ? Math.sin(this.quiver * 70) * 0.025 * this.quiver : 0;
-      const sq = this.squash > 0 ? Math.sin(this.squash * Math.PI) * 0.12 : 0;
+      let sq = this.squash > 0 ? Math.sin(this.squash * Math.PI) * 0.12 : 0;
+      if (this.swell > 0.05 && !this.done) sq += Math.sin(this.time * 5.2) * 0.035 * this.swell;
       const lift = 1 + this.hop * 0.35;
-      const Rc = R * br * (1 - this.wet * 0.08) * lift;
+      const sw = (1 + this.swell * 0.75) * (1 + this.flat * 0.3);
+      const Rc = R * br * (1 - this.wet * 0.08) * lift * sw;
       const rs = this.sphereR() * (1 + qv) * lift;
       const sx = (1 + sq) * (1 + qv * 0.5), sy = (1 - sq) * (1 - qv * 0.5);
       const X = this.x, Y = this.y - this.hop * rs * 0.9;
       const A = this.alpha;
+      const fin = this.finalA;
       ctx.save();
       ctx.translate(X, Y);
       if (sq || qv) ctx.scale(sx, sy);
+      // 往復こすりの伸び（固まった形はスプライトに焼き込み済み）
+      const el = this.elong * (1 - fin);
+      const elT = el > 0.01;
+      if (elT) { ctx.save(); ctx.rotate(this.elongA); ctx.scale(1 + el * 0.42, 1 - el * 0.18); ctx.rotate(-this.elongA); }
       // 引っぱられた伸び
       const pm = Math.hypot(this.pullX, this.pullY);
       let stretched = false;
@@ -465,51 +499,72 @@
         ctx.rotate(pa); ctx.scale(1 + e * 0.7, 1 - e * 0.18); ctx.rotate(-pa);
       }
       // 1) ふわふわ雲
-      const cloudA = (1 - smooth(0.12, 0.62, F)) * A;
+      const cloudA = (1 - smooth(0.12, 0.62, F)) * A * (1 - fin);
       if (cloudA > 0.01) {
         const img = this.wetDone ? this.ensureWetCloud() : (this.comp && this.blobs.length ? this.comp : this.cloudDry);
         const sc = lerp(1, rs / R, smooth(0, 0.7, F));
-        const hs = R * this.cloudExt * Rc / R * sc;
+        const hs = R * this.cloudExt * Rc / R * sc / (F > 0 ? 1 : 1);
         ctx.globalAlpha = cloudA;
         if (img) ctx.drawImage(img, -hs, -hs, hs * 2, hs * 2);
       }
       if (stretched) ctx.restore();
       // 2) ふわ玉
-      const fuzzA = smooth(0.18, 0.62, F) * (1 - this.finalA) * A;
+      const fuzzA = smooth(0.18, 0.62, F) * (1 - fin) * A;
       if (fuzzA > 0.01 && this.fuzzy) {
         const fs = this.fuzzy.size / 2 * rs / (this.ballR * LOOSE);
         ctx.globalAlpha = fuzzA;
         ctx.drawImage(this.fuzzy.img, -fs, -fs, fs * 2, fs * 2);
+        // ぼうし（しぼんだ）のてっぺん
+        if (this.hat) {
+          const cs2 = fs * 0.56;
+          ctx.globalAlpha = fuzzA * 0.5;
+          ctx.drawImage(F60.S.shared.shadow, -cs2 * 0.95 + rs * 0.05, -cs2 * 0.95 + rs * 0.07, cs2 * 1.9, cs2 * 1.9);
+          ctx.globalAlpha = fuzzA;
+          ctx.drawImage(this.fuzzy.img, -cs2, -cs2, cs2 * 2, cs2 * 2);
+        }
       }
-      // 3) 固まった玉
-      if (this.finalA > 0.01 && this.final) {
-        const fs = this.final.size / 2 * rs / this.ballR;
-        ctx.globalAlpha = this.finalA * A;
-        ctx.drawImage(this.final.img, -fs, -fs, fs * 2, fs * 2);
-      }
-      // 4) 生きた繊維
-      const fa = this.fiberA * A * (1 - this.finalA * 0.85);
+      // 3) 生きた繊維
+      const fa = this.fiberA * A * (1 - fin * 0.85);
       if (fa > 0.02) this.drawFibers(ctx, q, Rc, rs, w, fa);
-      // 5) 球の陰影（ふわ玉のときだけ）
-      const shA = smooth(0.2, 0.75, F) * (1 - this.finalA) * 0.8 * A;
+      // 4) 球の陰影（ふわ玉のときだけ）：平たいと弱く
+      const shA = smooth(0.2, 0.75, F) * (1 - fin) * 0.8 * A * (1 - this.flat * 0.65);
       if (shA > 0.01) {
         const sh = F60.S.shared.shade, s = rs * 1.04;
         ctx.globalAlpha = shA;
         ctx.drawImage(sh, -s, -s, s * 2, s * 2);
       }
-      // 6) つや
-      const gl = (this.final && this.finalA > 0 ? this.gloss : 0);
-      const wetSheen = smooth(0.3, 0.9, F) * this.wet * 0.28 * (1 - this.finalA);
+      const wetSheen = smooth(0.3, 0.9, F) * Math.min(1.4, this.wet + this.water * 0.4) * 0.28 * (1 - fin) * (1 - this.flat * 0.5);
       if (wetSheen > 0.01) {
         const g = F60.S.shared.gloss, s = rs;
-        ctx.globalAlpha = wetSheen * A;
+        ctx.globalAlpha = Math.min(1, wetSheen) * A;
         ctx.drawImage(g, -s, -s, s * 2, s * 2);
       }
-      if (gl > 0.01) {
-        const fs = this.final.size / 2 * rs / this.ballR;
-        ctx.globalAlpha = Math.min(1, gl) * A * this.finalA;
-        ctx.drawImage(this.final.gloss, -fs, -fs, fs * 2, fs * 2);
-        if (gl > 1) { ctx.globalAlpha = (gl - 1) * A; ctx.drawImage(this.final.gloss, -fs, -fs, fs * 2, fs * 2); }
+      if (elT) ctx.restore();
+      // 5) 固まった玉
+      if (fin > 0.01 && this.final) {
+        const fs = this.final.size / 2 * rs / this.final.r;
+        ctx.globalAlpha = fin * A;
+        ctx.drawImage(this.final.img, -fs, -fs, fs * 2, fs * 2);
+        const gl = this.gloss;
+        if (gl > 0.01) {
+          ctx.globalAlpha = Math.min(1, gl) * A * fin;
+          ctx.drawImage(this.final.gloss, -fs, -fs, fs * 2, fs * 2);
+          if (gl > 1) { ctx.globalAlpha = Math.min(1, gl - 1) * A * fin; ctx.drawImage(this.final.gloss, -fs, -fs, fs * 2, fs * 2); }
+        }
+      }
+      // 6) ふくらみ：石けんの膜
+      if (this.swell > 0.04) {
+        const s = rs * 1.1;
+        ctx.globalAlpha = Math.min(1, this.swell * 1.1) * A * (this.res && this.res.kind === 'balloon' ? 0.35 : 1);
+        ctx.drawImage(F60.S.shared.soap, -s, -s, s * 2, s * 2);
+        ctx.globalAlpha = this.swell * 0.45 * A * (1 - fin);
+        ctx.drawImage(F60.S.shared.gloss, -rs, -rs, rs * 2, rs * 2);
+      }
+      // 7) つつかれたくぼみ
+      if (this.dimple > 0.02) {
+        ctx.globalAlpha = this.dimple * 0.5 * A;
+        ctx.strokeStyle = 'rgba(40,25,20,0.55)'; ctx.lineWidth = rs * 0.035;
+        ctx.beginPath(); ctx.arc(this.dimX * rs, this.dimY * rs, rs * 0.08 * (1.4 - this.dimple * 0.4), 0, TAU); ctx.stroke();
       }
       ctx.restore();
       ctx.globalAlpha = 1;
@@ -592,6 +647,7 @@
       free(this.cloudDry); free(this.cloudWet); free(this.comp); free(this.mask);
       if (this.fuzzy) { free(this.fuzzy.img); free(this.fuzzy.gloss); }
       if (this.final) { free(this.final.img); free(this.final.gloss); }
+      this.disposed = true;
       this.cloudDry = this.cloudWet = this.comp = this.mask = this.fuzzy = this.final = null;
     }
 
