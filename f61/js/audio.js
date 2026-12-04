@@ -143,6 +143,70 @@
     bell(PENTA[5 + Math.floor(Math.random() * 7)], t, 0.025, 0.9);
   };
 
+  // ------------------------------------------------------------ new sounds (all soft)
+  function noiseHit(when, f0, f1, q, vol, dur, type) {
+    const s = ac.createBufferSource(); s.buffer = noise;
+    const f = ac.createBiquadFilter(); f.type = type || 'bandpass'; f.Q.value = q;
+    f.frequency.setValueAtTime(f0, when);
+    if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(f1, when + dur);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(vol, when + Math.min(0.01, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    s.connect(f); f.connect(g); g.connect(master);
+    s.start(when, Math.random() * 0.4, dur + 0.05);
+  }
+  function tone(when, f0, f1, vol, dur, type) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(f0, when);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, when + dur);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(vol, when + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    o.connect(g); g.connect(master);
+    o.start(when); o.stop(when + dur + 0.05);
+  }
+  const rl = {};
+  function limit(k, gap) { const n = ac.currentTime; if (rl[k] && n - rl[k] < gap) return false; rl[k] = n; return true; }
+  // the lens bumps the slide: a soft wooden "kotsun"
+  AU.bump = function () { if (!ok()) return; const t = ac.currentTime; tone(t, 210, 90, 0.3, 0.32); noiseHit(t, 900, 500, 2, 0.12, 0.08, 'lowpass'); tone(t + 0.09, 160, 120, 0.08, 0.2); };
+  // dial reached its stop
+  AU.stop = function () { if (!ok() || !limit('stop', 0.25)) return; const t = ac.currentTime; tone(t, 520, 400, 0.08, 0.07); noiseHit(t, 1800, 1800, 4, 0.08, 0.03); };
+  // focus snapped sharp: "pin!"
+  AU.pin = function () { if (!ok() || !limit('pin', 0.3)) return; const t = ac.currentTime; bell(1567.98, t, 0.09, 1.1); bell(2349.3, t + 0.06, 0.05, 1.3); };
+  AU.focusTick = function () { if (!ok() || !limit('ft', 0.06)) return; noiseHit(ac.currentTime, 3200, 3200, 9, 0.07, 0.03); };
+  // wiping the glass: squeaky "kyu"
+  AU.squeak = function () { if (!ok() || !limit('sq', 0.09)) return; const t = ac.currentTime, f = 900 + Math.random() * 500; tone(t, f, f * 1.45, 0.045, 0.13, 'triangle'); };
+  AU.clean = function () { if (!ok()) return; const t = ac.currentTime; for (let k = 0; k < 4; k++) bell(PENTA[6 + k], t + k * 0.06, 0.05, 0.8); };
+  // bulb
+  AU.click = function (on) { if (!ok()) return; const t = ac.currentTime; noiseHit(t, on ? 2600 : 1800, on ? 2600 : 1800, 6, 0.14, 0.035); tone(t, on ? 880 : 660, on ? 880 : 660, 0.04, 0.06, 'square'); };
+  AU.pop = function () { if (!ok()) return; const t = ac.currentTime; noiseHit(t, 3000, 1500, 1.5, 0.22, 0.07); noiseHit(t + 0.05, 700, 300, 0.8, 0.07, 0.6, 'lowpass'); tone(t + 0.02, 600, 300, 0.05, 0.18); };
+  AU.screw = function (k) { if (!ok()) return; const t = ac.currentTime; tone(t, 700 + k * 120, 1000 + k * 160, 0.05, 0.12, 'triangle'); noiseHit(t, 4000, 4000, 5, 0.04, 0.08); };
+  AU.lightOn = function () { if (!ok()) return; const t = ac.currentTime; bell(PENTA[4], t, 0.09, 1.2); bell(PENTA[7], t + 0.08, 0.08, 1.4); bell(PENTA[9], t + 0.16, 0.07, 1.6); };
+  AU.buzz = function () { if (!ok() || !limit('bz', 0.18)) return; noiseHit(ac.currentTime, 5200, 5200, 8, 0.025, 0.05); };
+  AU.disco = function () { if (!ok() || !limit('disco', 0.5)) return; const t = ac.currentTime; const seq = [0, 2, 4, 7, 4, 2, 5, 9]; seq.forEach((n, i) => bell(PENTA[n] * 0.5, t + i * 0.09, 0.06, 0.35)); };
+  // fingerprint pressed on the glass
+  AU.munyu = function () { if (!ok()) return; const t = ac.currentTime; const o = ac.createOscillator(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(330, t); o.frequency.exponentialRampToValueAtTime(190, t + 0.5); l.frequency.value = 9; lg.gain.value = 18; l.connect(lg); lg.connect(o.frequency); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.13, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55); o.connect(g); g.connect(master); o.start(t); l.start(t); o.stop(t + 0.6); l.stop(t + 0.6); };
+  // slides
+  AU.swish = function () { if (!ok()) return; noiseHit(ac.currentTime, 600, 3200, 1.2, 0.1, 0.45); };
+  AU.knock = function () { if (!ok() || !limit('kn', 0.1)) return; const t = ac.currentTime; tone(t, 420, 330, 0.12, 0.09); noiseHit(t, 1500, 1500, 3, 0.06, 0.03); };
+  AU.clack = function () { if (!ok()) return; const t = ac.currentTime; tone(t, 1300, 1300, 0.08, 0.04, 'square'); tone(t + 0.05, 1700, 1700, 0.06, 0.05, 'square'); bell(PENTA[5], t + 0.1, 0.07, 1.0); };
+  // play notes
+  AU.note = function (i, vol) { if (!ok()) return; const t = ac.currentTime; bell(PENTA[((i % PENTA.length) + PENTA.length) % PENTA.length], t, vol || 0.09, 1.3); };
+  AU.puru = function () { if (!ok() || !limit('pu', 0.08)) return; const t = ac.currentTime; const o = ac.createOscillator(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain(); o.frequency.setValueAtTime(520 + Math.random() * 120, t); l.frequency.value = 14; lg.gain.value = 60; l.connect(lg); lg.connect(o.frequency); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35); o.connect(g); g.connect(master); o.start(t); l.start(t); o.stop(t + 0.4); l.stop(t + 0.4); };
+  AU.poof = function () { if (!ok()) return; const t = ac.currentTime; noiseHit(t, 1200, 400, 0.7, 0.08, 0.5, 'lowpass'); for (let k = 0; k < 5; k++) bell(PENTA[8 + (k % 4)], t + 0.05 + k * 0.05, 0.035, 0.7); };
+  // grades: great / good / meh (meh is a gentle low "pon", never a buzzer)
+  AU.grade = function (g) {
+    if (!ok()) return;
+    const t = ac.currentTime;
+    if (g >= 2) { [4, 6, 8, 11].forEach((n, i) => bell(PENTA[n], t + i * 0.07, 0.07, 1.6)); }
+    else if (g === 1) { bell(PENTA[5], t, 0.06, 1.0); bell(PENTA[7], t + 0.09, 0.05, 1.1); }
+    else { tone(t, 330, 290, 0.07, 0.35); }
+  };
+  AU.photo = function () { if (!ok()) return; const t = ac.currentTime; noiseHit(t, 2500, 2500, 3, 0.08, 0.04); bell(PENTA[9], t + 0.25, 0.06, 0.9); bell(PENTA[11], t + 0.34, 0.05, 1.0); };
+  AU.open = function () { if (!ok()) return; const t = ac.currentTime; bell(PENTA[2], t, 0.06, 0.8); bell(PENTA[4], t + 0.06, 0.05, 0.9); };
+
   AU.whoosh = function (dur) {
     if (!ok()) return;
     const t = ac.currentTime;
