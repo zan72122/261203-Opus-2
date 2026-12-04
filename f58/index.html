@@ -20,11 +20,12 @@
 </style>
 </head>
 <body>
-<!-- 重ね順：スタジオ背景 / 台所（静止） / 動く絵（結晶・液面など） / 鍋の手前と炎 -->
-<div id="stage"><canvas id="studio"></canvas><canvas id="bg"></canvas><canvas id="c"></canvas><canvas id="front"></canvas></div>
+<!-- 重ね順：スタジオ背景 / 台所（静止） / 動く絵（結晶・液面など） / 鍋の手前と炎 / 道具・ヒント（いちばん上。さわる判定は #c） -->
+<div id="stage"><canvas id="studio"></canvas><canvas id="bg"></canvas><canvas id="c"></canvas><canvas id="front"></canvas><canvas id="ui"></canvas></div>
 <script src="film.js"></script>
 <script src="crystal.js"></script>
 <script src="scene.js"></script>
+<script src="ui.js"></script>
 <script src="main.js"></script>
 </body>
 </html>
