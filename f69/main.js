@@ -72,6 +72,14 @@ const YARN = [
 ];
 const COLORS = YARN.concat([[244, 236, 214], [210, 160, 52]]); // 7:生成り 8:金茶
 const NBALL = 7;
+// yarn codes: 0..8 plain colours, 99 = 段染め (rainbow-dyed), 100+a*10+b = 杢糸 (two colours twisted), -1 = skipped row
+const C_GAP = -1, C_RAIN = 99;
+const CAP = 6; // picks on a full bobbin
+const isMix = (c) => c >= 100;
+const mixOf = (c) => [((c - 100) / 10) | 0, (c - 100) % 10];
+const mixCode = (a, b) => 100 + a * 10 + b;
+function baseCol(c) { return c >= 100 ? mixOf(c)[0] : c === C_RAIN ? 4 : c < 0 ? 7 : c; }
+function yarnCols(c) { return c >= 100 ? mixOf(c) : c === C_RAIN ? [0, 1, 2, 3, 4, 5, 6] : [c]; }
 const WOOD = [150, 92, 50];
 const WOOD_L = [176, 118, 66];
 const WOOD_D = [104, 62, 34];
@@ -97,6 +105,10 @@ const SHK = 1 / 6;
 // light and shade of the folds of the hanging cloth: another small canvas, smoothed by CSS upscaling
 const sdc = document.getElementById('shade');
 const sdg = sdc.getContext('2d');
+// the swatch board (見本帳): a small canvas of its own between the background and the shadows
+const bkc = document.createElement('canvas');
+bkc.style.position = 'fixed';
+document.body.insertBefore(bkc, shc);
 const SDK = 1 / 3;
 let shadeDirty = false;
 const qs = new URLSearchParams(location.search);
@@ -174,6 +186,7 @@ function computeLayout() {
   L.shadowDX = L.post * 0.9; L.shadowDY = L.post * 0.5;
   // window light on the wall (upper-left)
   L.sun = [[-W * 0.04, H * 0.07], [W * 0.30, H * 0.0], [W * 0.40, H * 0.52], [W * 0.03, H * 0.62]];
+  L.book = bookLayout();
   if (N_changed()) {
     vibA = new Float32Array(L.N); vibP = new Float32Array(L.N); vibF = new Float32Array(L.N);
     for (let i = 0; i < L.N; i++) { vibP[i] = R() * TAU; vibF[i] = 5.5 + R() * 2.5; }
@@ -305,6 +318,38 @@ function makeBead(cc, bw, bh, seed, s) {
   return { c, w, h };
 }
 
+// yarn wound on the pirn (drawn separately so it can grow thin as the bobbin empties)
+function makeBob(code) {
+  const Ls = L.shL, Hs = L.shH;
+  const bw = Ls * 0.35, bh = Hs * 0.46;
+  const [c, g] = mkS(bw, bh, DPR);
+  const cols = yarnCols(code);
+  roundRect(g, 0, 0, bw, bh, bh * 0.45);
+  g.save(); g.clip();
+  if (cols.length === 1) { g.fillStyle = col(COLORS[cols[0]]); g.fillRect(0, 0, bw, bh); }
+  else if (cols.length === 2) { // barber-pole twist of two colours
+    g.fillStyle = col(COLORS[cols[0]]); g.fillRect(0, 0, bw, bh);
+    g.fillStyle = col(COLORS[cols[1]]);
+    for (let x = -bh; x < bw + bh; x += bh * 0.7) {
+      g.beginPath(); g.moveTo(x, bh); g.lineTo(x + bh * 0.35, bh); g.lineTo(x + bh * 0.85, 0); g.lineTo(x + bh * 0.5, 0); g.closePath(); g.fill();
+    }
+  } else { // rainbow-dyed bands
+    for (let k = 0; k < cols.length; k++) { g.fillStyle = col(COLORS[cols[k]]); g.fillRect(bw * k / cols.length, 0, bw / cols.length + 0.5, bh); }
+  }
+  const gr = g.createLinearGradient(0, 0, 0, bh);
+  gr.addColorStop(0, 'rgba(255,255,255,0.35)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.05)'); gr.addColorStop(1, 'rgba(0,0,0,0.5)');
+  g.fillStyle = gr; g.fillRect(0, 0, bw, bh);
+  g.lineWidth = Math.max(0.5, Hs * 0.05);
+  g.strokeStyle = 'rgba(0,0,0,0.25)';
+  for (let x = -Hs; x < bw + Hs; x += Hs * 0.13) { g.beginPath(); g.moveTo(x, bh); g.lineTo(x + Hs * 0.35, 0); g.stroke(); }
+  g.restore();
+  return { c, w: bw, h: bh };
+}
+function getBob(code) {
+  if (!A.bob) A.bob = {};
+  if (!A.bob[code]) A.bob[code] = makeBob(code);
+  return A.bob[code];
+}
 function makeShuttle(cc) {
   const Ls = L.shL, Hs = L.shH, pad = Hs * 0.9;
   const w = Ls + pad * 2, h = Hs + pad * 2.2;
@@ -333,17 +378,8 @@ function makeShuttle(cc) {
   const bx0 = sx0 + Ls * 0.035, bx1 = sx1 - Ls * 0.035, by0 = sy0 + Hs * 0.05, by1 = sy1 - Hs * 0.05;
   // pirn shaft
   g.fillStyle = col(BAMBOO, 0.9); g.fillRect(sx0 + Ls * 0.01, (sy0 + sy1) / 2 - Hs * 0.06, sx1 - sx0 - Ls * 0.02, Hs * 0.12);
-  const gr = g.createLinearGradient(0, by0, 0, by1);
-  gr.addColorStop(0, col(cc, 1.3)); gr.addColorStop(0.35, col(cc, 1.05)); gr.addColorStop(1, col(cc, 0.5));
-  roundRect(g, bx0, by0, bx1 - bx0, by1 - by0, (by1 - by0) * 0.45);
-  g.fillStyle = gr; g.fill();
-  g.save(); g.clip();
-  g.lineWidth = Math.max(0.5, Hs * 0.05);
-  for (let x = bx0 - Hs; x < bx1 + Hs; x += Hs * 0.13) {
-    g.beginPath(); g.moveTo(x, by1); g.lineTo(x + Hs * 0.35, by0);
-    g.strokeStyle = col(cc, 0.6, 0.45); g.stroke();
-  }
-  g.restore();
+  g.fillStyle = 'rgba(255,240,200,0.4)'; g.fillRect(sx0 + Ls * 0.01, (sy0 + sy1) / 2 - Hs * 0.06, sx1 - sx0 - Ls * 0.02, Hs * 0.03);
+  void bx0; void bx1; void by0; void by1; void cc;
   g.restore();
   // metal tips
   for (const side of [0, 1]) {
@@ -731,13 +767,16 @@ function buildAssets() {
   A.shWood = woodTex(L.shL, L.shH, WOOD_L, 201, DPR);
   renderBG(true, bg0);
   if (A.bgWallReady) renderBG(false, bg1);
-  A.shuttle = COLORS.map((c) => makeShuttle(c));
+  A.shBase = makeShuttle(null);
+  A.bob = {};
   A.topBar = makeBar(L.innerW + 6, L.barR, 141);
   A.botBar = makeBar(L.innerW + 6, L.barR, 142);
   A.reed = makeReed();
   A.heddle = makeHeddle();
   A.balls = YARN.map((c, i) => makeBall(c, L.br, 600 + i * 13));
   A.basket = makeBasketFront();
+  A.iconR = Math.max(L.book.r, clamp(L.br * 0.95, 22, 44));
+  A.icons = {}; A.boardDirty = true;
   buildCloth();
 }
 function clothUp() {
@@ -747,9 +786,12 @@ function clothUp() {
   return clamp(s1, 1, 1.6);
 }
 function makeBeads(sc) {
+  // one pip = the weft wrapping over ONE warp end, two picks tall (weft-faced plain weave).
+  // Because neighbouring ends show alternate picks, the order of colours makes the pattern
+  // (one-and-one gives vertical lines, two-and-two gives little checks ...)
   return COLORS.map((c, ci) => {
     const arr = [];
-    for (let v = 0; v < 4; v++) arr.push(makeBead(c, L.gap * 2, L.rowH, 1000 + ci * 17 + v * 3, sc));
+    for (let v = 0; v < 4; v++) arr.push(makeBead(c, L.gap * 1.02, L.rowH * 1.52, 1000 + ci * 17 + v * 3, sc));
     return arr;
   });
 }
@@ -760,45 +802,101 @@ function buildCloth() {
   let cc = mkS(L.clothW, A.clothH, A.cs);
   A.cloth = cc[0]; A.clothG = cc[1];
   A.beads = makeBeads(A.cs);
+  cc = mkS(L.clothW, L.rowH * 3.2, A.cs); A.tmp = { c: cc[0], g: cc[1] };
   A.csHi = DPR * clothUp();
   cc = mkS(L.clothW, A.clothH, A.csHi);
   A.clothHi = cc[0]; A.clothHiG = cc[1];
   A.beadsHi = makeBeads(A.csHi);
+  cc = mkS(L.clothW, L.rowH * 3.2, A.csHi); A.tmpHi = { c: cc[0], g: cc[1] };
+  for (let r = 0; r < S.rows.length; r++) drawRowToCloth(r);
+}
+function redrawCloth() {
+  A.clothG.clearRect(0, 0, L.clothW, A.clothH);
+  A.clothHiG.clearRect(0, 0, L.clothW, A.clothH);
   for (let r = 0; r < S.rows.length; r++) drawRowToCloth(r);
 }
 function drawRowToCloth(r) {
-  drawRow(A.clothG, A.beads, r);
-  drawRow(A.clothHiG, A.beadsHi, r);
+  drawRow(A.clothG, A.beads, A.tmp, r);
+  drawRow(A.clothHiG, A.beadsHi, A.tmpHi, r);
 }
-function drawRow(g, beads, r) {
-  const row = S.rows[r], cc = COLORS[row.c];
-  const rr = rng(row.seed);
-  const yc = A.clothH - (r + 0.5) * L.rowH;
+function pipCol(c, i, rr, off) {
+  if (c < C_RAIN) return c;
+  if (c === C_RAIN) return (((i + off) / 5) | 0) % NBALL; // 段染め: the colour changes along the yarn
+  const m = mixOf(c);
+  return rr() < 0.5 ? m[0] : m[1];                         // 杢糸: two colours twisted together
+}
+function drawRow(g, beads, tmp, r) {
+  const row = S.rows[r];
+  const rh = L.rowH, gp = L.gap;
+  const yc = A.clothH - (r + 0.5) * rh;
   const wl = L.warpL - L.clothX0;
-  // the warp ends at the selvedges peek out
-  g.fillStyle = '#e9e3d4';
-  g.fillRect(wl + L.gap * 0.5 - L.thread * 0.6, yc - L.rowH * 0.55, L.thread * 1.2, L.rowH * 1.1);
-  g.fillRect(wl + L.warpW - L.gap * 0.5 - L.thread * 0.6, yc - L.rowH * 0.55, L.thread * 1.2, L.rowH * 1.1);
-  // shadow between the pips
-  g.fillStyle = col(cc, 0.5);
-  g.fillRect(wl + L.gap * 0.95, yc - L.rowH * 0.5, L.warpW - L.gap * 1.9, L.rowH);
-  const tiles = beads[row.c];
-  // hand-beaten rows are never perfectly straight
-  const wph = rr() * TAU, wamp = L.rowH * (0.05 + rr() * 0.07), wfreq = (1 + rr() * 2) * TAU / L.warpW;
-  for (let i = (r + 1) & 1; i < L.N; i += 2) {
-    const x = wl + L.gap * (i + 0.5) + (rr() - 0.5) * L.gap * 0.08;
-    const t = tiles[(rr() * tiles.length) | 0];
-    const yo = Math.sin(x * wfreq + wph) * wamp + (rr() - 0.5) * L.rowH * 0.08;
-    g.drawImage(t.c, x - t.w / 2, yc - t.h / 2 + yo, t.w, t.h);
+  if (row.gap) {
+    // a skipped pick: only the bare warp, the wall shows through between the ends
+    g.save(); g.globalCompositeOperation = 'destination-over';
+    g.fillStyle = '#ebe5d6';
+    for (let i = 0; i < L.N; i++) g.fillRect(wl + gp * (i + 0.5) - L.thread * 0.5, yc - rh * 0.6, L.thread, rh * 1.2);
+    g.restore();
+    return;
   }
-  // window light from the left, baked into the cloth
-  const lg = g.createLinearGradient(wl, 0, wl + L.warpW, 0);
+  const rr = rng(row.seed);
+  const i0 = row.span ? row.span[0] : 0, i1 = row.span ? row.span[1] : L.N - 1;
+  const q = row.q === undefined ? 1 : row.q;
+  const loose = q === 0;
+  // loose rows are wavy and slide sideways (模様がずれる); tight rows are straight and plump
+  const shift = loose ? (rr() < 0.5 ? -1 : 1) * gp * (0.25 + rr() * 0.25) : 0;
+  const wph = rr() * TAU;
+  const wamp = loose ? rh * (0.3 + rr() * 0.15) : q === 2 ? rh * 0.015 : rh * (0.04 + rr() * 0.06);
+  const wfreq = (loose ? 2.5 + rr() * 2 : 1 + rr() * 2) * TAU / L.warpW;
+  const sc = loose ? 0.8 : q === 2 ? 1.05 : 1;
+  const off = (rr() * 35) | 0;
+  const tg = tmp.g, th = rh * 3.2, ly = th / 2;
+  tg.clearRect(0, 0, L.clothW, th);
+  for (let i = row.par; i < L.N; i += 2) {
+    if (i < i0 || i > i1) continue;
+    const ci = pipCol(row.c, i, rr, off);
+    const t = beads[ci][(rr() * 4) | 0];
+    const jx = (rr() - 0.5) * gp * 0.06, jy = (rr() - 0.5) * rh * 0.06;
+    if (row.holes && row.holes.indexOf(i) >= 0) continue; // the broken end: no pip here
+    const x = wl + gp * (i + 0.5) + shift + jx;
+    const yo = Math.sin(x * wfreq + wph) * wamp + jy;
+    tg.drawImage(t.c, x - t.w * sc / 2, ly - t.h * sc / 2 + yo, t.w * sc, t.h * sc);
+  }
+  // the weft turning round the outermost end (selvedge)
+  const edge = row.par === 0 ? (i1 === L.N - 1 ? L.N - 1 : -1) : (i0 === 0 ? 0 : -1);
+  if (edge >= 0) {
+    const ci = pipCol(row.c, edge, rr, off), t = beads[ci][0];
+    const ex = wl + gp * (edge + 0.5) + (edge === 0 ? -gp * 0.22 : gp * 0.22) + shift;
+    tg.drawImage(t.c, ex - t.w * 0.32, ly - t.h * 0.3, t.w * 0.64, t.h * 0.6);
+  }
+  // window light from the left, baked into this row's pips only
+  const lg = tg.createLinearGradient(wl, 0, wl + L.warpW, 0);
   lg.addColorStop(0, 'rgba(255,236,200,0.1)'); lg.addColorStop(0.5, 'rgba(0,0,0,0)'); lg.addColorStop(1, 'rgba(20,8,0,0.16)');
-  g.save();
-  g.globalCompositeOperation = 'source-atop';
-  g.fillStyle = lg;
-  g.fillRect(wl - L.gap, yc - L.rowH * 0.72, L.warpW + L.gap * 2, L.rowH * 1.22);
+  tg.save(); tg.globalCompositeOperation = 'source-atop';
+  tg.fillStyle = lg; tg.fillRect(0, 0, L.clothW, th);
+  if (q === 2) { // a soft sheen on well-beaten rows
+    tg.fillStyle = 'rgba(255,248,230,0.1)'; tg.fillRect(0, 0, L.clothW, th);
+  }
+  tg.restore();
+  g.drawImage(tmp.c, 0, yc - ly, L.clothW, th);
+  // the dark of the weft between pips, put behind what is already there
+  g.save(); g.globalCompositeOperation = 'destination-over';
+  const bx0 = wl + gp * i0 - (i0 === 0 ? gp * 0.3 : 0), bx1 = wl + gp * (i1 + 1) + (i1 === L.N - 1 ? gp * 0.3 : 0);
+  g.fillStyle = col(COLORS[baseCol(row.c)], loose ? 0.32 : 0.42);
+  if (loose) { // loose rows let the warp show through
+    g.fillStyle = '#ddd5c4';
+    for (let i = i0; i <= i1; i++) g.fillRect(wl + gp * (i + 0.5) - L.thread * 0.5, yc - rh * 0.5, L.thread, rh);
+    g.fillStyle = col(COLORS[baseCol(row.c)], 0.3, 0.55);
+  }
+  g.fillRect(bx0 + shift, yc - rh * 0.5, bx1 - bx0, rh);
   g.restore();
+  // knots tied on a broken end show as a little bump
+  if (S.knots) for (const k of S.knots) {
+    if (k.row !== r) continue;
+    const kx = wl + gp * (k.i + 0.5);
+    g.fillStyle = 'rgba(60,40,20,0.35)'; g.beginPath(); g.ellipse(kx + 0.6, yc + 0.8, gp * 0.36, rh * 0.36, 0, 0, TAU); g.fill();
+    g.fillStyle = '#f4eee0'; g.beginPath(); g.ellipse(kx, yc, gp * 0.32, rh * 0.32, 0, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.9)'; g.beginPath(); g.arc(kx - gp * 0.1, yc - rh * 0.1, gp * 0.1, 0, TAU); g.fill();
+  }
 }
 
 // ============================================================
@@ -954,6 +1052,57 @@ function windOn(on) {
   }
 }
 
+// gentle sounds for mishaps and repairs (never harsh)
+function tone(type, f0, f1, vol, dur, delay, pan) {
+  if (!auOK()) return;
+  const a = AU.ctx, t = a.currentTime + (delay || 0);
+  const o = a.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  const g = a.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.012, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(pan ? panNode(pan) : AU.master); o.start(t); o.stop(t + dur + 0.03);
+}
+function sBoing(vol) { // ぽよよん — yarn tangles
+  if (!auOK()) return;
+  const a = AU.ctx, t = a.currentTime;
+  const o = a.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(520, t); o.frequency.exponentialRampToValueAtTime(240, t + 0.55);
+  const lfo = a.createOscillator(); lfo.frequency.value = 11;
+  const lg = a.createGain(); lg.gain.value = 26; lfo.connect(lg); lg.connect(o.frequency);
+  const g = a.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol || 0.14, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  o.connect(g); g.connect(AU.master); o.start(t); lfo.start(t); o.stop(t + 0.65); lfo.stop(t + 0.65);
+}
+function sSnap() { // ぷちっ — a warp end breaks (soft)
+  tone('triangle', 900, 420, 0.12, 0.09);
+  tone('sine', 300, 180, 0.08, 0.18, 0.02);
+}
+function sKyu() { tone('sine', 640, 1300, 0.08, 0.14); tone('sine', 1300, 1500, 0.05, 0.08, 0.13); } // きゅっ
+function sClick() { tone('triangle', 1800, 1500, 0.1, 0.03); tone('triangle', 1200, 1000, 0.09, 0.04, 0.06); } // カチッ
+function sBump() { tone('triangle', 420, 300, 0.16, 0.08); tone('sine', 200, 150, 0.12, 0.12); } // コツン
+function sRoll() { // ころん
+  tone('triangle', 520, 440, 0.1, 0.07, 0.0);
+  tone('triangle', 440, 380, 0.08, 0.07, 0.14);
+  tone('triangle', 380, 330, 0.06, 0.07, 0.25);
+}
+function sSuka() { // すかっ — an empty shuttle
+  if (!auOK()) return;
+  const a = AU.ctx, t = a.currentTime;
+  const n = a.createBufferSource(); n.buffer = AU.noise;
+  const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2; bp.frequency.setValueAtTime(2400, t); bp.frequency.linearRampToValueAtTime(3600, t + 0.3);
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+  n.connect(bp); bp.connect(g); g.connect(AU.master); n.start(t, Math.random()); n.stop(t + 0.4);
+  tone('sine', 880, 660, 0.04, 0.3, 0.1);
+}
+function sUnweave() { // しゅるしゅる — the pick is pulled back out
+  sWhoosh(0.45, 1, 0.08);
+  [9, 7, 5, 4].forEach((k, i) => sNote(penta(k), 0.04, 0.4, 0, i * 0.06));
+}
+function sTada(big) {
+  const ks = big ? [5, 7, 9, 10, 12, 14] : [7, 9, 12];
+  ks.forEach((k, i) => sNote(penta(k), big ? 0.07 : 0.05, 1.1, (i / ks.length - 0.5) * 0.8, i * 0.075));
+}
+
 // ============================================================
 // game state
 // ============================================================
@@ -965,20 +1114,31 @@ function resetGame() {
   S.maxRows = computeMaxRows();
   setRowH();
   S.sh = { x: L.restL, y: L.clothBot - L.shOff, side: -1, moving: false, p: 0, dur: 0.7, from: L.restL, to: L.restR,
-    ease: 0, drag: false, dragId: -1, grabDX: 0, target: L.restL, prevX: L.restL, returning: false, alpha: 1 };
-  S.beat = { on: false, t: 0, down: 0.16, hold: 0.05, up: 0.28, hit: false, from: 0, to: 0 };
-  S.weft = { on: false, c: 0, side: -1 };
-  S.cur = (R() * NBALL) | 0; S.shCol = S.cur; S.run = 0; S.userRun = 0;
-  S.queue = 0; S.lastInput = S.T; S.handPicks = 0;
-  S.handTarget = clamp(Math.round(S.maxRows * 0.17), 8, 12);
-  S.reedB = fell() - L.reedGap; S.reedA = 1;
-  S.heddle = 0;
-  S.plan = []; S.planPos = 0; S.override = null; S.turnK = 0; S.boost = 0;
-  S.fly = []; S.glints = [];
+    ease: 0, drag: false, dragId: -1, grabDX: 0, target: L.restL, prevX: L.restL, returning: false, alpha: 1,
+    pmax: 0, dragT: 0, vel: 0, ang: 0, bump: 0 };
+  S.beat = { on: false, t: 0, down: 0.16, hold: 0.05, up: 0.28, hit: false, from: 0, to: 0, manual: false };
+  S.weft = { on: false, c: 0, side: -1, hurried: false, careful: false, steady: false, half: null, halfX: 0, empty: false };
+  S.cur = (R() * NBALL) | 0; S.shCol = S.cur;
+  S.yarn = CAP; S.yarnVis = CAP; S.emptyN = 0;
+  S.queue = 0; S.queueTangle = false; S.lastInput = S.T; S.handPicks = 0;
+  S.handTarget = clamp(Math.round(S.maxRows * 0.42), 12, 22);
+  S.reedB = fell() - L.reedGap; S.reedA = 1; S.reedBonk = 0;
+  S.heddle = 0; S.heddleKick = 0;
+  S.plan = []; S.planPos = 0; S.override = null; S.turnK = 0; S.boost = 0; S.turnWait = 0; S.tangleNext = false;
+  S.fly = []; S.glints = []; S.bits = []; S.pops = []; S.lastPop = {};
   S.hop = new Float32Array(NBALL);
-  S.hintA = 0; S.light = 0;
+  S.hintA = 0; S.hintTap = null; S.light = 0;
   S.loomA = 1; S.bgMix = 0; S.replayA = 0; S.afterT = 0;
   S.ptr = {};
+  // rhythm / quality
+  S.lastPassT = -10; S.lastCommitT = -10; S.lastInterval = 0; S.tapLog = []; S.tightRun = 0;
+  S.overBeat = 0; S.lastReedT = -10;
+  // mishaps
+  S.tangle = null; S.tangleAt = -1; S.broken = null; S.knots = []; S.reedOff = null; S.drop = null;
+  S.strain = new Float32Array(L.N);
+  // what happened on this cloth
+  S.res = {}; S.lastBall = null; S.frenzy = []; S.turnNextQ = -1; S.slackVis = 0;
+  S.ending = null; S.endMods = {};
   M.on = false;
 }
 
@@ -988,27 +1148,65 @@ function busy() {
   const b = S.beat;
   return S.sh.moving || S.sh.drag || (b.on && b.t < b.down + b.hold + b.up * 0.4);
 }
-function startPass(dur) {
+function blocked() { return !!(S.tangle || S.drop || S.reedOff); }
+function resetWeft(w) {
+  w.hurried = false; w.careful = false; w.steady = false; w.half = null;
+  w.empty = S.phase === 'hand' && S.yarn <= 0;
+}
+function startPass(dur, opts) {
   const sh = S.sh;
+  opts = opts || {};
   sh.moving = true; sh.returning = false; sh.p = 0; sh.dur = dur; sh.ease = 0;
   sh.from = sh.x; sh.to = sh.side < 0 ? L.restR : L.restL;
-  S.weft.on = true; S.weft.c = S.shCol; S.weft.side = sh.side;
-  sWhoosh(dur * 1.1, -sh.side, S.phase === 'turn' ? 0.1 : 0.14);
+  const w = S.weft;
+  w.on = true; w.c = S.shCol; w.side = sh.side;
+  resetWeft(w);
+  w.hurried = !!opts.hurried;
+  if (S.phase === 'hand') {
+    const iv = S.T - S.lastPassT;
+    // calm, even tapping (トン…トン…トン) beats the rows in well
+    if (opts.tap && !w.hurried) {
+      const pi = S.lastInterval;
+      w.steady = iv > 0.75 && iv < 3.2 && pi > 0 && Math.abs(iv - pi) < pi * 0.32;
+      S.lastInterval = iv;
+    } else S.lastInterval = 0;
+    S.lastPassT = S.T;
+  }
+  S.tangleAt = opts.tangle && !w.empty ? 0.3 + R() * 0.3 : -1;
+  if (w.empty) sSuka(); else sWhoosh(dur * 1.1, -sh.side, S.phase === 'turn' ? 0.1 : 0.14);
 }
 function grabShuttle(id, x) {
   const sh = S.sh;
   sh.drag = true; sh.dragId = id; sh.grabDX = sh.x - x; sh.target = sh.x;
   sh.from = sh.side < 0 ? L.restL : L.restR; sh.to = sh.side < 0 ? L.restR : L.restL;
+  sh.pmax = 0; sh.dragT = S.T; sh.vel = 0;
   S.weft.on = true; S.weft.c = S.shCol; S.weft.side = sh.side;
+  resetWeft(S.weft);
+  S.tangleAt = -1;
+  S.lastPassT = S.T; S.lastInterval = 0;
 }
+const FLING = 2800; // px/s — flicking the shuttle harder than this tangles the yarn
 function releaseDrag() {
   const sh = S.sh;
   if (!sh.drag) return;
   sh.drag = false; sh.dragId = -1;
   const p = (sh.x - sh.from) / (sh.to - sh.from);
+  const w = S.weft;
+  if (sh.pmax > 0.22 && sh.pmax < 0.9 && p < sh.pmax - 0.1 && !w.empty) {
+    // イタズラ: stop half way and pull back — the weft stays only where it reached
+    const reachX = lerp(sh.from, sh.to, sh.pmax);
+    const ir = clamp(Math.round((reachX - L.warpL) / L.gap - 0.5), 1, L.N - 2);
+    w.half = sh.side < 0 ? [0, ir] : [ir, L.N - 1];
+    w.halfX = reachX;
+    sh.moving = true; sh.returning = true; sh.p = 0; sh.dur = 0.3; sh.ease = 1;
+    sh.from = sh.x; sh.to = sh.side < 0 ? L.restL : L.restR;
+    return;
+  }
   if (p > 0.08) {
     sh.moving = true; sh.returning = false; sh.p = 0; sh.dur = 0.18 + 0.4 * (1 - p); sh.ease = 1;
     const to = sh.to; sh.from = sh.x; sh.to = to;
+    if (sh.vel > FLING && p < 0.6 && !w.empty) { S.tangleAt = clamp(p + 0.15, 0.3, 0.75); sh.dur *= 0.7; }
+    else w.careful = S.T - sh.dragT > 0.6 && sh.vel < 1400;
     sWhoosh(sh.dur + 0.1, -sh.side, 0.1);
   } else {
     sh.moving = true; sh.returning = true; sh.p = 0; sh.dur = 0.25; sh.ease = 1;
@@ -1019,57 +1217,361 @@ function releaseDrag() {
 function arrive() {
   const sh = S.sh;
   sh.moving = false; sh.drag = false;
-  if (sh.returning) { sh.returning = false; S.weft.on = false; return; }
+  if (sh.returning) {
+    sh.returning = false;
+    if (S.weft.half) { startBeat(false); return; } // beat in the half pick
+    S.weft.on = false; return;
+  }
   sh.side = -sh.side;
-  startBeat();
+  startBeat(false);
 }
-function startBeat() {
+function startBeat(manual) {
   const b = S.beat;
-  b.on = true; b.t = 0; b.hit = false;
+  b.on = true; b.t = 0; b.hit = false; b.manual = !!manual;
   if (S.phase === 'turn') {
     const d = S.sh.dur;
     b.down = clamp(d * 0.4, 0.07, 0.16); b.hold = 0.02; b.up = clamp(d * 0.75, 0.14, 0.28);
-  } else { b.down = 0.17; b.hold = 0.05; b.up = 0.3; }
+  } else if (manual) { b.down = 0.12; b.hold = 0.04; b.up = 0.26; }
+  else if (S.weft.hurried) { b.down = 0.09; b.hold = 0.01; b.up = 0.16; }
+  else { b.down = 0.17; b.hold = 0.05; b.up = 0.3; }
   b.from = S.reedB;
-  b.to = fell() - L.rowH;
+  b.to = manual ? fell() - 1 : fell() - L.rowH * (S.weft.hurried ? 2.2 : 1);
+}
+function slackNear() {
+  const rs = S.rows; let n = 0;
+  for (let k = rs.length - 1; k >= Math.max(0, rs.length - 4); k--) if (!rs[k].gap && rs[k].q === 0) n++;
+  return n;
+}
+function frenzyCount() {
+  while (S.frenzy.length && S.T - S.frenzy[0] > 1.6) S.frenzy.shift();
+  return S.frenzy.length;
+}
+function rowQuality(w) {
+  let q;
+  if (S.phase === 'turn') {
+    q = S.turnNextQ >= 0 ? S.turnNextQ : 1;
+    S.turnNextQ = -1;
+    if (frenzyCount() >= 3) q = 0; // 速く織りすぎ: the cloth goes slack
+    return q;
+  }
+  q = w.hurried ? 0 : (w.careful || w.steady) ? 2 : 1;
+  // a slack cloth pulls the next rows out of line too, until it is beaten tight again (筬でトントン)
+  if (q > 0 && slackNear() >= 2) q--;
+  return q;
 }
 function commitRow() {
-  const c = S.weft.c;
-  S.rows.push({ c, seed: (R() * 1e9) | 0 });
+  const w = S.weft;
+  const row = { c: w.c, seed: (R() * 1e9) | 0, par: 1 - S.shed, gap: false, q: 1 };
+  if (w.half) row.span = w.half;
+  if (S.broken) row.holes = [S.broken.i];
+  row.q = rowQuality(w);
+  S.rows.push(row);
   drawRowToCloth(S.rows.length - 1);
-  S.weft.on = false;
+  w.on = false; w.half = null;
   S.shed ^= 1;
-  const loud = S.phase === 'turn' ? 0.36 : 0.5;
-  sThump(loud);
+  S.lastCommitT = S.T;
+  if (S.phase === 'hand') S.yarn = Math.max(0, S.yarn - 1);
+  sThump(S.phase === 'turn' ? 0.36 : row.q === 0 ? 0.26 : row.q === 2 ? 0.6 : 0.5);
   sClack(S.phase === 'turn' ? 0.08 : 0.13, 0.07);
-  // the frame trembles a little: warp threads quiver
-  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.35);
-  if (S.phase === 'hand') {
-    S.handPicks++;
-    S.run++;
-    const limit = S.userRun ? 6 : 4;
-    if (S.run >= limit) { S.userRun = 0; changeColor(nextAutoColor(), false); }
-  } else if (S.phase === 'turn') {
+  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], row.q === 0 ? 0.9 : 0.35);
+  afterRow(row);
+}
+function commitGap() { // わざと一段抜かす
+  S.rows.push({ c: C_GAP, seed: (R() * 1e9) | 0, par: 1 - S.shed, gap: true, q: 1 });
+  drawRowToCloth(S.rows.length - 1);
+  S.shed ^= 1; S.heddleKick = 1;
+  sClack(0.17); sNote(penta(2), 0.05, 0.5, 0, 0.05);
+  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.6);
+  afterRow(S.rows[S.rows.length - 1]);
+}
+function afterRow(row) {
+  const fy = fell();
+  if (S.phase === 'hand') S.handPicks++;
+  else if (S.phase === 'turn') {
     S.turnK++;
-    if (R() < 0.6) {
-      const fy = fell();
-      for (let k = 0; k < 2; k++) S.glints.push({ x: L.warpL + R() * L.warpW, y: fy + R() * L.rowH * 2, t: 0, s: 0.6 + R() * 0.6 });
+    if (R() < 0.6) for (let k = 0; k < 2; k++) S.glints.push({ x: L.warpL + R() * L.warpW, y: fy + R() * L.rowH * 2, t: 0, s: 0.6 + R() * 0.6 });
+  }
+  if (row.gap) { S.tightRun = 0; addResult('gap', L.cx, fy + L.rowH); checkPatterns(); return; }
+  if (row.q === 2) {
+    S.tightRun++;
+    for (let k = 0; k < 3; k++) S.glints.push({ x: L.warpL + R() * L.warpW, y: fy + L.rowH * 0.5, t: R() * 0.15, s: 0.7 + R() * 0.5 });
+    if (S.phase === 'hand') sNote(penta(7 + Math.min(S.tightRun, 7)), 0.05, 0.8, 0, 0.08);
+    if (S.tightRun >= 3) addResult('tight', L.cx, fy);
+  } else S.tightRun = 0;
+  if (row.q === 0) addResult('loose', L.cx + (R() - 0.5) * L.warpW * 0.4, fy);
+  if (row.span) addResult('half', row.span[0] === 0 ? L.warpL + L.warpW * 0.25 : L.warpR - L.warpW * 0.25, fy);
+  if (isMix(row.c)) addResult('mix', L.cx, fy);
+  if (row.c === C_RAIN) addResult('dandome', L.cx, fy);
+  checkPatterns();
+}
+function checkPatterns() {
+  const rs = S.rows, n = rs.length;
+  const seq = [];
+  for (let k = n - 1; k >= 0 && seq.length < 10; k--) { const r = rs[k]; if (r.gap || r.span) break; seq.unshift(r.c); }
+  const m = seq.length, plain = (c) => c >= 0 && c < 9;
+  const fy = fell() + L.rowH * 2;
+  const last = (k) => seq.slice(m - k);
+  if (m >= 4) { const s = last(4); if (s.every(plain) && s[0] !== s[1] && s[0] === s[2] && s[1] === s[3]) found('vstripe', fy); }
+  if (m >= 6) { const s = last(6); if (s.every(plain) && new Set(s.slice(0, 3)).size === 3 && s[0] === s[3] && s[1] === s[4] && s[2] === s[5]) found('dots', fy); }
+  if (m >= 8) {
+    const s = last(8);
+    if (s.every(plain) && s[0] !== s[2] && s[0] === s[1] && s[2] === s[3] && s[4] === s[0] && s[5] === s[0] && s[6] === s[2] && s[7] === s[2]) found('check', fy);
+  }
+  if (m >= 5) {
+    const s = last(5);
+    if (s.every((c) => c >= 0 && c < NBALL)) {
+      let up = true, dn = true;
+      for (let k = 0; k < 4; k++) { if (s[k + 1] !== s[k] + 1) up = false; if (s[k + 1] !== s[k] - 1) dn = false; }
+      if (up || dn) found('rainbow', fy);
     }
   }
+  // よこじま: three solid bands of 3+ rows
+  let runs = 0, len = 0, prev = -2; const cols = new Set();
+  for (const r of rs) {
+    if (r.gap) { prev = -2; len = 0; continue; }
+    if (r.c === prev) len++; else { prev = r.c; len = 1; }
+    if (len === 3) { runs++; cols.add(r.c); }
+  }
+  if (runs >= 3 && cols.size >= 2) found('hstripe', fy);
 }
-function nextAutoColor() {
-  let c;
-  do { c = (S.cur + 1 + ((R() * 3) | 0)) % NBALL; } while (c === S.cur);
-  return c;
+function found(id, y) { if (!S.res[id]) addResult(id, L.cx, y); }
+
+// --- the reed, beaten by hand ---
+function reedTap() {
+  if (S.reedOff || S.tangle || S.drop) return;
+  const sh = S.sh;
+  if (sh.moving && !sh.returning && sh.p > 0.12 && sh.p < 0.88 && S.weft.on) { dropShuttle(); return; } // タイミング外し
+  if (busy() || S.weft.on) return;
+  S.lastReedT = S.T;
+  startBeat(true);
+}
+function manualHit() {
+  const rs = S.rows, fy = fell();
+  const fixed = [];
+  for (let k = rs.length - 1; k >= Math.max(0, rs.length - 5) && fixed.length < 2; k--) if (!rs[k].gap && rs[k].q === 0) { rs[k].q = 1; fixed.push(k); }
+  if (fixed.length) { // トントン: loose rows are pushed back into line
+    redrawCloth();
+    sThump(0.55); sKyu();
+    for (let k = 0; k < 4; k++) S.glints.push({ x: L.warpL + R() * L.warpW, y: fy + R() * L.rowH * 3, t: R() * 0.2, s: 0.7 + R() * 0.5 });
+    S.overBeat = 0;
+    if (!rs.slice(-5).some((r) => !r.gap && r.q === 0)) addResult('retight', L.cx, fy);
+    return;
+  }
+  const last = rs[rs.length - 1];
+  if (last && !last.gap && last.q === 1 && !last.beaten && S.T - S.lastCommitT < 4) { // ぎゅっ: one extra beat makes it tight
+    last.q = 2; last.beaten = true;
+    redrawCloth();
+    sThump(0.6);
+    for (let k = 0; k < 3; k++) S.glints.push({ x: L.warpL + R() * L.warpW, y: fy + L.rowH * 0.5, t: R() * 0.15, s: 0.7 + R() * 0.5 });
+    S.overBeat = 0; S.tightRun++;
+    sNote(penta(7 + Math.min(S.tightRun, 7)), 0.05, 0.8, 0, 0.05);
+    if (S.tightRun >= 3) addResult('tight', L.cx, fy);
+    return;
+  }
+  // nothing left to beat: banging away jolts the reed out of its slot
+  S.overBeat++;
+  sThump(0.3 + S.overBeat * 0.06);
+  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.4 + S.overBeat * 0.2);
+  if (S.overBeat >= 4) reedPop();
+}
+function reedPop() {
+  S.overBeat = 0;
+  S.reedOff = { side: R() < 0.5 ? -1 : 1, ang: 0, va: 0, fix: false };
+  sClack(0.12); sRoll();
+}
+function fixReed() { if (S.reedOff && !S.reedOff.fix) { S.reedOff.fix = true; S.reedOff.va -= 2; sNote(penta(6), 0.05, 0.4, 0); } }
+function reedEnd() {
+  const ro = S.reedOff;
+  const ext = A.reed.ext, x = ro.side < 0 ? L.innerL - ext * 0.4 : L.innerR + ext * 0.4;
+  return [x, S.reedB - L.reedH * 0.5 + Math.sin(ro.ang) * (L.innerW + ext)];
+}
+function bumpShuttle() { S.sh.bump = 1; sBump(); for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.4); }
+
+// --- the shuttle knocked to the floor (the reed came down on it) ---
+function dropShuttle() {
+  const sh = S.sh;
+  const dir = sh.to > sh.from ? 1 : -1;
+  sh.moving = false; S.tangleAt = -1; S.queue = 0;
+  S.weft.on = false;
+  const landY = L.stretchY - L.post * 0.25 - L.shH * 0.5;
+  S.drop = { x: sh.x, y: sh.y, vx: dir * 150, vy: -280, ang: 0, va: dir * 6, landY, landed: false, pick: 0, n: 0, fx: sh.side < 0 ? L.warpL : L.warpR, fy: fell() };
+  S.reedBonk = 1;
+  sBump(); setTimeout(sRoll, 380);
+  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.8);
+}
+function updateDrop(dt) {
+  const d = S.drop, sh = S.sh;
+  if (d.pick > 0) {
+    d.pick += dt / 0.55;
+    const u = easeIO(d.pick), rx = sh.side < 0 ? L.restL : L.restR, ry = shY();
+    sh.x = lerp(d.x, rx, u); sh.y = lerp(d.y, ry, u) - Math.sin(u * Math.PI) * L.gap * 8;
+    sh.ang = d.ang * (1 - u);
+    if (d.pick >= 1) {
+      S.drop = null; sh.x = rx; sh.y = ry; sh.ang = 0;
+      addResult('drop', rx, ry);
+      sTada();
+    }
+    return;
+  }
+  if (!d.landed) {
+    d.vy += 1500 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.ang += d.va * dt;
+    d.x = clamp(d.x, L.innerL + L.shL * 0.5, L.innerR - L.shL * 0.5);
+    if (d.y >= d.landY) {
+      d.y = d.landY; d.n++;
+      d.vy *= -0.35; d.vx *= 0.5; d.va *= 0.4;
+      if (d.n >= 3 || Math.abs(d.vy) < 50) { d.landed = true; d.vy = 0; }
+    }
+  } else d.ang += (Math.round(d.ang / Math.PI) * Math.PI - d.ang) * Math.min(1, dt * 8);
+  sh.x = d.x; sh.y = d.y; sh.ang = d.ang;
+}
+function pickShuttle() { if (S.drop && S.drop.landed && !S.drop.pick) { S.drop.pick = 0.001; S.drop.x = S.sh.x; S.drop.y = S.sh.y; sNote(penta(5), 0.06, 0.5, 0); sNote(penta(9), 0.06, 0.5, 0, 0.1); } }
+
+// --- tangles (からまり) ---
+function makeTangle() {
+  const sh = S.sh;
+  sh.moving = false; S.tangleAt = -1; S.queue = 0; S.queueTangle = false;
+  S.tangle = { x: sh.x, y: sh.y, n: 5, n0: 5, t: 0, seed: (R() * 1e9) | 0, c: S.weft.c, shake: 1, rub: 0 };
+  sBoing(0.15);
+  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.6);
+}
+function untangleStep() {
+  const tg = S.tangle;
+  if (!tg) return;
+  tg.n--; tg.shake = 1;
+  const cs = yarnCols(tg.c);
+  for (let k = 0; k < 2; k++) S.bits.push({ kind: 'curl', c: cs[(R() * cs.length) | 0], x: tg.x, y: tg.y, vx: (R() - 0.5) * 300, vy: -140 - R() * 160, t: 0, life: 0.9, rot: R() * TAU });
+  sNote(penta(5 + (tg.n0 - tg.n) * 1), 0.07, 0.6, tg.x / W - 0.5);
+  if (tg.n <= 0) {
+    S.tangle = null;
+    addResult('tangle', tg.x, tg.y);
+    for (let k = 0; k < 5; k++) S.glints.push({ x: tg.x + (R() - 0.5) * 60, y: tg.y + (R() - 0.5) * 40, t: R() * 0.2, s: 0.8 + R() * 0.6 });
+    const sh = S.sh; // carry on with the pass
+    sh.moving = true; sh.returning = false; sh.p = 0; sh.dur = 0.4; sh.ease = 1; sh.from = sh.x; sh.to = sh.side < 0 ? L.restR : L.restL;
+    S.weft.hurried = false;
+  }
+}
+
+// --- a warp end snaps when it is strummed too hard (ぷちっ) — tie it again ---
+function breakWarp(i, y) {
+  if (S.broken || fell() - L.topBarY < L.gap * 12) return;
+  y = clamp(y, L.heddleY + L.gap * 5, fell() - L.gap * 4);
+  S.broken = { i, y, t: 0, tie: -1 };
+  S.strain.fill(0);
+  sSnap();
+  for (let k = 0; k < 6; k++) S.bits.push({ kind: 'fluff', c: 7, x: warpX(i), y, vx: (R() - 0.5) * 120, vy: (R() - 0.6) * 120, t: 0, life: 1.2, rot: R() * TAU });
+  for (let k = Math.max(0, i - 3); k <= Math.min(L.N - 1, i + 3); k++) vibA[k] = Math.max(vibA[k], 2);
+}
+function tieKnot() { if (S.broken && S.broken.tie < 0) { S.broken.tie = 0; sNote(penta(4), 0.05, 0.4, 0); } }
+function updateBroken(dt) {
+  const b = S.broken;
+  b.t += dt;
+  if (b.tie < 0) return;
+  b.tie += dt / 0.7;
+  if (b.tie >= 1) {
+    const row = Math.floor((L.clothBot - b.y) / L.rowH);
+    S.knots.push({ i: b.i, row });
+    S.broken = null;
+    sKyu();
+    for (let k = 0; k < 4; k++) S.glints.push({ x: warpX(b.i) + (R() - 0.5) * 30, y: b.y + (R() - 0.5) * 30, t: R() * 0.2, s: 0.7 + R() * 0.5 });
+    addResult('break', warpX(b.i), b.y);
+  }
+}
+function knotY(k) { return L.clothBot - (k.row + 0.5) * L.rowH; }
+
+// --- empty bobbin ---
+function emptyHit() {
+  S.weft.on = false; S.weft.empty = false;
+  S.emptyN++;
+  sThump(0.18);
+  for (let k = 0; k < 5; k++) S.bits.push({ kind: 'fluff', c: 7, x: L.cx + (R() - 0.5) * L.warpW * 0.6, y: fell() - L.rowH, vx: (R() - 0.5) * 80, vy: -40 - R() * 60, t: 0, life: 1.1, rot: R() * TAU });
+  addResult('empty', S.sh.x, S.sh.y);
+  if (S.emptyN >= 2) autoRefill();
+}
+function pendingSwap() { return S.fly.some((f) => f.swap); }
+function autoRefill() {
+  if (pendingSwap()) return;
+  let c; do { c = (R() * NBALL) | 0; } while (c === S.cur);
+  changeColor(c, false);
+}
+
+// --- yarn balls ---
+function tapBall(bi) {
+  const lb = S.lastBall;
+  S.lastBall = { i: bi, t: S.T };
+  if (lb && lb.i !== bi && S.T - lb.t < 0.5) { makeMix(lb.i, bi); return; } // two balls at once → 杢糸
+  if (bi !== S.cur || S.yarn < CAP || S.shCol !== bi) changeColor(bi, true);
+  else S.hop[bi] = 0.001;
 }
 function changeColor(c, byUser) {
-  S.cur = c; S.run = 0;
-  if (byUser) S.userRun = 1;
+  for (const f of S.fly) if (f.swap) f.swap = false;
+  S.cur = c;
   S.hop[c] = 0.001;
   // yarn flies from the ball to the shuttle; the bobbin is changed when it arrives
   const b = L.balls[c];
-  S.fly.push({ c, x0: b.x, y0: b.y - L.br * 0.4, follow: true, t: 0, dur: 0.5, swap: true, w: 1 });
+  S.fly.push({ c, code: c, x0: b.x, y0: b.y - L.br * 0.4, follow: true, t: 0, dur: 0.5, swap: true, w: 1 });
   sNote(penta(c + 5), 0.09, 1.0, (b.x / W - 0.5));
+  void byUser;
+}
+function makeMix(a, b) {
+  for (const f of S.fly) if (f.swap) f.swap = false;
+  S.cur = b; S.hop[a] = S.hop[b] = 0.001;
+  const code = mixCode(a, b);
+  for (const i of [a, b]) {
+    const bl = L.balls[i];
+    S.fly.push({ c: i, code, x0: bl.x, y0: bl.y - L.br * 0.4, follow: true, t: 0, dur: 0.55, swap: i === b, w: 0.8 });
+  }
+  sNote(penta(a + 5), 0.08, 1.0, -0.2); sNote(penta(b + 5), 0.08, 1.0, 0.2, 0.06);
+  S.lastBall = null;
+}
+function rainbowYarn() { // long press on a ball → 段染め
+  for (const f of S.fly) if (f.swap) f.swap = false;
+  for (let i = 0; i < NBALL; i++) {
+    const bl = L.balls[i];
+    S.fly.push({ c: i, code: C_RAIN, x0: bl.x, y0: bl.y - L.br * 0.4, follow: true, t: -i * 0.07, dur: 0.6, swap: i === NBALL - 1, w: 0.7 });
+    S.hop[i] = -i * 0.07 + 0.001;
+    sNote(penta(i + 5), 0.05, 0.8, (i / 6 - 0.5) * 0.8, i * 0.07);
+  }
+}
+
+// --- the heddle rod: change the shed without passing (一段抜かす) ---
+function heddleTap() {
+  if (busy() || S.weft.on || blocked() || S.rows.length >= S.maxRows - 2) { S.heddleKick = 0.5; sClack(0.07); return; }
+  commitGap();
+}
+// --- pull the reed up (逆向き): the last pick comes back out ---
+function unweave() {
+  if (busy() || S.weft.on || blocked() || !S.rows.length) { S.reedBonk = 0.5; return false; }
+  const row = S.rows.pop();
+  S.shed ^= 1;
+  redrawCloth();
+  const fy = fell();
+  if (!row.gap) {
+    const cs = yarnCols(row.c);
+    S.fly.push({ c: cs[0], x0: L.cx + (R() - 0.5) * L.warpW * 0.5, y0: fy - L.rowH * 0.5, follow: true, t: 0, dur: 0.45, w: 0.8 });
+    if (S.phase === 'hand' && row.c === S.shCol) S.yarn = Math.min(CAP, S.yarn + 1);
+    sUnweave();
+  } else sClack(0.1);
+  S.handPicks = Math.max(0, S.handPicks - 1);
+  S.tightRun = 0;
+  for (let i = 0; i < L.N; i++) vibA[i] = Math.max(vibA[i], 0.7);
+  addResult('unweave', L.cx, fy);
+  return true;
+}
+// when a child leaves a mishap alone for a long time, it sorts itself out slowly
+function autoFix() {
+  if (S.tangle) untangleStep();
+  else if (S.drop && S.drop.landed) pickShuttle();
+  else if (S.reedOff) fixReed();
+  else if (S.broken) tieKnot();
+}
+function fixTarget() {
+  if (S.tangle) return [S.tangle.x, S.tangle.y];
+  if (S.drop) return S.drop.landed && !S.drop.pick ? [S.drop.x, S.drop.y] : null;
+  if (S.reedOff) return S.reedOff.fix ? null : reedEnd();
+  if (S.broken) return S.broken.tie < 0 ? [warpX(S.broken.i), S.broken.y] : null;
+  if (S.phase === 'hand' && S.yarn <= 0 && !S.sh.moving && !pendingSwap()) { const b = L.balls[(S.cur + 2) % NBALL]; return [b.x, b.y - L.br * 0.2]; }
+  if (S.phase === 'hand' && slackNear() >= 2 && !busy()) return [L.cx + L.warpW * 0.2, S.reedB - L.reedH * 0.5]; // beat it tight
+  return null;
 }
 
 // ---------- phases ----------
@@ -1077,8 +1579,9 @@ function startHand() { S.phase = 'hand'; S.pt = 0; S.lastInput = S.T; }
 function startTurn() {
   S.phase = 'turn'; S.pt = 0;
   S.turnStart = S.rows.length;
-  S.plan = planStripes(S.maxRows - S.rows.length);
-  S.planPos = 0; S.turnK = 0;
+  const n = S.maxRows - S.rows.length;
+  S.plan = planFromMotif(n) || planStripes(n);
+  S.planPos = 0; S.turnK = 0; S.yarn = CAP;
   const fy = shY();
   for (let i = 0; i < NBALL; i++) {
     const b = L.balls[i];
@@ -1087,6 +1590,28 @@ function startTurn() {
   }
   [0, 2, 4, 7, 9].forEach((k, i) => sNote(penta(k + 5), 0.08, 1.6, (i - 2) * 0.3, i * 0.09));
   if (!A.bgWallReady) { renderBG(false, bg1); A.bgWallReady = true; }
+}
+// the loom takes up what the child wove by hand and repeats it (mirrored), so the big pattern is theirs
+function planFromMotif(n) {
+  const m = S.rows.map((r) => (r.gap ? C_GAP : r.c));
+  if (m.length < 4) return null;
+  const colours = new Set(m.filter((c) => c !== C_GAP));
+  const special = m.some((c) => c >= C_RAIN) || m.indexOf(C_GAP) >= 0;
+  if (colours.size < 2 && !special) return null;
+  const motif = m.slice(-Math.min(12, m.length));
+  const shift = R() < 0.5 ? 2 : 0;
+  const plan = [];
+  let k = 0, gapRun = 0, gaps = 0;
+  while (plan.length < n && k < 200) {
+    let seq = k % 2 ? motif.slice().reverse() : motif;
+    if (shift && k % 2) seq = seq.map((c) => (c >= 0 && c < NBALL ? (c + shift) % NBALL : c));
+    for (let c of seq) {
+      if (c === C_GAP) { if (gapRun >= 2 || gaps > n * 0.35) c = 7; else { gapRun++; gaps++; } } else gapRun = 0;
+      plan.push(c);
+    }
+    k++;
+  }
+  return plan.slice(0, n);
 }
 function planStripes(n) {
   const plan = [];
@@ -1104,12 +1629,37 @@ function planStripes(n) {
   while (plan.length < n) plan.push(k);
   return plan.slice(0, n);
 }
+function computeEnding() {
+  let n = 0, tight = 0, loose = 0, gaps = 0, rain = 0;
+  for (const r of S.rows) {
+    if (r.gap) { gaps++; continue; }
+    n++;
+    if (r.q === 2) tight++; else if (r.q === 0) loose++;
+    if (r.c === C_RAIN) rain++;
+  }
+  let e = 'normal';
+  if (gaps >= 4) e = 'lace';
+  else if (loose >= Math.max(4, n * 0.2)) e = 'wobbly';
+  else if (tight >= n * 0.45) e = 'great';
+  S.ending = e;
+  S.endMods = { knots: S.knots.length > 0, rainbow: rain >= 3 || !!S.res.rainbow, tight, loose, gaps, n };
+}
 function startFinish() {
   S.phase = 'finish'; S.pt = 0;
-  sChord([penta(5), penta(7), penta(9), penta(10), penta(12)], 0.06, 0.4, 3.2);
+  computeEnding();
+  if (S.ending === 'great') sChord([penta(5), penta(7), penta(9), penta(10), penta(12), penta(14)], 0.065, 0.3, 3.6);
+  else if (S.ending === 'wobbly') { sChord([penta(4), penta(6), penta(9)], 0.06, 0.4, 2.6); setTimeout(() => sBoing(0.08), 600); }
+  else sChord([penta(5), penta(7), penta(9), penta(10), penta(12)], 0.06, 0.4, 3.2);
   if (!A.bgWallReady) { renderBG(false, bg1); A.bgWallReady = true; }
 }
-function startAfter() { S.phase = 'after'; S.pt = 0; S.afterT = 0; S.nextChime = 2.5; windOn(true); }
+function startAfter() {
+  S.phase = 'after'; S.pt = 0; S.afterT = 0; S.nextChime = 2.5; windOn(true);
+  const v = M.view1, cx = v.cx, cy = v.cy;
+  addResult('end_' + S.ending, cx, cy);
+  if (S.endMods.knots) setTimeout(() => addResult('end_knot', cx - M.cw * v.s * 0.3, cy + M.ch * v.s * 0.3), 700);
+  if (S.endMods.rainbow) setTimeout(() => addResult('end_rainbow', cx + M.cw * v.s * 0.3, cy + M.ch * v.s * 0.3), 1300);
+  recordCloth();
+}
 function startReset() { S.phase = 'reset'; S.pt = 0; windOn(false); sFwah(0.1); }
 
 // ============================================================
@@ -1121,6 +1671,7 @@ function update(dt) {
   for (let i = 0; i < L.N; i++) {
     if (vibA[i] > 0.01) { vibA[i] *= Math.exp(-dt * 3.2); vibP[i] += vibF[i] * TAU * dt; } else vibA[i] = 0;
   }
+  if (S.strain.length === L.N) { const k = Math.exp(-dt * 0.45); for (let i = 0; i < L.N; i++) S.strain[i] *= k; }
   switch (S.phase) {
     case 'intro':
       if (S.pt < 1.2) {
@@ -1135,55 +1686,111 @@ function update(dt) {
     case 'after': updateAfter(dt); break;
     case 'reset': updateReset(dt); break;
   }
+  if (S.phase === 'hand' || S.phase === 'turn') updateMishaps(dt);
   if (S.phase !== 'after' && S.phase !== 'reset') { updateShuttle(dt); updateBeat(dt); }
   // ball hops
   for (let i = 0; i < NBALL; i++) if (S.hop[i] !== 0) { S.hop[i] += dt; if (S.hop[i] > 0.45) S.hop[i] = 0; }
   // flying yarns
   for (let i = S.fly.length - 1; i >= 0; i--) {
     const f = S.fly[i]; f.t += dt;
-    if (f.swap && f.t >= f.dur * 0.85) { f.swap = false; S.shCol = f.c; }
+    if (f.swap && f.t >= f.dur * 0.85) {
+      f.swap = false; S.shCol = f.code !== undefined ? f.code : f.c;
+      if (S.phase === 'hand') { S.yarn = CAP; S.emptyN = 0; sNote(penta(9), 0.04, 0.5, 0); }
+    }
     if (f.t > f.dur * 1.7) S.fly.splice(i, 1);
   }
   for (let i = S.glints.length - 1; i >= 0; i--) { S.glints[i].t += dt; if (S.glints[i].t > 0.6) S.glints.splice(i, 1); }
+  for (let i = S.bits.length - 1; i >= 0; i--) {
+    const b = S.bits[i]; b.t += dt;
+    b.vy += (b.kind === 'fluff' ? 60 : 520) * dt; b.vx *= Math.exp(-dt * 1.5);
+    b.x += b.vx * dt; b.y += b.vy * dt; b.rot += dt * 3;
+    if (b.t > b.life) S.bits.splice(i, 1);
+  }
+  updatePops(dt);
   if (S.boost > 0) S.boost -= dt;
+  S.yarnVis += (S.yarn - S.yarnVis) * Math.min(1, dt * 6);
+  S.slackVis += (slackNear() - S.slackVis) * Math.min(1, dt * 3);
+  S.heddleKick = Math.max(0, S.heddleKick - dt * 2.5);
+  S.reedBonk = Math.max(0, S.reedBonk - dt * 2.5);
+  S.sh.bump = Math.max(0, S.sh.bump - dt * 3);
 }
+function updateMishaps(dt) {
+  if (S.tangle) { S.tangle.t += dt; S.tangle.shake = Math.max(0, S.tangle.shake - dt * 3); }
+  if (S.drop) updateDrop(dt);
+  if (S.broken) updateBroken(dt);
+  if (S.reedOff) {
+    const ro = S.reedOff;
+    const target = ro.fix ? 0 : 0.14;
+    ro.va += (target - ro.ang) * 70 * dt; ro.va *= Math.exp(-dt * 4.5); ro.ang += ro.va * dt;
+    if (ro.fix && Math.abs(ro.ang) < 0.012 && Math.abs(ro.va) < 0.15) {
+      S.reedOff = null; sClick();
+      for (let k = 0; k < 4; k++) S.glints.push({ x: lerp(L.innerL, L.innerR, R()), y: S.reedB - L.reedH * 0.5, t: R() * 0.2, s: 0.7 + R() * 0.5 });
+      addResult('reedoff', ro.side < 0 ? L.innerL : L.innerR, S.reedB);
+    }
+  }
+  // the hint hand: show how to put a mishap right, or how to weave
+  const idle = S.T - S.lastInput;
+  const ft = fixTarget();
+  S.hintTap = ft;
+  let show;
+  if (ft) show = idle > 1.2;
+  else show = S.phase === 'hand' && idle > 2.2 && !S.sh.moving && !S.sh.drag && !S.beat.on;
+  S.hintA = clamp(S.hintA + (show ? dt * 2.5 : -dt * 5), 0, 1);
+  if (ft && idle > 14) { autoFix(); S.lastInput = S.T - 10; }
+}
+function handDone() { return S.rows.length >= S.handTarget || S.pt >= 42; }
 function updateHand(dt) {
   const idle = S.T - S.lastInput;
-  if (S.queue > 0 && !busy()) { S.queue--; startPass(0.62); }
-  if (idle > 6.5 && !busy() && !S.sh.drag) { startPass(1.0); S.lastInput = S.T - 3.2; }
-  const showHint = idle > 2.2 && !S.sh.moving && !S.sh.drag && !S.beat.on;
-  S.hintA = clamp(S.hintA + (showHint ? dt * 2.5 : -dt * 5), 0, 1);
-  if (S.pt >= 38 && S.sh.drag) releaseDrag();
-  if ((S.handPicks >= S.handTarget || S.pt >= 38) && !S.sh.moving && !S.sh.drag && !S.beat.on && S.queue === 0) startTurn();
-  else if ((S.handPicks >= S.handTarget || S.pt >= 38) && S.queue > 0 && !busy()) S.queue = 0;
+  if (handDone()) S.queue = 0;
+  if (S.queue > 0 && !busy() && !blocked() && !S.weft.on) { S.queue--; startPass(0.42, { hurried: true, tangle: S.queueTangle }); S.queueTangle = false; }
+  if (idle > 6.5 && !busy() && !S.weft.on && !blocked() && !S.broken && S.yarn > 0) { startPass(1.0); S.lastInput = S.T - 3.2; }
+  if (S.yarn <= 0 && idle > 4.5 && !busy() && !S.weft.on && !pendingSwap()) autoRefill();
+  // long press on a ball
+  for (const id in S.ptr) {
+    const p = S.ptr[id];
+    if (p.kind === 'ball' && !p.long && p.moved < 18 && S.T - p.t > 0.65) { p.long = true; rainbowYarn(); }
+  }
+  const want = handDone();
+  const stuck = blocked() || !!S.broken;
+  if (want && stuck && S.pt >= 50) autoFix();
+  if (S.pt >= 42 && S.sh.drag) releaseDrag();
+  if (want && !stuck && !S.sh.moving && !S.sh.drag && !S.beat.on && !S.weft.on) { S.queue = 0; startTurn(); }
 }
 function updateTurn(dt) {
-  S.hintA = clamp(S.hintA - dt * 5, 0, 1);
   S.light = clamp(S.light + dt * 0.5, 0, 1);
   if (S.pt < 1.0) return;
+  if (S.tangle || S.drop) return; // the loom waits until it is put right
   if (S.rows.length >= S.maxRows) {
     if (!S.beat.on && !S.sh.moving) startFinish();
     return;
   }
+  if (S.turnWait > 0) { S.turnWait -= dt; return; }
   const b = S.beat;
   const ready = !S.sh.moving && !S.sh.drag && (!b.on || (b.hit && b.t > b.down + b.hold * 0.5));
   if (!ready || S.weft.on) return;
   let c;
   if (S.override && S.override.n > 0) { c = S.override.c; S.override.n--; }
   else c = S.plan[Math.min(S.plan.length - 1, S.planPos++)];
+  if (c === C_GAP) { commitGap(); S.turnWait = 0.25; return; }
   if (c !== S.shCol) {
-    S.shCol = c; S.cur = c < NBALL ? c : S.cur;
-    if (c < NBALL) { S.hop[c] = 0.001; sNote(penta(c + 7), 0.06, 0.9, 0); }
+    S.shCol = c;
+    const cs = yarnCols(c);
+    if (c < NBALL) S.cur = c;
+    for (const k of cs) if (k < NBALL) S.hop[k] = 0.001;
+    sNote(penta(baseCol(c) + 7), 0.06, 0.9, 0);
   }
   const remain = S.maxRows - S.rows.length;
   let dur = lerp(0.55, 0.19, sstep(S.turnK / 9));
   if (remain <= 3) dur = lerp(0.22, 0.5, (4 - remain) / 3);
   if (S.boost > 0) dur *= 0.8;
-  startPass(dur);
+  if (frenzyCount() >= 3) dur *= 0.8;
+  startPass(dur, { tangle: S.tangleNext });
+  S.tangleNext = false;
 }
 function updateFinish(dt) {
   const t = S.pt;
   S.light = clamp(S.light - dt * 0.4, 0, 1);
+  S.hintA = clamp(S.hintA - dt * 5, 0, 1);
   S.loomA = 1 - sstep((t - 0.25) / 0.9);
   S.sh.alpha = 1 - sstep((t - 0.1) / 0.6);
   S.sh.x += (S.sh.side < 0 ? -1 : 1) * dt * 260 * sstep((t - 0.1) / 0.4);
@@ -1211,6 +1818,7 @@ function updateAfter(dt) {
     S.nextChime = S.afterT + 1.4 + R() * 1.8;
     const k = [5, 7, 9, 10, 12, 14][(R() * 6) | 0];
     sNote(penta(k), 0.035, 2.2, (R() - 0.5) * 0.8);
+    if (S.ending === 'great') for (let i = 0; i < 3; i++) S.glints.push({ x: M.view.cx + (R() - 0.5) * M.cw * M.view.s, y: M.view.cy + (R() - 0.5) * M.ch * M.view.s, t: R() * 0.3, s: 1 + R() * 0.8 });
   }
 }
 function updateReset(dt) {
@@ -1230,15 +1838,22 @@ function updateReset(dt) {
 function updateShuttle(dt) {
   const sh = S.sh;
   sh.prevX = sh.x;
+  if (S.drop) return;
   if (sh.drag) {
     sh.x += (sh.target - sh.x) * Math.min(1, dt * 20);
     const p = (sh.x - sh.from) / (sh.to - sh.from);
-    if (p >= 0.97) { sh.drag = false; sh.dragId = -1; sh.x = sh.to; arrive(); }
+    sh.pmax = Math.max(sh.pmax, p);
+    if (p >= 0.97) {
+      sh.drag = false; sh.dragId = -1; sh.x = sh.to;
+      if (S.T - sh.dragT > 0.6 && sh.vel < 1400) S.weft.careful = true;
+      arrive();
+    }
   } else if (sh.moving) {
     sh.p = Math.min(1, sh.p + dt / sh.dur);
     const e = sh.ease ? easeOut(sh.p) : easeIO(sh.p);
     sh.x = lerp(sh.from, sh.to, e);
-    if (sh.p >= 1) { sh.x = sh.to; arrive(); }
+    if (S.tangleAt >= 0 && !sh.returning && sh.p >= S.tangleAt && S.weft.on && !S.weft.empty) makeTangle();
+    else if (sh.p >= 1) { sh.x = sh.to; arrive(); }
   }
   if (S.phase !== 'finish') sh.y += (shY() - sh.y) * Math.min(1, dt * 10);
   // the warp ends twitch as the shuttle slides past them
@@ -1260,7 +1875,9 @@ function updateBeat(dt) {
     S.reedB = lerp(b.from, b.to, easeIn(b.t / b.down));
   } else if (!b.hit) {
     b.hit = true; S.reedB = b.to;
-    commitRow();
+    if (b.manual) manualHit();
+    else if (S.weft.empty) emptyHit();
+    else commitRow();
   } else if (b.t < b.down + b.hold) {
     S.reedB = b.to;
   } else {
@@ -1310,6 +1927,8 @@ function buildMesh() {
   M.view = { s: 1, cx: M.view0.cx, cy: M.view0.cy };
   computeView1();
   M.t = 0; M.gust = 1; M.ropeA = 0;
+  // a slack cloth flaps about; a lacy one lets the wind through
+  M.windK = S.ending === 'wobbly' ? 2.2 : S.ending === 'lace' ? 1.3 : 1;
   const rr = Math.max(4, L.gap * 0.75);
   M.rodR = rr; M.rodExt = L.gap * 3;
   M.rod = makeRod(M.cw + M.rodExt * 2, rr, DPR * M.view1.s);
@@ -1367,7 +1986,7 @@ function stepMesh(dt) {
   for (let s = 0; s < sub; s++) {
     M.t += h;
     const t = M.t;
-    const wBase = 300 + 1700 * M.gust;
+    const wBase = (300 + 1700 * M.gust) * (M.windK || 1);
     for (let j = 1; j <= ny; j++) {
       const v = j / ny;
       for (let i = 0; i <= nx; i++) {
@@ -1444,6 +2063,301 @@ function pushCloth(x, y, dx, dy, strength) {
 }
 
 // ============================================================
+// results & the swatch board (見本帳) — saved in localStorage
+// ============================================================
+const RESULTS = ['tight', 'loose', 'retight', 'tangle', 'break', 'empty', 'reedoff', 'drop',
+  'gap', 'unweave', 'half', 'mix', 'dandome', 'vstripe', 'dots', 'check', 'rainbow', 'hstripe',
+  'end_great', 'end_normal', 'end_wobbly', 'end_lace', 'end_knot', 'end_rainbow'];
+const BOOK_KEY = 'f69.book.v1';
+const BOOK = { found: {}, shown: {}, cloths: [], n: 0 };
+(function loadBook() {
+  try {
+    const d = JSON.parse(localStorage.getItem(BOOK_KEY) || 'null');
+    if (d && typeof d === 'object') {
+      if (d.found && typeof d.found === 'object') for (const k of RESULTS) if (d.found[k]) { BOOK.found[k] = d.found[k] | 0 || 1; BOOK.shown[k] = 1; }
+      if (Array.isArray(d.cloths)) BOOK.cloths = d.cloths.slice(-6);
+      BOOK.n = d.n | 0;
+    }
+  } catch (e) { /* private mode etc. */ }
+})();
+let saveTimer = 0;
+function saveBook(now) {
+  clearTimeout(saveTimer);
+  const go = () => { try { localStorage.setItem(BOOK_KEY, JSON.stringify({ found: BOOK.found, cloths: BOOK.cloths, n: BOOK.n })); } catch (e) { /* ignore */ } };
+  if (now) go(); else saveTimer = setTimeout(go, 800);
+}
+function addResult(id, x, y) {
+  S.res[id] = (S.res[id] || 0) + 1;
+  const isNew = !BOOK.found[id];
+  BOOK.found[id] = (BOOK.found[id] || 0) + 1;
+  saveBook(isNew);
+  if (!isNew && S.lastPop[id] !== undefined && S.T - S.lastPop[id] < 5) return;
+  S.lastPop[id] = S.T;
+  const slot = bookSlot(id);
+  S.pops.push({ id, x: clamp(x, 40, W - 40), y: clamp(y, 50, H - 50), t: 0, isNew, tx: slot.x, ty: slot.y, tr: slot.r });
+  if (isNew) sTada(true); else sNote(penta(12), 0.035, 0.6, x / W - 0.5);
+}
+function recordCloth() {
+  const cnt = new Array(9).fill(0);
+  for (const r of S.rows) if (!r.gap) for (const c of yarnCols(r.c)) cnt[c]++;
+  const cols = cnt.map((n, c) => [n, c]).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 4).map((a) => a[1]);
+  BOOK.cloths.push({ cols: cols.length ? cols : [7], e: S.ending });
+  BOOK.cloths = BOOK.cloths.slice(-6);
+  BOOK.n++;
+  saveBook(true);
+  A.boardDirty = true;
+}
+function updatePops(dt) {
+  for (let i = S.pops.length - 1; i >= 0; i--) {
+    const p = S.pops[i];
+    p.t += dt;
+    if (p.isNew && p.t >= 1.7 && !p.done) {
+      p.done = true; BOOK.shown[p.id] = 1; A.boardDirty = true;
+      for (let k = 0; k < 4; k++) S.glints.push({ x: p.tx + (R() - 0.5) * p.tr * 2, y: p.ty + (R() - 0.5) * p.tr * 2, t: R() * 0.2, s: 0.5 + R() * 0.4 });
+      sNote(penta(14), 0.04, 0.8, p.tx / W - 0.5);
+    }
+    if (p.t > (p.isNew ? 1.75 : 1.3)) S.pops.splice(i, 1);
+  }
+}
+
+// --- layout of the board ---
+function bookLayout() {
+  const B = {};
+  const side = W - L.frameR;
+  if (side >= 150) {
+    const x0 = L.frameR + Math.max(L.post * 1.5, side * 0.12), x1 = W - side * 0.08;
+    const cols = (x1 - x0) / 3 >= 42 ? 3 : 2;
+    const cell = Math.min((x1 - x0) / cols, (L.wallY * 0.72) / Math.ceil(RESULTS.length / cols));
+    B.r = cell * 0.4; B.cols = cols; B.cell = cell;
+    B.w = cell * cols + cell * 0.3; B.h = cell * Math.ceil(RESULTS.length / cols) + cell * 0.3;
+    B.x = (x0 + x1) / 2 - B.w / 2; B.y = Math.max(H * 0.05, L.top);
+    B.side = true;
+  } else {
+    const cols = RESULTS.length;
+    const cell = Math.min(W * 0.96 / cols, Math.max(22, L.top * 0.95));
+    B.r = cell * 0.42; B.cols = cols; B.cell = cell;
+    B.w = cell * cols; B.h = cell; B.x = W / 2 - B.w / 2; B.y = Math.max(2, L.top * 0.5 - cell / 2);
+    B.side = false;
+  }
+  return B;
+}
+function bookSlot(id) {
+  const B = L.book, k = Math.max(0, RESULTS.indexOf(id));
+  const c = k % B.cols, r = (k / B.cols) | 0;
+  const pad = B.side ? B.cell * 0.15 : 0;
+  return { x: B.x + pad + B.cell * (c + 0.5), y: B.y + pad + B.cell * (r + 0.5), r: B.r };
+}
+
+// --- little procedural pictures for every result (no words) ---
+function iconClip(g, r, bg) {
+  g.beginPath(); g.arc(0, 0, r, 0, TAU);
+  g.fillStyle = bg; g.fill();
+  g.save(); g.clip();
+}
+function stripesH(g, r, cs, n) { for (let k = 0; k < n; k++) { g.fillStyle = col(COLORS[cs[k % cs.length]]); g.fillRect(-r, -r + (2 * r / n) * k, 2 * r, 2 * r / n + 0.6); } }
+function starAt(g, x, y, s, c) {
+  g.fillStyle = c || '#fff3c0';
+  g.beginPath();
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, rr = k % 2 ? s * 0.35 : s; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  g.closePath(); g.fill();
+}
+function miniShuttle(g, x, y, l, h, ang, empty) {
+  g.save(); g.translate(x, y); g.rotate(ang || 0);
+  g.beginPath(); g.ellipse(0, 0, l / 2, h / 2, 0, 0, TAU);
+  g.fillStyle = col(WOOD_L, 1.05); g.fill(); g.lineWidth = Math.max(1, h * 0.12); g.strokeStyle = col(WOOD_D, 0.8); g.stroke();
+  g.fillStyle = '#2a1a0e'; roundRect(g, -l * 0.22, -h * 0.25, l * 0.44, h * 0.5, h * 0.2); g.fill();
+  if (!empty) { g.fillStyle = col(COLORS[0]); roundRect(g, -l * 0.18, -h * 0.18, l * 0.36, h * 0.36, h * 0.15); g.fill(); }
+  else { g.fillStyle = col(BAMBOO); g.fillRect(-l * 0.2, -h * 0.05, l * 0.4, h * 0.1); }
+  g.restore();
+}
+function miniComb(g, x, y, w, h, ang) {
+  g.save(); g.translate(x, y); g.rotate(ang || 0);
+  g.fillStyle = col(WOOD_L, 1.1); g.fillRect(-w / 2, -h / 2, w, h * 0.22); g.fillRect(-w / 2, h / 2 - h * 0.22, w, h * 0.22);
+  g.fillStyle = col(BAMBOO, 0.85);
+  for (let k = 0; k <= 8; k++) g.fillRect(-w / 2 + w * k / 8 - 0.6, -h / 2, 1.2, h);
+  g.restore();
+}
+function miniCloth(g, r, draw) {
+  const w = r * 1.05, h = r * 1.1, y0 = -r * 0.45;
+  g.strokeStyle = '#5a3e22'; g.lineWidth = Math.max(1, r * 0.06);
+  g.beginPath(); g.moveTo(-w * 0.5, y0); g.lineTo(0, y0 - r * 0.35); g.lineTo(w * 0.5, y0); g.stroke();
+  g.save(); g.beginPath(); g.rect(-w / 2, y0, w, h); g.clip();
+  draw(-w / 2, y0, w, h);
+  g.restore();
+  g.fillStyle = col(WOOD, 1); g.fillRect(-w * 0.62, y0 - r * 0.07, w * 1.24, r * 0.14);
+  g.strokeStyle = '#efe6d2'; g.lineWidth = Math.max(0.8, r * 0.04);
+  for (let k = 0; k < 6; k++) { const x = -w / 2 + w * (k + 0.5) / 6; g.beginPath(); g.moveTo(x, y0 + h); g.lineTo(x, y0 + h + r * 0.22); g.stroke(); }
+}
+function drawIcon(g, id, r) {
+  const C = (i, k) => col(COLORS[i], k);
+  const lw = Math.max(1, r * 0.09);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  switch (id) {
+    case 'tight': iconClip(g, r, C(7)); stripesH(g, r, [0, 1, 2, 4], 6); g.restore(); starAt(g, r * 0.45, -r * 0.45, r * 0.45); break;
+    case 'loose': iconClip(g, r, C(7, 0.9));
+      for (let k = 0; k < 4; k++) { g.beginPath(); for (let x = -r; x <= r; x += r / 6) g.lineTo(x, -r * 0.55 + k * r * 0.38 + Math.sin(x / r * 6 + k) * r * 0.12); g.strokeStyle = C(k % 2 ? 6 : 4); g.lineWidth = r * 0.22; g.stroke(); }
+      g.restore(); break;
+    case 'retight': iconClip(g, r, C(7)); stripesH(g, r, [3, 2], 5); g.restore(); miniComb(g, 0, -r * 0.35, r * 1.6, r * 0.6, 0); break;
+    case 'tangle': iconClip(g, r, '#f3ead8');
+      g.strokeStyle = C(6); g.lineWidth = lw * 1.3;
+      for (let k = 0; k < 7; k++) { const a = k * 2.3; g.beginPath(); g.ellipse(Math.cos(a) * r * 0.2, Math.sin(a) * r * 0.2, r * 0.42, r * 0.25, a, 0, TAU); g.stroke(); }
+      g.restore(); break;
+    case 'break': iconClip(g, r, C(4, 0.75));
+      g.strokeStyle = '#f6f1e6'; g.lineWidth = lw * 1.2;
+      g.beginPath(); g.moveTo(0, -r); g.lineTo(0, r); g.stroke();
+      g.fillStyle = '#fffaf0'; g.beginPath(); g.arc(0, 0, r * 0.16, 0, TAU); g.fill();
+      g.beginPath(); g.ellipse(-r * 0.25, -r * 0.08, r * 0.2, r * 0.1, -0.5, 0, TAU); g.ellipse(r * 0.25, -r * 0.08, r * 0.2, r * 0.1, 0.5, 0, TAU); g.stroke();
+      g.restore(); break;
+    case 'empty': iconClip(g, r, C(7, 0.95)); g.restore(); miniShuttle(g, 0, 0, r * 1.7, r * 0.55, 0, true);
+      g.fillStyle = 'rgba(255,255,255,0.8)'; for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(-r * 0.3 + k * r * 0.3, -r * 0.55, r * 0.07, 0, TAU); g.fill(); } break;
+    case 'reedoff': iconClip(g, r, C(7, 0.95)); g.restore(); miniComb(g, 0, 0, r * 1.6, r * 0.6, 0.35); break;
+    case 'drop': iconClip(g, r, C(7, 0.95)); g.fillStyle = col(FLOOR, 1.1); g.fillRect(-r, r * 0.3, 2 * r, r); g.restore(); miniShuttle(g, 0, r * 0.12, r * 1.5, r * 0.45, -0.2, false); break;
+    case 'gap': iconClip(g, r, col(WALL, 0.9));
+      for (let row = 0; row < 6; row++) {
+        if (row === 2 || row === 3) continue;
+        for (let k = -3; k <= 3; k++) { g.fillStyle = C(row < 2 ? 1 : 5); g.beginPath(); g.ellipse(k * r * 0.34 + (row % 2) * r * 0.17, -r + row * r * 0.38 + r * 0.19, r * 0.17, r * 0.2, 0, 0, TAU); g.fill(); }
+      }
+      g.fillStyle = '#f2ecdc'; for (let k = -3; k <= 3; k++) g.fillRect(k * r * 0.34 - 0.6, -r * 0.3, 1.2, r * 0.55);
+      g.restore(); break;
+    case 'unweave': iconClip(g, r, C(7)); stripesH(g, r, [4], 1); g.fillStyle = C(7); g.fillRect(-r, -r, 2 * r, r * 1.1); g.restore();
+      g.strokeStyle = C(0); g.lineWidth = lw * 1.4;
+      g.beginPath(); g.moveTo(-r * 0.4, r * 0.3); g.bezierCurveTo(-r * 0.6, -r * 0.1, r * 0.3, -r * 0.1, 0, -r * 0.55); g.stroke();
+      g.beginPath(); g.moveTo(-r * 0.2, -r * 0.45); g.lineTo(0, -r * 0.62); g.lineTo(r * 0.16, -r * 0.4); g.stroke(); break;
+    case 'half': iconClip(g, r, col(WALL, 0.95));
+      g.fillStyle = '#f2ecdc'; for (let k = -4; k <= 4; k++) g.fillRect(k * r * 0.24 - 0.6, -r, 1.2, 2 * r);
+      g.fillStyle = C(2); g.fillRect(-r, -r * 0.1, r * 1.05, r * 0.35); g.fillStyle = C(0); g.fillRect(-r, r * 0.25, 2 * r, r);
+      g.restore(); break;
+    case 'mix': { iconClip(g, r, C(4)); const rr = rng(5);
+      for (let k = 0; k < 40; k++) { g.fillStyle = rr() < 0.5 ? C(2) : C(4); g.beginPath(); g.arc((rr() - 0.5) * 2 * r, (rr() - 0.5) * 2 * r, r * 0.13, 0, TAU); g.fill(); }
+      g.restore(); break; }
+    case 'dandome': iconClip(g, r, C(7)); for (let k = 0; k < 7; k++) { g.fillStyle = C(k); g.fillRect(-r + 2 * r * k / 7, -r * 0.3, 2 * r / 7 + 0.5, r * 0.6); } g.restore(); break;
+    case 'vstripe': iconClip(g, r, C(7)); for (let k = 0; k < 8; k++) { g.fillStyle = C(k % 2 ? 2 : 5); g.fillRect(-r + 2 * r * k / 8, -r, 2 * r / 8 + 0.5, 2 * r); } g.restore(); break;
+    case 'dots': iconClip(g, r, C(3));
+      for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) { g.fillStyle = C([0, 2, 4][(x + y * 2) % 3]); g.beginPath(); g.arc(-r + r * 0.4 * (x + 0.5), -r + r * 0.4 * (y + 0.5), r * 0.14, 0, TAU); g.fill(); }
+      g.restore(); break;
+    case 'check': iconClip(g, r, C(7)); for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { g.fillStyle = (x + y) % 2 ? C(0) : C(7); g.fillRect(-r + r * 0.5 * x, -r + r * 0.5 * y, r * 0.5 + 0.5, r * 0.5 + 0.5); } g.restore(); break;
+    case 'rainbow': iconClip(g, r, C(7)); stripesH(g, r, [0, 1, 2, 3, 4, 5, 6], 7); g.restore(); break;
+    case 'hstripe': iconClip(g, r, C(7)); stripesH(g, r, [4, 7, 1], 3); g.restore(); break;
+    default: { // endings: a little hanging cloth
+      iconClip(g, r, col(WALL, 1.05)); g.restore();
+      if (id === 'end_rainbow') { for (let k = 0; k < 5; k++) { g.beginPath(); g.arc(0, r * 0.5, r * (0.95 - k * 0.1), Math.PI, TAU); g.strokeStyle = C(k); g.lineWidth = r * 0.1; g.stroke(); } }
+      miniCloth(g, r * 0.85, (x, y, w, h) => {
+        const wav = id === 'end_wobbly';
+        for (let k = 0; k < 5; k++) {
+          g.fillStyle = C([0, 2, 4, 1, 6][k]);
+          if (wav) { g.beginPath(); g.moveTo(x, y + h * k / 5); for (let u = 0; u <= 1.001; u += 0.25) g.lineTo(x + w * u, y + h * k / 5 + Math.sin(u * 7 + k) * h * 0.05); g.lineTo(x + w, y + h * (k + 1) / 5 + 1); g.lineTo(x, y + h * (k + 1) / 5 + 1); g.fill(); }
+          else g.fillRect(x, y + h * k / 5, w, h / 5 + 0.5);
+        }
+        if (id === 'end_lace') { g.fillStyle = col(WALL, 1.05); for (let k = 0; k < 5; k++) { g.fillRect(x + w * (k + 0.2) / 5, y + h * 0.4, w * 0.11, h * 0.2); } }
+      });
+      if (id === 'end_great') starAt(g, r * 0.55, -r * 0.55, r * 0.42, '#ffe27a');
+      if (id === 'end_knot') { g.fillStyle = C(0); g.beginPath(); g.ellipse(-r * 0.55, -r * 0.42, r * 0.2, r * 0.11, -0.5, 0, TAU); g.ellipse(-r * 0.25, -r * 0.42, r * 0.2, r * 0.11, 0.5, 0, TAU); g.fill(); }
+    }
+  }
+  // stitched rim
+  g.beginPath(); g.arc(0, 0, r, 0, TAU);
+  g.lineWidth = Math.max(1, r * 0.08); g.strokeStyle = 'rgba(70,46,24,0.7)'; g.stroke();
+  g.setLineDash([r * 0.15, r * 0.12]); g.lineWidth = Math.max(0.8, r * 0.05); g.strokeStyle = 'rgba(255,246,226,0.8)';
+  g.beginPath(); g.arc(0, 0, r * 0.86, 0, TAU); g.stroke(); g.setLineDash([]);
+}
+function iconSprite(id) {
+  if (!A.icons) A.icons = {};
+  if (!A.icons[id]) {
+    const r = A.iconR, s = r * 2 + 6;
+    const [c, g] = mkS(s, s, DPR);
+    g.translate(s / 2, s / 2);
+    drawIcon(g, id, r);
+    A.icons[id] = { c, s };
+  }
+  return A.icons[id];
+}
+function buildBoard() {
+  const B = L.book;
+  const pad = B.side ? 10 : 4;
+  const w = B.w + pad * 2, h = B.h + pad * 2 + (B.side ? B.cell * 1.7 : 0);
+  const [c, g] = mkS(w, h, DPR);
+  g.translate(pad - B.x, pad - B.y);
+  if (B.side) {
+    // a linen board hung on the wall
+    g.fillStyle = 'rgba(30,14,4,0.22)'; roundRect(g, B.x + 4, B.y + 6, B.w, B.h, 10); g.fill();
+    g.fillStyle = '#e6dcc6'; roundRect(g, B.x, B.y, B.w, B.h, 10); g.fill();
+    g.lineWidth = 3; g.strokeStyle = col(WOOD, 0.95); g.stroke();
+    g.setLineDash([5, 4]); g.lineWidth = 1; g.strokeStyle = 'rgba(120,90,60,0.45)';
+    roundRect(g, B.x + 6, B.y + 6, B.w - 12, B.h - 12, 7); g.stroke(); g.setLineDash([]);
+  }
+  for (const id of RESULTS) {
+    const s = bookSlot(id);
+    if (BOOK.shown[id]) {
+      const sp = iconSprite(id);
+      const k = s.r / A.iconR;
+      g.drawImage(sp.c, s.x - sp.s * k / 2, s.y - sp.s * k / 2, sp.s * k, sp.s * k);
+    } else {
+      g.beginPath(); g.arc(s.x, s.y, s.r * 0.86, 0, TAU);
+      g.fillStyle = B.side ? 'rgba(120,90,60,0.08)' : 'rgba(255,240,210,0.07)'; g.fill();
+      g.setLineDash([s.r * 0.2, s.r * 0.18]); g.lineWidth = Math.max(1, s.r * 0.07);
+      g.strokeStyle = B.side ? 'rgba(120,90,60,0.4)' : 'rgba(255,240,210,0.3)'; g.stroke(); g.setLineDash([]);
+    }
+  }
+  if (B.side && BOOK.cloths.length) { // the cloths woven before, in miniature
+    const n = BOOK.cloths.length, cw = Math.min(B.w / 6.5, B.cell * 0.55), y0 = B.y + B.h + B.cell * 0.35;
+    g.strokeStyle = col(WOOD_D, 0.9); g.lineWidth = 2;
+    g.beginPath(); g.moveTo(B.x + 4, y0); g.lineTo(B.x + B.w - 4, y0); g.stroke();
+    BOOK.cloths.forEach((cl, k) => {
+      const x = B.x + B.w * (k + 0.5) / 6 - cw / 2, ch = cw * 1.35;
+      const cols = cl.cols || [7];
+      for (let j = 0; j < 6; j++) {
+        g.fillStyle = col(COLORS[clamp(cols[j % cols.length] | 0, 0, 8)]);
+        if (cl.e === 'wobbly') { g.save(); g.translate(Math.sin(j) * 1.5, 0); }
+        g.fillRect(x, y0 + 2 + ch * j / 6, cw, ch / 6 + 0.5);
+        if (cl.e === 'wobbly') g.restore();
+      }
+      if (cl.e === 'lace') { g.fillStyle = '#e6dcc6'; g.fillRect(x + cw * 0.2, y0 + 2 + ch * 0.45, cw * 0.6, ch * 0.1); }
+      if (cl.e === 'great') starAt(g, x + cw, y0 + 4, cw * 0.32, '#ffd75a');
+      g.strokeStyle = '#efe6d2'; g.lineWidth = 1;
+      for (let j = 0; j < 3; j++) { const fx = x + cw * (j + 0.5) / 3; g.beginPath(); g.moveTo(fx, y0 + 2 + ch); g.lineTo(fx, y0 + ch + cw * 0.3); g.stroke(); }
+    });
+  }
+  // the board lives on its own small canvas element: the compositor shows it, no per-frame cost
+  bkc.width = c.width; bkc.height = c.height;
+  bkc.getContext('2d').drawImage(c, 0, 0);
+  bkc.style.left = (B.x - pad) + 'px'; bkc.style.top = (B.y - pad) + 'px';
+  bkc.style.width = w + 'px'; bkc.style.height = h + 'px';
+  A.board = { x: B.x - pad, y: B.y - pad, w, h };
+  A.boardDirty = false;
+}
+let boardOp = -1;
+function drawBoard() {
+  if (A.boardDirty || !A.board) buildBoard();
+  const op = S.phase === 'reset' ? Math.round((1 - sstep(S.pt / 0.6)) * 20) / 20 : 1;
+  if (op !== boardOp) { boardOp = op; bkc.style.opacity = String(op); }
+}
+function drawPops() {
+  for (const p of S.pops) {
+    const sp = iconSprite(p.id);
+    let x = p.x, y = p.y - L.br * 0.8, s = 1, a = 1;
+    const appear = easeOut(clamp(p.t / 0.35, 0, 1));
+    s = appear * (1 + 0.15 * Math.sin(clamp(p.t / 0.5, 0, 1) * Math.PI));
+    y -= p.t * 12;
+    if (p.isNew) {
+      const u = easeIO(clamp((p.t - 1.0) / 0.7, 0, 1));
+      x = lerp(x, p.tx, u); y = lerp(y, p.ty, u);
+      s = lerp(s * 1.15, p.tr / A.iconR, u);
+      if (p.t > 0.3 && p.t < 1.0) { // halo
+        ctx.globalAlpha = 0.35 * (1 - Math.abs(p.t - 0.65) / 0.35);
+        ctx.fillStyle = 'rgba(255,246,214,1)';
+        ctx.beginPath(); ctx.arc(x, y, A.iconR * 1.6 * s, 0, TAU); ctx.fill();
+      }
+    } else {
+      s *= 0.75;
+      a = 1 - sstep((p.t - 0.9) / 0.4);
+    }
+    ctx.globalAlpha = a;
+    ctx.drawImage(sp.c, x - sp.s * s / 2, y - sp.s * s / 2, sp.s * s, sp.s * s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ============================================================
 // render
 // ============================================================
 const SHADE_D = [], SHADE_L = [];
@@ -1469,13 +2383,19 @@ function render() {
     bg1.style.opacity = String(mix);
     bg0.style.visibility = mix >= 1 ? 'hidden' : 'visible';
   }
+  if (!SKIP.board) drawBoard();
+  if (M.on && S.ending) drawEndingBack();
   if (S.loomA > 0.001 && !SKIP.loom) drawLoomScene();
   if (M.on && !SKIP.mesh) drawHanging();
   if (!SKIP.dust) drawDust();
   if (S.loomA > 0.001 && !SKIP.basket) drawBasket(S.loomA);
+  if (S.drop && S.loomA > 0.001) { ctx.globalAlpha = S.loomA; drawDroppedYarn(); drawShuttle(); ctx.globalAlpha = 1; }
+  if (S.tangle && S.loomA > 0.001) drawTangle();
   drawFly();
+  drawBits();
   drawGlints();
   if (S.hintA > 0.01) drawHint();
+  drawPops();
   if (S.replayA > 0.01) drawReplay();
   if (S.phase === 'intro' && S.pt < 1) {
     ctx.fillStyle = 'rgba(18,10,4,' + (1 - easeOut(S.pt / 1)).toFixed(3) + ')';
@@ -1510,9 +2430,11 @@ function drawLoomScene() {
   if (!SKIP.threads) drawThreads(backPar, topY, botY, true);
   ctx.globalAlpha = la;
   if (!SKIP.weft) drawWeft();
-  if (!SKIP.shuttle) drawShuttle();
+  if (!SKIP.shuttle && !S.drop) drawShuttle();
   ctx.globalAlpha = warpA;
   if (!SKIP.threads) drawThreads(frontPar, topY, botY, false);
+  if (S.broken) drawBroken(topY, botY);
+  if (S.knots.length) drawKnots(botY);
   // threads below the cloth (between cloth and lower beam)
   ctx.globalAlpha = la;
   if (clothVisible) {
@@ -1525,11 +2447,21 @@ function drawLoomScene() {
   // reed and heddle
   ctx.globalAlpha = la * S.reedA * (S.phase === 'finish' ? 1 - sstep((S.pt - 0.1) / 0.6) : 1);
   const rd = A.reed;
-  if (!SKIP.reed) blit(rd.c, L.innerL - rd.ext, S.reedB - L.reedH - rd.pad);
+  const bonk = S.reedBonk > 0 ? -Math.sin(S.reedBonk * Math.PI * 3) * L.gap * 0.8 * S.reedBonk : 0;
+  if (!SKIP.reed) {
+    if (S.reedOff) {
+      const ro = S.reedOff, pw = L.innerW + rd.ext * 2;
+      const px = ro.side < 0 ? L.innerL - rd.ext + pw : L.innerL - rd.ext, py = S.reedB - L.reedH * 0.5;
+      ctx.save(); ctx.translate(px, py); ctx.rotate((ro.side < 0 ? -1 : 1) * ro.ang);
+      ctx.drawImage(rd.c, ro.side < 0 ? -pw : 0, -L.reedH * 0.5 - rd.pad, rd.c.width / DPR, rd.c.height / DPR);
+      ctx.restore();
+    } else blit(rd.c, L.innerL - rd.ext, S.reedB - L.reedH - rd.pad + bonk);
+  }
   ctx.globalAlpha = warpA;
   const hd = A.heddle;
   S.heddle += ((S.shed ? 1 : 0) - S.heddle) * 0.25;
-  if (!SKIP.reed) blit(hd.c, L.innerL - hd.ext, L.heddleY - hd.pad - hd.rr + S.heddle * L.gap * 0.18);
+  const kick = S.heddleKick > 0 ? -Math.sin(S.heddleKick * Math.PI * 2) * L.gap * 0.5 * S.heddleKick : 0;
+  if (!SKIP.reed) blit(hd.c, L.innerL - hd.ext, L.heddleY - hd.pad - hd.rr + S.heddle * L.gap * 0.18 + kick);
   ctx.globalAlpha = la;
   // beams over the warp
   if (!SKIP.bars) {
@@ -1560,9 +2492,12 @@ function drawThreads(par, y0, y1, back) {
   if (y1 <= y0) return;
   let p = null, n = 0;
   const ym = (y0 + y1) * 0.5;
+  const bi = S.broken ? S.broken.i : -1;
+  const slack = S.slackVis > 0.05 ? S.slackVis : 0; // a loose cloth: the warp goes lazy and wavy
   for (let i = par; i < L.N; i += 2) {
+    if (i === bi) continue;
     const x = warpX(i);
-    const d = vibA[i] * Math.sin(vibP[i]);
+    const d = vibA[i] * Math.sin(vibP[i]) + (slack ? slack * 0.9 * Math.sin(S.T * 1.7 + i * 0.55) : 0);
     if (d > 0.6 || d < -0.6) {
       if (!p) p = new Path2D();
       p.moveTo(x, y0); p.quadraticCurveTo(x + d * 2, ym, x, y1);
@@ -1593,21 +2528,36 @@ function yarnStroke(p, cc, w) {
   ctx.lineWidth = w * 0.22; ctx.strokeStyle = col(cc, 1.32, 0.75); ctx.stroke(p);
   ctx.translate(0, w * 0.16);
 }
+function yarnStrokeCode(p, code, w) {
+  const cs = yarnCols(code);
+  yarnStroke(p, COLORS[cs[0]], w);
+  if (cs.length > 1) { // twisted / dyed yarn: the other colours run along it
+    const seg = w * 1.3, n = cs.length - 1;
+    ctx.lineWidth = w * 0.72; ctx.lineCap = 'butt';
+    for (let k = 1; k < cs.length; k++) {
+      ctx.setLineDash([seg, seg * n]); ctx.lineDashOffset = -seg * k;
+      ctx.strokeStyle = col(COLORS[cs[k]]); ctx.stroke(p);
+    }
+    ctx.setLineDash([]); ctx.lineDashOffset = 0; ctx.lineCap = 'round';
+  }
+}
 function drawWeft() {
   const sh = S.sh;
-  if (sh.alpha <= 0.02) return;
+  if (sh.alpha <= 0.02 || S.drop) return;
   const fy = fell();
   const w = L.rowH * 0.95;
   const prevY = S.rows.length ? fy + L.rowH * 0.5 : L.clothBot - L.rowH * 0.2;
   const p = new Path2D();
   if (!S.weft.on) {
+    if (S.phase === 'hand' && S.yarn <= 0 && !pendingSwap()) return; // nothing left on the bobbin
     // tail of yarn from the selvedge to the resting shuttle
     const sx = sh.side < 0 ? L.warpL - L.gap * 0.15 : L.warpR + L.gap * 0.15;
     p.moveTo(sx, prevY);
     p.quadraticCurveTo(sx + sh.side * L.gap * 0.8, prevY - L.gap * 0.2, sh.x - sh.side * L.shL * 0.1, sh.y);
-    yarnStroke(p, COLORS[S.shCol], w * 0.8);
+    yarnStrokeCode(p, S.shCol, w * 0.8);
     return;
   }
+  if (S.weft.empty) return;
   const dir = -S.weft.side;
   const sx = S.weft.side < 0 ? L.warpL - L.gap * 0.15 : L.warpR + L.gap * 0.15;
   const farX = S.weft.side < 0 ? L.warpR + L.gap * 0.15 : L.warpL - L.gap * 0.15;
@@ -1618,7 +2568,8 @@ function drawWeft() {
     wy = clamp(S.reedB + L.rowH * 0.5, shedY, fy - L.rowH * 0.5);
     flat = clamp((wy - shedY) / Math.max(1, (fy - L.rowH * 0.5) - shedY), 0, 1);
   }
-  const endX = (dir > 0) ? Math.min(sh.x, farX) : Math.max(sh.x, farX);
+  const half = S.weft.half;
+  const endX = half ? S.weft.halfX : (dir > 0) ? Math.min(sh.x, farX) : Math.max(sh.x, farX);
   p.moveTo(sx, prevY);
   p.quadraticCurveTo(sx + dir * L.gap * 0.6, wy, sx + dir * L.gap * 1.6, wy);
   // gentle arcs ("bubbles") that the reed flattens
@@ -1626,51 +2577,146 @@ function drawWeft() {
   const span = (endX - x1) * dir;
   if (span > 0) {
     const segs = 18;
-    const bub = L.gap * 0.45 * (1 - flat) * (S.sh.moving || S.sh.drag ? 0.4 : 1);
+    const bub = L.gap * 0.45 * (1 - flat) * (S.sh.moving || S.sh.drag ? 0.4 : 1) * (S.weft.hurried ? 0.3 : 1);
     for (let k = 1; k <= segs; k++) {
       const u = k / segs;
       const x = x1 + dir * span * u;
       p.lineTo(x, wy - bub * Math.abs(Math.sin(u * Math.PI * 2.5)));
     }
   }
-  if ((dir > 0 && sh.x > farX) || (dir < 0 && sh.x < farX)) p.lineTo(sh.x - dir * L.shL * 0.08, sh.y);
-  yarnStroke(p, COLORS[S.weft.c], w);
+  if (half) p.quadraticCurveTo(endX, wy - L.gap * 2.5, sh.x + dir * L.shL * 0.1, sh.y); // comes back out between the ends
+  else if ((dir > 0 && sh.x > farX) || (dir < 0 && sh.x < farX)) p.lineTo(sh.x - dir * L.shL * 0.08, sh.y);
+  yarnStrokeCode(p, S.weft.c, w);
+}
+function drawDroppedYarn() {
+  const d = S.drop, sh = S.sh;
+  if (d.pick > 0.5) return;
+  const fy = fell(), prevY = S.rows.length ? fy + L.rowH * 0.5 : L.clothBot - L.rowH * 0.2;
+  const p = new Path2D();
+  p.moveTo(d.fx, prevY);
+  p.quadraticCurveTo((d.fx + sh.x) / 2, Math.max(prevY, sh.y) + L.gap * 3, sh.x, sh.y);
+  yarnStrokeCode(p, S.weft.c, L.rowH * 0.7);
 }
 function drawShuttle() {
   const sh = S.sh;
   if (sh.alpha <= 0.02) return;
-  const sp = A.shuttle[S.shCol];
+  const sp = A.shBase;
   const a0 = ctx.globalAlpha;
   ctx.globalAlpha = a0 * sh.alpha;
   const moving = sh.moving || sh.drag;
+  const x = sh.x + (sh.bump > 0 ? -sh.side * Math.sin(sh.bump * Math.PI) * L.gap * 1.6 : 0), y = sh.y;
   if (moving && S.phase === 'turn') {
     // motion trail
     const v = sh.x - sh.prevX;
     for (let k = 3; k >= 1; k--) {
       ctx.globalAlpha = a0 * sh.alpha * 0.12 * (4 - k) / 3;
-      blit(sp.c, sh.x - v * k * 0.9 - sp.w / 2, sh.y - sp.pad - L.shH / 2);
+      blit(sp.c, x - v * k * 0.9 - sp.w / 2, y - sp.pad - L.shH / 2);
     }
     ctx.globalAlpha = a0 * sh.alpha;
   }
   // glow while waiting for a touch
-  if (S.hintA > 0.01) {
+  if (S.hintA > 0.01 && !S.hintTap) {
     const pulse = 0.5 + 0.5 * Math.sin(S.T * 5);
     ctx.save();
     ctx.globalAlpha = a0 * S.hintA * (0.25 + 0.25 * pulse);
-    const rg = ctx.createRadialGradient(sh.x, sh.y, L.shH * 0.4, sh.x, sh.y, L.shL * 0.62);
+    const rg = ctx.createRadialGradient(x, y, L.shH * 0.4, x, y, L.shL * 0.62);
     rg.addColorStop(0, 'rgba(255,244,210,1)'); rg.addColorStop(1, 'rgba(255,244,210,0)');
     ctx.fillStyle = rg;
-    ctx.beginPath(); ctx.ellipse(sh.x, sh.y, L.shL * 0.62, L.shH * 2.2, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, y, L.shL * 0.62, L.shH * 2.2, 0, 0, TAU); ctx.fill();
     ctx.restore();
   }
-  blit(sp.c, sh.x - sp.w / 2, sh.y - sp.pad - L.shH / 2);
+  const ang = sh.ang + (S.tangle ? 0.09 + Math.sin(S.T * 22) * 0.06 * S.tangle.shake : 0);
+  const amt = S.phase === 'hand' ? clamp(S.yarnVis / CAP, 0, 1) : 1;
+  const bs = amt > 0.03 ? getBob(S.shCol) : null;
+  if (ang) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.drawImage(sp.c, -sp.w / 2, -sp.pad - L.shH / 2, sp.c.width / DPR, sp.c.height / DPR);
+    if (bs) { const bh = bs.h * (0.3 + 0.7 * amt); ctx.drawImage(bs.c, -bs.w / 2, -bh / 2, bs.w, bh); }
+    ctx.restore();
+  } else {
+    blit(sp.c, x - sp.w / 2, y - sp.pad - L.shH / 2);
+    if (bs) { const bh = bs.h * (0.3 + 0.7 * amt); ctx.drawImage(bs.c, x - bs.w / 2, y - bh / 2, bs.w, bh); }
+  }
   ctx.globalAlpha = a0;
+}
+function drawTangle() {
+  const tg = S.tangle;
+  const rr = rng(tg.seed);
+  const sz = Math.max(L.gap, 9) * (1.6 + tg.n * 0.55) * (1 + Math.sin(S.T * 3) * 0.04);
+  const cs = yarnCols(tg.c);
+  const x = tg.x + Math.sin(S.T * 22) * tg.shake * 3, y = tg.y - L.gap * 0.3;
+  ctx.globalAlpha = S.loomA * 0.2;
+  ctx.fillStyle = '#2a1608';
+  ctx.beginPath(); ctx.ellipse(x + 4, y + sz * 0.5, sz * 0.8, sz * 0.25, 0, 0, TAU); ctx.fill();
+  ctx.globalAlpha = S.loomA;
+  ctx.lineCap = 'round';
+  const loops = 5 + tg.n * 3;
+  for (let k = 0; k < loops; k++) {
+    const a = rr() * TAU, d = rr() * sz * 0.45, rot = rr() * TAU + S.T * 0.4 * (rr() - 0.5);
+    const cc = COLORS[cs[k % cs.length]];
+    const ex = sz * (0.32 + rr() * 0.35), ey = sz * (0.16 + rr() * 0.2);
+    ctx.beginPath(); ctx.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, ex, ey, rot, 0, TAU);
+    ctx.lineWidth = Math.max(2, L.rowH * 0.5); ctx.strokeStyle = col(cc, 0.55); ctx.stroke();
+    ctx.lineWidth = Math.max(1.4, L.rowH * 0.32); ctx.strokeStyle = col(cc, 1.08); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawBits() {
+  if (!S.bits.length) return;
+  for (const b of S.bits) {
+    ctx.globalAlpha = (1 - sstep((b.t - b.life * 0.6) / (b.life * 0.4))) * S.loomA;
+    if (b.kind === 'curl') {
+      ctx.beginPath(); ctx.arc(b.x, b.y, L.gap * 0.6, b.rot, b.rot + 4.5);
+      ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1.5, L.rowH * 0.35); ctx.strokeStyle = col(COLORS[b.c]); ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(250,246,236,0.9)';
+      ctx.beginPath(); ctx.arc(b.x, b.y, L.gap * (0.2 + 0.25 * b.t / b.life), 0, TAU); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function drawBroken(y0, y1) {
+  const b = S.broken, x = warpX(b.i), t = L.thread, gp = L.gap;
+  const tie = b.tie < 0 ? 0 : easeIO(b.tie);
+  const wob = Math.sin(b.t * 6) * Math.exp(-b.t * 1.5) * gp * 0.8 + Math.sin(S.T * 2.2) * gp * 0.12;
+  const g1 = gp * 2.2 * (1 - tie), curl = gp * 1.2 * (1 - tie);
+  const p = new Path2D();
+  p.moveTo(x, y0); p.lineTo(x, b.y - g1 - gp); p.quadraticCurveTo(x, b.y - g1, x + curl + wob, b.y - g1 + gp * 0.4 * (1 - tie));
+  p.moveTo(x, y1); p.lineTo(x, b.y + g1 + gp); p.quadraticCurveTo(x, b.y + g1, x - curl - wob, b.y + g1 - gp * 0.4 * (1 - tie));
+  ctx.lineCap = 'round';
+  ctx.lineWidth = t * 2.6; ctx.strokeStyle = 'rgba(70,46,24,0.45)'; ctx.stroke(p);
+  ctx.lineWidth = t * 1.4; ctx.strokeStyle = '#fbf8f0'; ctx.stroke(p);
+  if (tie < 0.9) { // fluffy frayed tips
+    for (const sgn of [1, -1]) {
+      const tx = x + sgn * (curl + wob), ty = b.y - sgn * (g1 - gp * 0.4 * (1 - tie));
+      ctx.fillStyle = 'rgba(70,46,24,0.3)'; ctx.beginPath(); ctx.arc(tx + 0.8, ty + 1, t * 2.8, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(253,250,242,0.95)'; ctx.beginPath(); ctx.arc(tx, ty, t * 2.5, 0, TAU); ctx.fill();
+    }
+  }
+  if (tie > 0) { // a knot being tied, with a little spinning loop
+    ctx.fillStyle = '#fbf7ee';
+    ctx.beginPath(); ctx.arc(x, b.y, t * 1.7 * tie, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,250,240,0.9)'; ctx.lineWidth = t * 0.8;
+    ctx.beginPath(); ctx.ellipse(x, b.y, gp * 0.7 * tie, gp * 0.35 * tie, b.tie * 9, 0, TAU); ctx.stroke();
+  }
+}
+function drawKnots(fy) {
+  for (const k of S.knots) {
+    const y = knotY(k);
+    if (y > fy - 2) continue;
+    const x = warpX(k.i) + vibA[k.i] * Math.sin(vibP[k.i]) * 0.7;
+    ctx.fillStyle = 'rgba(60,40,20,0.35)'; ctx.beginPath(); ctx.arc(x + 0.7, y + 0.9, L.thread * 1.8, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fbf7ee'; ctx.beginPath(); ctx.arc(x, y, L.thread * 1.7, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#f3ecdc'; ctx.lineWidth = L.thread * 0.7;
+    ctx.beginPath(); ctx.ellipse(x - L.gap * 0.28, y - L.thread, L.gap * 0.26, L.thread * 0.9, -0.4, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x + L.gap * 0.28, y - L.thread, L.gap * 0.26, L.thread * 0.9, 0.4, 0, TAU); ctx.stroke();
+  }
 }
 function drawClothInLoom() {
   const n = S.rows.length;
   if (!n) return;
   const fy = fell();
-  const h = n * L.rowH + L.rowH * 0.25;
+  const h = n * L.rowH + L.rowH * 0.6;
   const sy = A.clothH - h;
   const k = A.cs;
   if (CDPR === A.cs) {
@@ -1688,12 +2734,24 @@ function drawClothInLoom() {
 
 function drawBasket(a) {
   ctx.globalAlpha = a;
+  const wantYarn = S.phase === 'hand' && S.yarn <= 0 && !pendingSwap();
+  let hold = null;
+  if (S.phase === 'hand') for (const id in S.ptr) { const p = S.ptr[id]; if (p.kind === 'ball' && !p.long && p.moved < 18 && p.ball >= 0) hold = p; }
   for (let i = 0; i < NBALL; i++) {
     const b = L.balls[i], sp = A.balls[i];
     let lift = 0;
     if (S.hop[i] > 0) lift = Math.sin(clamp(S.hop[i] / 0.45, 0, 1) * Math.PI) * L.br * 0.5;
     if (i === S.cur && (S.phase === 'hand' || S.phase === 'intro')) lift += L.br * 0.16;
+    if (wantYarn) lift += Math.max(0, Math.sin(S.T * 6 - i * 0.7)) * L.br * 0.18; // "pick me!"
     blit(sp.c, b.x - sp.w / 2, b.y - sp.w / 2 - lift);
+  }
+  if (hold && S.T - hold.t > 0.12) { // a long press winds a rainbow-dyed yarn
+    const b = L.balls[hold.ball], u = clamp((S.T - hold.t - 0.12) / 0.53, 0, 1);
+    ctx.lineWidth = Math.max(3, L.br * 0.16); ctx.lineCap = 'round';
+    for (let k = 0; k < 7; k++) {
+      const a0 = -Math.PI / 2 + TAU * u * k / 7, a1 = -Math.PI / 2 + TAU * u * (k + 1) / 7;
+      ctx.beginPath(); ctx.arc(b.x, b.y - L.br * 0.16, L.br * 1.18, a0, a1); ctx.strokeStyle = col(COLORS[k]); ctx.stroke();
+    }
   }
   const bk = A.basket;
   blit(bk.c, bk.x, bk.y);
@@ -1785,6 +2843,21 @@ function roundRectPath(g, x, y, w, h, r) {
   g.closePath();
 }
 function drawHint() {
+  if (S.hintTap) { // tap here to put it right
+    const x = S.hintTap[0], y = S.hintTap[1];
+    const cyc = 1.1, t = (S.T % cyc) / cyc;
+    const press = t > 0.3 && t < 0.62;
+    const a = S.hintA;
+    if (press) {
+      ctx.globalAlpha = a * 0.5; ctx.fillStyle = 'rgba(255,250,235,1)';
+      ctx.beginPath(); ctx.arc(x, y, L.br * 0.35, 0, TAU); ctx.fill();
+      ctx.globalAlpha = a * 0.4; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,250,235,1)';
+      ctx.beginPath(); ctx.arc(x, y, L.br * (0.45 + 0.6 * (t - 0.3)), 0, TAU); ctx.stroke();
+    }
+    drawHandShape(x + 4, y + (press ? 2 : -14 * Math.sin(t * Math.PI)), clamp(L.br / 40, 0.6, 1.3), a * 0.92);
+    ctx.globalAlpha = 1;
+    return;
+  }
   const sh = S.sh;
   const cyc = 1.8;
   const t = (S.T % cyc) / cyc;
@@ -1803,6 +2876,33 @@ function drawHint() {
     ctx.beginPath(); ctx.arc(x, y, L.br * (0.45 + 0.25 * ((S.T * 2) % 1)), 0, TAU); ctx.stroke();
   }
   drawHandShape(x, y + (press ? 0 : -6), clamp(L.br / 40, 0.6, 1.3), a * 0.92);
+  ctx.globalAlpha = 1;
+}
+// the wall behind the finished cloth, depending on how it turned out
+function drawEndingBack() {
+  const a = S.phase === 'reset' ? 1 - sstep(S.pt / 0.8) : S.bgMix;
+  if (a < 0.01) return;
+  const v = M.view, cw = M.cw * v.s, ch = M.ch * v.s;
+  if (S.endMods.rainbow) {
+    ctx.globalAlpha = a * 0.2;
+    const lw = Math.max(8, cw * 0.045);
+    ctx.lineWidth = lw;
+    for (let k = 0; k < 7; k++) {
+      ctx.beginPath(); ctx.arc(v.cx, v.cy + ch * 0.1, cw * 0.62 + (6 - k) * lw * 0.95, Math.PI * 1.06, Math.PI * 1.94);
+      ctx.strokeStyle = col(COLORS[k]); ctx.stroke();
+    }
+  }
+  if (S.ending === 'lace') { // sunlight through the holes of the lacy cloth
+    ctx.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 16; k++) {
+      const u = (k * 0.618 + Math.sin(S.T * 0.3 + k) * 0.02) % 1, w = ((k * 0.382) % 1);
+      const x = v.cx - cw * 0.45 + cw * 0.95 * u + cw * 0.06, y = v.cy - ch * 0.4 + ch * w + ch * 0.08;
+      ctx.globalAlpha = a * (0.06 + 0.05 * Math.sin(S.T * 1.3 + k * 2));
+      ctx.fillStyle = 'rgba(255,236,190,1)';
+      ctx.beginPath(); ctx.ellipse(x, y, L.gap * 1.6 * v.s, L.gap * 1.1 * v.s, 0, 0, TAU); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
   ctx.globalAlpha = 1;
 }
 
@@ -1885,6 +2985,17 @@ function drawHanging() {
   const rd = M.rod;
   ctx.globalAlpha = alpha;
   ctx.drawImage(rd.c, rx0, rodY - M.rodR * v.s - rd.pad * v.s, rx1 - rx0, rd.h * v.s);
+  if (S.endMods && S.endMods.knots) { // the knots that were tied become red bows on the rod
+    const bs = M.rodR * v.s;
+    for (const bx of [rx0 + M.rodExt * v.s * 0.45, rx1 - M.rodExt * v.s * 0.45]) {
+      ctx.fillStyle = col(COLORS[0]);
+      ctx.beginPath(); ctx.ellipse(bx - bs * 1.3, rodY - bs * 0.3, bs * 1.4, bs * 0.75, -0.4, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(bx + bs * 1.3, rodY - bs * 0.3, bs * 1.4, bs * 0.75, 0.4, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bx, rodY); ctx.lineTo(bx - bs * 0.9, rodY + bs * 3); ctx.lineTo(bx - bs * 0.2, rodY + bs * 2.8); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bx, rodY); ctx.lineTo(bx + bs * 0.9, rodY + bs * 3); ctx.lineTo(bx + bs * 0.2, rodY + bs * 2.8); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col(COLORS[0], 0.75); ctx.beginPath(); ctx.arc(bx, rodY - bs * 0.2, bs * 0.6, 0, TAU); ctx.fill();
+    }
+  }
   ctx.globalAlpha = 1;
 }
 function meshPt(u, j) { // screen point along row j at u (0..1)
@@ -1914,7 +3025,7 @@ function drawFringe(alpha) {
     kx /= n; ky /= n; dxs /= n; dys /= n;
     const knx = kx + dxs * len * 0.28, kny = ky + dys * len * 0.28;
     knots.push([knx, kny]);
-    const sway = Math.sin(S.T * 1.3 + g0 * 0.3) * len * 0.06;
+    const sway = Math.sin(S.T * 1.3 + g0 * 0.3) * len * (S.ending === 'wobbly' ? 0.2 : 0.06);
     for (let k = 0; k < n; k++) {
       p.moveTo(pts[k][0], pts[k][1]); p.lineTo(knx, kny);
       const spread = (k - (n - 1) / 2) * L.gap * 0.35 * v.s;
@@ -1969,7 +3080,15 @@ function ballAt(x, y) {
   }
   return bd < L.br * 1.5 ? best : -1;
 }
-function strum(x0, y0, x1, y1) {
+function onReed(x, y) {
+  if (x < L.innerL - L.post || x > L.innerR + L.post) return false;
+  if (S.reedOff) return Math.abs(y - (S.reedB - L.reedH * 0.5)) < L.reedH + (L.innerW + L.post) * 0.16;
+  return y > S.reedB - L.reedH - L.gap * 1.2 && y < S.reedB + L.gap * 0.5;
+}
+function onHeddle(x, y) {
+  return x > L.innerL - L.post && x < L.innerR + L.post && y > L.heddleY - L.gap * 1.6 && y < L.heddleY + L.gap * 3.4;
+}
+function strum(x0, y0, x1, y1, speed) {
   if (S.phase !== 'hand' && S.phase !== 'turn' && S.phase !== 'intro') return;
   const fy = fell();
   const ym = (y0 + y1) / 2;
@@ -1977,31 +3096,83 @@ function strum(x0, y0, x1, y1) {
   const a = Math.min(x0, x1), b = Math.max(x0, x1);
   const i0 = Math.max(0, Math.ceil((a - L.warpL) / L.gap - 0.5)), i1 = Math.min(L.N - 1, Math.floor((b - L.warpL) / L.gap - 0.5));
   for (let i = i0; i <= i1; i++) {
+    if (S.broken && S.broken.i === i) continue;
     vibA[i] = Math.max(vibA[i], 3.2);
     sPluck(penta(4 + Math.round(i / L.N * 9)), (warpX(i) / W - 0.5) * 1.4);
+    // やりすぎ: strumming hard again and again snaps an end
+    if (S.phase !== 'intro' && S.strain.length === L.N) {
+      S.strain[i] += clamp((speed - 350) / 1400, 0.04, 1.3);
+      if (S.strain[i] > 4 && !S.broken) breakWarp(i, ym);
+    }
   }
+}
+function requestPass() {
+  S.tapLog.push(S.T);
+  while (S.tapLog.length && S.T - S.tapLog[0] > 1.4) S.tapLog.shift();
+  if (S.reedOff) { bumpShuttle(); return; } // the reed hangs in the way: コツン
+  if (S.tangle || S.drop) return;
+  if (handDone()) { S.queue = 0; return; } // the loom is about to take over
+  if (S.tapLog.length >= 6 && S.yarn > 0) { // far too fast: the yarn gets in a tangle
+    S.tapLog.length = 0;
+    const sh = S.sh;
+    if (sh.moving && !sh.returning && S.weft.on && !S.weft.empty && sh.p < 0.8) S.tangleAt = Math.max(sh.p + 0.05, 0.25);
+    else if (!busy() && !S.weft.on) startPass(0.45, { tangle: true, hurried: true });
+    else { S.queue = Math.max(S.queue, 1); S.queueTangle = true; }
+    return;
+  }
+  if (!busy() && !S.weft.on) startPass(0.62, { tap: true });
+  else if (S.queue < 2) S.queue++; // tapped again before the reed is back: a hurried pick
+}
+function timeToHit() {
+  const b = S.beat, sh = S.sh;
+  if (b.on && !b.hit) return b.down - b.t;
+  if (b.on && b.hit) return -(b.t - b.down);
+  if (sh.moving && !sh.returning) return (1 - sh.p) * sh.dur + 0.1;
+  return null;
 }
 function onDown(e) {
   e.preventDefault();
   audioInit();
   const x = e.clientX, y = e.clientY;
-  S.ptr[e.pointerId] = { x, y, x0: x, y0: y, t: S.T };
+  const p = S.ptr[e.pointerId] = { x, y, x0: x, y0: y, t: S.T, tm: performance.now(), kind: null, moved: 0, rub: 0 };
   S.lastInput = S.T;
   if (S.phase === 'intro') startHand();
+  if (S.phase === 'hand' || S.phase === 'turn') {
+    // putting a mishap right comes first
+    if (S.tangle && Math.hypot(x - S.tangle.x, y - S.tangle.y) < Math.max(L.br * 1.8, L.shL * 0.6)) { p.kind = 'tangle'; untangleStep(); return; }
+    if (S.drop && S.drop.landed && !S.drop.pick && Math.hypot(x - S.sh.x, y - S.sh.y) < Math.max(L.br * 1.8, L.shL * 0.7)) { pickShuttle(); return; }
+    if (S.reedOff && !S.reedOff.fix && onReed(x, y)) { fixReed(); return; }
+    if (S.broken && S.broken.tie < 0 && Math.abs(x - warpX(S.broken.i)) < Math.max(L.gap * 3.5, 28) && Math.abs(y - S.broken.y) < L.gap * 9) { tieKnot(); return; }
+  }
   if (S.phase === 'hand') {
     const bi = ballAt(x, y);
-    if (bi >= 0) { if (bi !== S.cur || S.run > 0) changeColor(bi, true); else S.hop[bi] = 0.001; return; }
+    if (bi >= 0) { p.kind = 'ball'; p.ball = bi; tapBall(bi); return; }
+    if (onHeddle(x, y)) { p.kind = 'heddle'; heddleTap(); return; }
+    if (!S.reedOff && onReed(x, y)) { p.kind = 'reed'; return; }
     const sh = S.sh;
     const near = Math.abs(x - sh.x) < L.shL * 0.65 && Math.abs(y - sh.y) < Math.max(L.br * 1.2, L.shH * 3);
-    if (near && !busy()) { grabShuttle(e.pointerId, x); return; }
-    if (!busy()) startPass(0.62);
-    else if (S.queue < 2) S.queue++;
+    if (near && !busy() && !blocked() && !S.weft.on) { p.kind = 'shuttle'; grabShuttle(e.pointerId, x); return; }
+    requestPass();
   } else if (S.phase === 'turn') {
     const bi = ballAt(x, y);
-    if (bi >= 0) { S.override = { c: bi, n: 4 }; S.hop[bi] = 0.001; sNote(penta(bi + 5), 0.08, 1.0, x / W - 0.5); return; }
-    S.boost = 1.2;
+    if (bi >= 0) { p.kind = 'ball'; p.ball = bi; p.long = true; S.override = { c: bi, n: 4 }; S.hop[bi] = 0.001; sNote(penta(bi + 5), 0.08, 1.0, x / W - 0.5); return; }
+    if (onHeddle(x, y)) { p.kind = 'heddle'; S.override = { c: C_GAP, n: 1 }; S.heddleKick = 0.6; sClack(0.1); return; }
+    if (blocked()) return;
+    const tth = timeToHit();
+    if (tth !== null && tth > -0.1 && tth < 0.2) { // in time with the reed: トン！ a tight, shining row
+      S.turnNextQ = 2;
+      for (let k = 0; k < 4; k++) S.glints.push({ x: x + (R() - 0.5) * 50, y: y + (R() - 0.5) * 50, t: R() * 0.1, s: 0.9 + R() * 0.6 });
+      sNote(penta(10 + ((S.turnK % 5) | 0)), 0.06, 0.7, x / W - 0.5);
+      return;
+    }
+    S.boost = 1.2; S.frenzy.push(S.T);
     for (let k = 0; k < 3; k++) S.glints.push({ x: x + (R() - 0.5) * 40, y: y + (R() - 0.5) * 40, t: R() * 0.2, s: 0.8 + R() * 0.6 });
     sNote(penta(5 + ((R() * 8) | 0)), 0.05, 0.8, x / W - 0.5);
+    if (frenzyCount() >= 6 && !S.tangle) { // 速く織りすぎ → the yarn tangles
+      S.frenzy.length = 0;
+      if (S.sh.moving && !S.sh.returning && S.weft.on && S.sh.p < 0.8) S.tangleAt = Math.max(S.sh.p + 0.05, 0.25);
+      else S.tangleNext = true;
+    }
   } else if (S.phase === 'after') {
     if (S.replayA > 0.6) {
       const b = replayPos();
@@ -2017,11 +3188,21 @@ function onMove(e) {
   if (!p) return;
   e.preventDefault();
   const x = e.clientX, y = e.clientY;
+  const now = performance.now();
+  const dtm = Math.max(4, now - p.tm) / 1000;
+  const dist = Math.hypot(x - p.x, y - p.y);
+  p.moved += dist; p.tm = now;
   const sh = S.sh;
   if (sh.drag && sh.dragId === e.pointerId) {
     const lo = Math.min(sh.from, sh.to), hi = Math.max(sh.from, sh.to);
     sh.target = clamp(x + sh.grabDX, lo, hi);
-  } else strum(p.x, p.y, x, y);
+    sh.vel = sh.vel * 0.5 + Math.abs(x - p.x) / dtm * 0.5;
+  } else if (p.kind === 'tangle') {
+    if (S.tangle) { p.rub += dist; if (p.rub > 60) { p.rub = 0; untangleStep(); } } // rubbing loosens it too
+  } else if (p.kind === 'reed') {
+    if (p.y0 - y > L.gap * 2.4) { p.y0 = y; p.unw = true; unweave(); } // pulled the wrong way: the last pick comes out
+    else if (y - p.y0 > L.gap * 2.4 && !p.beat) { p.beat = true; reedTap(); }
+  } else if (p.kind !== 'ball' && p.kind !== 'heddle') strum(p.x, p.y, x, y, dist / dtm);
   if (S.phase === 'after') {
     const dx = x - p.x, dy = y - p.y;
     pushCloth(x, y, dx, dy, Math.min(40, Math.hypot(dx, dy) * 0.8));
@@ -2034,6 +3215,7 @@ function onUp(e) {
   delete S.ptr[e.pointerId];
   if (S.sh.drag && S.sh.dragId === e.pointerId) releaseDrag();
   if (!p) return;
+  if (p.kind === 'reed' && !p.unw && !p.beat && p.moved < 24 && S.phase === 'hand') reedTap(); // トン
 }
 cv.addEventListener('pointerdown', onDown, { passive: false });
 window.addEventListener('pointermove', onMove, { passive: false });
@@ -2053,11 +3235,15 @@ document.addEventListener('visibilitychange', () => {
 let resizeTimer = 0;
 function relayout() {
   computeLayout();
+  if (S.strain && S.strain.length !== L.N) S.strain = new Float32Array(L.N);
   setRowH();
   buildAssets();
   const sh = S.sh;
   sh.x = sh.side < 0 ? L.restL : L.restR; sh.y = shY(); sh.moving = false; sh.drag = false;
-  if (S.weft.on && !S.beat.on) S.weft.on = false;
+  if (S.weft.on && !S.beat.on) { S.weft.on = false; S.weft.half = null; }
+  if (S.tangle) { S.tangle.x = sh.x; S.tangle.y = sh.y; }
+  if (S.drop) { S.drop = null; sh.ang = 0; }
+  if (S.broken) S.broken.y = clamp(S.broken.y, L.heddleY + L.gap * 5, fell() - L.gap * 4);
   S.reedB = fell() - L.reedGap;
   if (M.on) {
     computeView1();
@@ -2101,6 +3287,7 @@ function perfTick(raw) {
 // ============================================================
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame); // keep the loop alive whatever happens below
   const raw = Math.max(0, (now - last) / 1000);
   last = now;
   perfTick(raw);
@@ -2111,7 +3298,6 @@ function frame(now) {
   const js = performance.now() - t0;
   perf.js = perf.js === undefined ? js : perf.js * 0.95 + js * 0.05;
   if (js > (perf.jsMax || 0) && perf.frames > 30) perf.jsMax = js;
-  requestAnimationFrame(frame);
 }
 computeLayout();
 S.T = 0;
@@ -2135,5 +3321,7 @@ window.__f69 = {
   },
   skip: SKIP,
   get dpr() { return DPR; },
+  BOOK, RESULTS, timeToHit, fell, warpX,
+  clearBook() { for (const k in BOOK.found) delete BOOK.found[k]; for (const k in BOOK.shown) delete BOOK.shown[k]; BOOK.cloths.length = 0; BOOK.n = 0; saveBook(true); A.boardDirty = true; },
 };
 })();
