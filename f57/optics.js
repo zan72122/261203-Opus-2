@@ -53,24 +53,64 @@
   var K1 = new Float64Array(NW), K2 = new Float64Array(NW), DSP = new Float64Array(NW);
   var TWO_PI_OVER_L = new Float64Array(NW);
 
-  (function init() {
-    var sr = 0, sg = 0, sb = 0, i;
-    for (i = 0; i < NW; i++) {
+  // 光源: 0 = 白色LED / 1 = ゆうやけ色の電球 (2700K) / 2 = きいろランプ（黄色LED: ほぼ単色 579nm）
+  var LIGHTS = [
+    function (l) { return ledSPD(l); },
+    function (l) { return planck(l, 2700); },
+    function (l) { return 0.012 * ledSPD(l) + Math.exp(-0.5 * Math.pow((l - 579) / 5.0, 2)); }
+  ];
+  var REF = [1, 1, 1];      // 白色LEDで「白」になるホワイトバランス
+  var LIGHT_RGB = [1, 1, 1]; // 偏光板なしで見たライトボックスの色（線形）
+  var lightKind = 0;
+
+  function weights(spd, out) {
+    for (var i = 0; i < NW; i++) {
       var l = WL[i];
-      var s = ledSPD(l);
+      var s = spd(l);
       var X = s * xBar(l), Y = s * yBar(l), Z = s * zBar(l);
       // XYZ -> linear sRGB
-      WR[i] = 3.2406 * X - 1.5372 * Y - 0.4986 * Z;
-      WG[i] = -0.9689 * X + 1.8758 * Y + 0.0415 * Z;
-      WB[i] = 0.0557 * X - 0.2040 * Y + 1.0570 * Z;
+      out[0][i] = 3.2406 * X - 1.5372 * Y - 0.4986 * Z;
+      out[1][i] = -0.9689 * X + 1.8758 * Y + 0.0415 * Z;
+      out[2][i] = 0.0557 * X - 0.2040 * Y + 1.0570 * Z;
+    }
+  }
+  function plainOf(w) {
+    var o = [0, 0, 0];
+    for (var i = 0; i < NW; i++) {
+      var plain = (K1[i] + K2[i]) / 2;
+      o[0] += w[0][i] * plain; o[1] += w[1][i] * plain; o[2] += w[2][i] * plain;
+    }
+    return o;
+  }
+
+  (function init() {
+    var i;
+    for (i = 0; i < NW; i++) {
+      var l = WL[i];
       K1[i] = k1(l); K2[i] = k2(l);
       DSP[i] = 1 + DISP * ((550 / l) * (550 / l) - 1);
       TWO_PI_OVER_L[i] = 2 * Math.PI / l;
-      var plain = (K1[i] + K2[i]) / 2;
-      sr += WR[i] * plain; sg += WG[i] * plain; sb += WB[i] * plain;
     }
-    for (i = 0; i < NW; i++) { WR[i] /= sr; WG[i] /= sg; WB[i] /= sb; }
+    var w = [WR, WG, WB];
+    weights(LIGHTS[0], w);
+    REF = plainOf(w);
+    for (i = 0; i < NW; i++) { WR[i] /= REF[0]; WG[i] /= REF[1]; WB[i] /= REF[2]; }
   })();
+
+  // 光源を切り替える（以後の basis() はこの光で計算される）
+  function setLight(k) {
+    k = ((k | 0) % LIGHTS.length + LIGHTS.length) % LIGHTS.length;
+    lightKind = k;
+    var w = [WR, WG, WB], i;
+    weights(LIGHTS[k], w);
+    for (i = 0; i < NW; i++) { WR[i] /= REF[0]; WG[i] /= REF[1]; WB[i] /= REF[2]; }
+    var p = plainOf(w);
+    // いちばん強いチャンネルが 1 になるように（白飛びさせない）
+    var m = Math.max(p[0], p[1], p[2]);
+    for (i = 0; i < NW; i++) { WR[i] /= m; WG[i] /= m; WB[i] /= m; }
+    LIGHT_RGB = [Math.max(0, p[0] / m), Math.max(0, p[1] / m), Math.max(0, p[2] / m)];
+    return k;
+  }
 
   /**
    * layers: [{th: 遅相軸の角度(rad, 画面座標), gam: レタデーション(nm @550nm)}, ...] 下から順
@@ -149,6 +189,16 @@
     enc: enc,
     shoulder: shoulder,
     ledSPD: ledSPD,
-    planck: planck
+    planck: planck,
+    setLight: setLight,
+    lightCount: LIGHTS.length,
+    light: function () { return lightKind; },
+    lightRGB: function () { return LIGHT_RGB; },
+    // 偏光板（透過軸どうしの角度 d）を 1 枚通るときの RGB 透過率（ほぼ偏光した光に対して）
+    sheetT: function (d) {
+      var c = Math.cos(d), s2 = Math.sin(d);
+      c *= c; s2 *= s2;
+      return [0.872 * c + 0.0035 * s2, 0.874 * c + 0.0022 * s2, 0.80 * c + 0.022 * s2];
+    }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
