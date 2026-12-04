@@ -28,6 +28,21 @@
       streak: 0.38, speckN: 70, speckA: 0.45, rimAmt: 0.8, gloss: 1.1, amb: 1.0, bloom: 1.1,
     },
   ];
+  // 呼び継ぎ用（別の器のかけら）。本体の器には使わない色
+  F.TWIN_PALETTES = [
+    { // 織部（緑）
+      deep: [20, 64, 42], mid: [42, 104, 64], thin: [150, 152, 98], rim: [130, 84, 50], speck: [18, 30, 18],
+      streak: 0.12, speckN: 90, speckA: 0.6, rimAmt: 0.85, gloss: 1.0, amb: 1.05, bloom: 0.9,
+    },
+    { // 赤楽（朱）
+      deep: [124, 42, 26], mid: [170, 72, 44], thin: [216, 152, 110], rim: [120, 70, 44], speck: [60, 24, 16],
+      streak: 0.06, speckN: 120, speckA: 0.5, rimAmt: 0.8, gloss: 0.85, amb: 1.1, bloom: 0.8,
+    },
+    { // 黄瀬戸（黄）
+      deep: [178, 140, 62], mid: [206, 172, 96], thin: [224, 202, 150], rim: [150, 100, 56], speck: [90, 70, 40],
+      streak: 0.08, speckN: 140, speckA: 0.5, rimAmt: 0.85, gloss: 0.8, amb: 1.2, bloom: 0.45,
+    },
+  ];
 
   // ---------- 机（木目） ----------
   F.bakeTable = function (W, H, scale, seed) {
@@ -92,7 +107,8 @@
     return { x: x / l, y: y / l, z: z / l, az: Math.atan2(y, x) };
   })();
 
-  F.bakeBowl = function (S, pal, seed, geo) {
+  // clip = [x0, y0, x1, y1]（ピクセル）を渡すと、その範囲だけ計算する（呼び継ぎのかけら用）
+  F.bakeBowl = function (S, pal, seed, geo, clip) {
     // 2枚つくる: canvas = 器として組まれた状態（口縁の影あり）/ flat = 机に転がったかけら用（口縁の影なし）
     const cv = mk(S, S), g = cv.getContext('2d');
     const cvF = mk(S, S), gF = cvF.getContext('2d');
@@ -121,6 +137,7 @@
       const v = (y + 0.5 - c) * inv;
       for (let x = 0; x < S; x++) {
         const i4 = (y * S + x) * 4;
+        if (clip && (x < clip[0] || x > clip[2] || y < clip[1] || y > clip[3])) continue;
         const u = (x + 0.5 - c) * inv;
         const r2 = u * u + v * v;
         if (r2 > lim2) { d[i4 + 3] = 0; dF[i4 + 3] = 0; continue; }
@@ -294,9 +311,23 @@
   };
 
   // ---------- かけらのスプライト ----------
-  F.bakePieces = function (tex, geo) {
+  F.pieceBox = function (tex, pc) {
+    const { c, Rp } = tex;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const p of pc.poly) {
+      const r = Math.hypot(p[0], p[1]);
+      const s = r > 1.01 ? 1.01 / r : 1;
+      const X = c + p[0] * s * Rp, Y = c + p[1] * s * Rp;
+      if (X < x0) x0 = X; if (X > x1) x1 = X;
+      if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+    }
+    return [Math.floor(x0) - 3, Math.floor(y0) - 3, Math.ceil(x1) + 3, Math.ceil(y1) + 3];
+  };
+
+  F.bakePieces = function (tex, geo, only) {
     const { canvas, flat, c, Rp } = tex;
-    return geo.pieces.map((pc) => {
+    const list = only === undefined ? geo.pieces : [geo.pieces[only]];
+    return list.map((pc) => {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
       for (const p of pc.poly) {
         const r = Math.hypot(p[0], p[1]);
@@ -427,6 +458,47 @@
     gr.addColorStop(1, 'rgba(255,230,200,0)');
     g.fillStyle = gr;
     g.fillRect(0, 0, S, S);
+    return cv;
+  };
+
+  // ---------- 指紋（うず巻きの輪）。fill は色（文字列）かグラデーションを作る関数 ----------
+  F.bakePrint = function (fill) {
+    const S = 96, cv = mk(S, S), g = cv.getContext('2d');
+    const c = S / 2;
+    const rnd = F.mulberry(11);
+    g.lineCap = 'round';
+    g.strokeStyle = '#fff';
+    for (let i = 0; i < 7; i++) {
+      const rx = 4 + i * 5, ry = rx * 1.22;
+      const gap = 0.45 + rnd() * 0.7, a0 = rnd() * TAU;
+      g.lineWidth = 2.7;
+      g.beginPath();
+      g.ellipse(c, c + 1, rx, ry, 0, a0 + gap * 0.5, a0 + TAU - gap * 0.5);
+      g.stroke();
+    }
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = typeof fill === 'function' ? fill(g, S) : fill;
+    g.fillRect(0, 0, S, S);
+    return cv;
+  };
+
+  // ---------- こぼれた粉のかたまり ----------
+  F.bakeDust = function (rgb) {
+    const S = 64, cv = mk(S, S), g = cv.getContext('2d');
+    const c = S / 2;
+    const gr = g.createRadialGradient(c, c, 0, c, c, c);
+    gr.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.75)`);
+    gr.addColorStop(0.5, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.35)`);
+    gr.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, S, S);
+    const rnd = F.mulberry(rgb[0] * 7 + rgb[2]);
+    const lt = rgb.map((v) => Math.min(255, v + 70));
+    g.fillStyle = `rgba(${lt[0]},${lt[1]},${lt[2]},0.9)`;
+    for (let i = 0; i < 46; i++) {
+      const a = rnd() * TAU, r = Math.sqrt(rnd()) * c * 0.8, s = 0.8 + rnd() * 1.6;
+      g.fillRect(c + Math.cos(a) * r, c + Math.sin(a) * r, s, s);
+    }
     return cv;
   };
 })();
