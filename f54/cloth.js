@@ -60,6 +60,17 @@
       this.poly = new Float32Array(8 * 3);
       this.poly2 = new Float32Array(8 * 3);
       for (let i = 0; i < n; i++) this.im[i] = (i < nx) ? 0 : 1;
+      // 追加：浸した回数（頂点ごと）・今回の浸しで吸える上限・光の当たり具合（模様の重ね描き用）
+      this.dipN = new Uint8Array(n);
+      this.cap = new Float32Array(n).fill(1);
+      this.SH = new Float32Array(n); this.TRN = new Float32Array(n); this.SPC = new Float32Array(n);
+      this.fl = new Float32Array(n); // 浮いたときの浮きやすさのむら
+      { const r = F.rng(77 + (seed | 0)); for (let i = 0; i < n; i++) this.fl[i] = 0.55 + r() * 0.9; }
+      // 竿との関係：free=竿から外れて落ちた / repin<1=竿にかけ直している途中 / tilt=竿の傾き
+      this.free = false; this.repin = 1; this.pinFrom = new Float32Array(nx * 3); this.tilt = 0;
+      this.bindFn = null; // 絞り（糸でくくった所）を引き寄せる
+      this.overlayFn = null; // 模様（絞りで白く残った所）の重ね描き
+      this._tint = [1, 1, 1];
     }
 
     _buildConstraints() {
@@ -135,6 +146,7 @@
 
     whiten() {
       this.L.fill(0); this.I.fill(0); this.W.fill(0); this.U.fill(0); this.air.fill(0); this.E.fill(0);
+      this.dipN.fill(0); this.cap.fill(1); this.free = false; this.repin = 1; this.tilt = 0;
     }
 
     beginDip() { this.U.fill(0); }
@@ -164,9 +176,16 @@
       const liq = env.liq;
       // 固定点（上辺）を竿に合わせる。少し寄せてかけるので、自然なひだができる
       const gs = this.gather, gw = this.w * this.wave;
+      const ct = Math.cos(this.tilt), stl = Math.sin(this.tilt);
+      const rp = this.repin < 1 ? F.easeInOut(this.repin) : 1, pf = this.pinFrom;
       for (let i = 0; i < nx; i++) {
         const k = i * 3, u = i / (nx - 1);
-        p[k] = this.ax + (u - 0.5) * this.w * gs; p[k + 1] = this.ay; p[k + 2] = this.az + Math.sin(u * Math.PI * 5 + 0.6) * gw;
+        if (this.free) { im[i] = 1; continue; }
+        im[i] = 0;
+        const off = (u - 0.5) * this.w * gs;
+        let tx = this.ax + off * ct, ty = this.ay + off * stl, tz = this.az + Math.sin(u * Math.PI * 5 + 0.6) * gw;
+        if (rp < 1) { tx = pf[k] + (tx - pf[k]) * rp; ty = pf[k + 1] + (ty - pf[k + 1]) * rp; tz = pf[k + 2] + (tz - pf[k + 2]) * rp; }
+        p[k] = tx; p[k + 1] = ty; p[k + 2] = tz;
         o[k] = p[k]; o[k + 1] = p[k + 1]; o[k + 2] = p[k + 2];
         let sb = 0;
         if (liq && p[k + 1] > liq.y) sb = 1;
@@ -188,6 +207,12 @@
         if (sub) {
           damp = 0.88; ay = env.g * 0.06;
           ax = liq.fx || 0; az = liq.fz || 0;
+          if (env.float) {
+            // 落ちた布：液面のすぐ下に浮かぶ（ところどころ液面から顔を出す）
+            const dpt = (y - liq.y) / (liq.r * 0.1);
+            ay = env.g * (0.05 - 0.3 * (dpt < 1.5 ? dpt : 1.5) * this.fl[i]);
+            damp = 0.9;
+          }
         } else {
           // 空気抵抗と風：面の向きに働く
           let wx = env.wx, wy = env.wy, wz = env.wz;
@@ -223,6 +248,7 @@
           p[ka] += ex * wa; p[ka + 1] += ey * wa; p[ka + 2] += ez * wa;
           p[kb] -= ex * wb; p[kb + 1] -= ey * wb; p[kb + 2] -= ez * wb;
         }
+        if (this.bindFn) this.bindFn(p, im, it, iters);
       }
       // 甕の中では壁の内側に留める
       if (liq) {
@@ -239,13 +265,13 @@
     updateDye(dt, env) {
       const n = this.n, L = this.L, I = this.I, W = this.W, U = this.U, sub = this.sub;
       const upN = this.upN, oxN = this.oxN, air = this.air;
-      const kUp = 1 - Math.exp(-1.25 * dt);
+      const kUp = 1 - Math.exp(-(env.kUp || 1.25) * dt);
       const airDecay = Math.exp(-dt * 0.9);
       for (let i = 0; i < n; i++) {
         if (sub[i]) {
           this.E[i] = 0;
           W[i] = Math.min(1, W[i] + dt * 5);
-          const target = env.dipCap * upN[i];
+          const target = this.cap[i] * (env.capMul == null ? 1 : env.capMul) * (env.dipCap == null ? 1 : env.dipCap);
           if (U[i] < target) { const du = (target - U[i]) * kUp; U[i] += du; L[i] += du; }
         } else {
           const e = (this.E[i] += dt);
@@ -264,6 +290,93 @@
 
     meanL() { let s = 0; for (let i = 0; i < this.n; i++) s += this.L[i]; return s / this.n; }
     meanI() { let s = 0; for (let i = 0; i < this.n; i++) s += this.I[i]; return s / this.n; }
+    meanU() { let s = 0; for (let i = 0; i < this.n; i++) s += this.U[i]; return s / this.n; }
+
+    // 浸し終わり：液に入った頂点の「浸した回数」を数える
+    endDip() {
+      let s = 0;
+      for (let i = 0; i < this.n; i++) { s += this.U[i]; if (this.U[i] > 0.04) this.dipN[i] = Math.min(250, this.dipN[i] + 1); }
+      return s / this.n;
+    }
+
+    // 竿にかけ直し始める（今の上辺の位置から竿の位置へ）
+    startRepin() {
+      for (let i = 0; i < this.nx * 3; i++) this.pinFrom[i] = this.p[i];
+      this.free = false; this.repin = 0;
+    }
+
+    // 水で洗う：(u0,v0) を中心に。水は下へ流れるので下側に長く効く。
+    // 空気に触れる前の黄緑の藍（L）は水でよく落ちる。濃さのむらもならされる
+    rinse(u0, v0, rad, amt) {
+      const nx = this.nx, ny = this.ny, I = this.I, L = this.L, W = this.W;
+      let mean = 0; for (let i = 0; i < this.n; i++) mean += I[i]; mean /= this.n;
+      let got = 0;
+      for (let j = 1; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i, du = (i / (nx - 1) - u0) / rad;
+        let dv = (j / (ny - 1) - v0) / rad; if (dv > 0) dv *= 0.45;
+        const d2 = du * du + dv * dv; if (d2 > 1) continue;
+        const f = (1 - d2) * (1 - d2) * amt;
+        const dI = I[k] * f * 0.2; I[k] -= dI; got += dI;
+        I[k] += (mean - I[k]) * f * 0.22;
+        const dL = L[k] * Math.min(1, f * 1.8); L[k] -= dL; got += dL;
+        W[k] = Math.min(1, W[k] + f * 3);
+        this.air[k] = Math.min(1.5, this.air[k] + f);
+      }
+      return got;
+    }
+
+    // こする：触ったところを中心に、濡れていればむらをならし少し落とす
+    scrub(u0, v0, rad, amt) {
+      const nx = this.nx, ny = this.ny, I = this.I, W = this.W;
+      let s = 0, n = 0;
+      for (let j = 1; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i, du = (i / (nx - 1) - u0) / rad, dv = (j / (ny - 1) - v0) / rad;
+        if (du * du + dv * dv < 1) { s += I[k]; n++; }
+      }
+      if (!n) return 0;
+      const m = s / n; let got = 0;
+      for (let j = 1; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i, du = (i / (nx - 1) - u0) / rad, dv = (j / (ny - 1) - v0) / rad, d2 = du * du + dv * dv;
+        if (d2 >= 1 || W[k] < 0.25) continue;
+        const f = (1 - d2) * amt * W[k];
+        const d = I[k] * f * 0.06; I[k] -= d; got += d;
+        I[k] += (m - I[k]) * f * 0.35;
+      }
+      return got;
+    }
+
+    // 色むら：引き上げが速すぎた・急いで重ねたとき、吸ったばかりの藍（L）に濃淡のしみと、すそへ流れた筋ができる
+    mura(m, seed) {
+      const nx = this.nx, ny = this.ny, L = this.L;
+      for (let j = 1; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i, u = i / (nx - 1), v = j / (ny - 1);
+        const nz = F.fbm(u * 2.6 + seed, v * 3.1 - seed * 0.7, 3);
+        let mult = 1 + m * (nz * 2 - 1) * 1.5;
+        mult += m * 0.7 * Math.pow(0.5 + 0.5 * Math.sin(u * 21 + seed * 3), 6) * v;
+        L[k] *= Math.max(0.12, mult);
+      }
+    }
+
+    // ならす：むらを弱める（ていねいに引き上げた・もみ込んだ）
+    even(k) {
+      const L = this.L, n = this.n; let s = 0, c = 0;
+      for (let i = this.nx; i < n; i++) if (this.U[i] > 0.04) { s += L[i]; c++; }
+      if (!c) return; const m = s / c;
+      for (let i = this.nx; i < n; i++) if (this.U[i] > 0.04) L[i] += (m - L[i]) * k;
+    }
+
+    // 仕上がりの数字：平均の濃さ、むら（ばらつき）、上下の差
+    stats() {
+      const nx = this.nx, ny = this.ny, I = this.I, L = this.L;
+      let s = 0, s2 = 0, n = 0, top = 0, nt = 0, bot = 0, nb = 0;
+      for (let j = 1; j < ny; j++) for (let i = 1; i < nx - 1; i++) {
+        const k = j * nx + i, v = I[k] + L[k];
+        s += v; s2 += v * v; n++;
+        if (j < ny / 3) { top += v; nt++; } else if (j > ny * 2 / 3) { bot += v; nb++; }
+      }
+      const m = s / n, sd = Math.sqrt(Math.max(0, s2 / n - m * m));
+      return { mean: m, cv: m > 0.02 ? sd / m : 0, top: top / nt, bot: bot / nb };
+    }
 
     // 画面上の点 (sx,sy) の近くを手でなでる・風を送る
     push(px, py, dx, dy, rad, str, dzs) {
@@ -316,12 +429,50 @@
           r += out[0] * out[0] * t * tr * 1.2; g += out[1] * out[1] * t * tg * 1.2; b += out[2] * out[2] * t * tb * 1.2;
         }
         const nh = nX * Hx + nY * Hy + nZ * Hz;
+        let s = 0;
         if (nh > 0 && spc > 0) {
-          const s = Math.pow(nh, 28) * spc * (0.25 + 0.75 * W[i]);
+          s = Math.pow(nh, 28) * spc * (0.25 + 0.75 * W[i]);
           r += s; g += s; b += s;
         }
         this.cr[i] = r; this.cg[i] = g; this.cb[i] = b;
+        this.SH[i] = sh; this.TRN[i] = (ndl < 0 && trs > 0) ? -ndl * trs : 0; this.SPC[i] = s;
       }
+      this._tint[0] = tr; this._tint[1] = tg; this._tint[2] = tb;
+    }
+
+    // 染料を fi/fl 倍にしたときの色（光の当たり方は prepare で求めたもの）を RGBA に書く。flat=光なし（記録用の絵）
+    shade(fi, fl, d8, flat) {
+      const n = this.n, I = this.I, L = this.L, W = this.W, out = this.tmp;
+      const tr = this._tint[0], tg = this._tint[1], tb = this._tint[2];
+      for (let i = 0; i < n; i++) {
+        const o = i * 4;
+        if (flat) {
+          F.dyeColor(I[i] * fi, L[i] * fl, 0, out);
+          d8[o] = clamp255(out[0] * 255); d8[o + 1] = clamp255(out[1] * 255); d8[o + 2] = clamp255(out[2] * 255); d8[o + 3] = 255;
+          continue;
+        }
+        F.dyeColor(I[i] * fi, L[i] * fl, W[i], out);
+        const sh = this.SH[i], t = this.TRN[i] * 1.2, s = this.SPC[i];
+        d8[o] = clamp255((out[0] * sh * tr + out[0] * out[0] * t * tr + s) * 255);
+        d8[o + 1] = clamp255((out[1] * sh * tg + out[1] * out[1] * t * tg + s) * 255);
+        d8[o + 2] = clamp255((out[2] * sh * tb + out[2] * out[2] * t * tb + s) * 255);
+        d8[o + 3] = 255;
+      }
+    }
+
+    // 平らに広げた布の絵（光なし）を out のキャンバスに描く（作品の記録用）
+    snapshot(out) {
+      if (!this._texOK(out.getContext('2d'))) return false;
+      const K = this.K;
+      this.shade(1, 1, this.img.data, true);
+      this.tcx.putImageData(this.img, 0, 0);
+      this.bcx.clearRect(0, 0, this.big.width, this.big.height);
+      this.bcx.drawImage(this.tc, 0, 0, this.big.width, this.big.height);
+      if (this.overlayFn) this.overlayFn(this.bcx, this, true);
+      const ox = out.getContext('2d');
+      ox.imageSmoothingEnabled = true;
+      ox.drawImage(this.big, K * 0.5, K * 0.5, (this.nx - 1) * K, (this.ny - 1) * K, 0, 0, out.width, out.height);
+      return true;
     }
 
     // 角が液面より下か
@@ -368,7 +519,7 @@
           const p = ctx.createPattern(t, 'no-repeat');
           this._tex = !!(p && p.setTransform && window.DOMMatrix);
           if (this._tex) {
-            const K = this.K = 8;
+            const K = this.K = 12;
             this.tc = F.canvas(this.nx, this.ny); this.tcx = this.tc.getContext('2d');
             this.img = this.tcx.createImageData(this.nx, this.ny);
             this.big = F.canvas(this.nx * K, this.ny * K); this.bcx = this.big.getContext('2d');
@@ -390,6 +541,7 @@
       this.tcx.putImageData(this.img, 0, 0);
       this.bcx.clearRect(0, 0, this.big.width, this.big.height);
       this.bcx.drawImage(this.tc, 0, 0, this.big.width, this.big.height);
+      if (this.overlayFn) this.overlayFn(this.bcx, this, false);
       // 2種類の描き方：
       //  ほぼ平行四辺形の四角 … 座標系ごとアフィン変換して矩形を塗る（速い）
       //  ねじれた四角・液面で切れる四角 … 四隅を結ぶ形を塗る（正確）
