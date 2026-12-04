@@ -80,3 +80,63 @@ function auChime(kind) {
     }
   });
 }
+
+/* ---------- 遊びの音（どれも小さく、やさしく） ---------- */
+function auTone(type, f0, f1, dur, vol, delay) {
+  if (!auOk()) return;
+  const c = AU.ctx, t = c.currentTime + (delay || 0);
+  const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t);
+  if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.9);
+  const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t + dur + 0.02);
+}
+function auNoise(dur, vol, type, f0, f1, q, delay) {
+  if (!auOk()) return;
+  const c = AU.ctx, t = c.currentTime + (delay || 0);
+  const s = noiseSrc(t, dur);
+  const f = c.createBiquadFilter(); f.type = type || 'lowpass'; f.Q.value = q || 0.8;
+  f.frequency.setValueAtTime(f0 || 1000, t); if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(AU.master);
+}
+// 紙がやぶれそうな「ぴりっ」（こわくない小さな音）
+function auRip() { for (let i = 0; i < 6; i++) auNoise(0.03, 0.09 + Math.random() * 0.05, 'bandpass', 2400 + Math.random() * 1800, 0, 3, i * 0.035 + Math.random() * 0.01); }
+// テープを引き出して貼る「ぴーっ、ぺたっ」
+function auTape() { auNoise(0.22, 0.1, 'bandpass', 1400, 3600, 2.5); auTone('sine', 1300, 1900, 0.18, 0.03); auThump(0.18); }
+function auPat() { auNoise(0.06, 0.16, 'lowpass', 1200); auTone('sine', 320, 220, 0.08, 0.06); }
+// ばね「びよーん」
+function auBoing() {
+  if (!auOk()) return;
+  const c = AU.ctx, t = c.currentTime;
+  const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(200, t); o.frequency.exponentialRampToValueAtTime(520, t + 0.35);
+  const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 16; lg.gain.value = 45; l.connect(lg); lg.connect(o.frequency);
+  const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.13, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t + 0.62); l.start(t); l.stop(t + 0.62);
+}
+function auBoop(f) { auTone('sine', f || 520, (f || 520) * 1.5, 0.12, 0.1); }
+// ひつじ「めぇ」
+function auBleat() {
+  if (!auOk()) return;
+  const c = AU.ctx, t = c.currentTime, f0 = 300 + Math.random() * 60;
+  const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * 0.92, t + 0.5);
+  const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 8; lg.gain.value = 14; l.connect(lg); lg.connect(o.frequency);
+  const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.6;
+  const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+  o.connect(f); f.connect(g); g.connect(AU.master); o.start(t); o.stop(t + 0.6); l.start(t); l.stop(t + 0.6);
+}
+// お城のかね
+function auBell() { for (const [f, v] of [[523, 0.09], [1052, 0.04], [1570, 0.025]]) auTone('sine', f, f, 1.6, v); }
+function auSplash(big) { auNoise(big ? 0.6 : 0.3, big ? 0.24 : 0.14, 'lowpass', big ? 2600 : 1800, 400); }
+// 船の汽笛「ぽー」
+function auHorn() { auTone('triangle', 196, 196, 0.9, 0.11); auTone('triangle', 247, 247, 0.9, 0.06); }
+function auPoof() { auNoise(0.35, 0.2, 'lowpass', 900, 250); }
+function auFirework() { auNoise(0.06, 0.12, 'lowpass', 1500); for (let i = 0; i < 5; i++) auTone('sine', 1800 + Math.random() * 1600, 0, 0.25, 0.018, 0.1 + i * 0.05); }
+function auSparkle() { [1568, 1976, 2349, 3136].forEach((f, i) => auTone('sine', f, f, 0.5, 0.035, i * 0.07)); }
+function auCrumble() { for (let i = 0; i < 9; i++) auNoise(0.04, 0.08, 'lowpass', 1800 + Math.random() * 800, 0, 1, i * 0.04 + Math.random() * 0.02); }
+function auSqueak() { auTone('sine', 900 + Math.random() * 200, 1500, 0.08, 0.04); }
+function auClick(on) { auTone('sine', on ? 880 : 620, on ? 1320 : 520, 0.08, 0.06); }
+function auCreak() { auTone('triangle', 140, 110, 0.35, 0.05); auNoise(0.3, 0.04, 'bandpass', 600, 900, 4); }
+function auSlide() { auNoise(0.7, 0.1, 'lowpass', 700, 300); }
+function auPon() { auTone('sine', 660, 990, 0.14, 0.09); }
+function auFlip() { auTone('sine', 300, 700, 0.25, 0.07); auTone('sine', 700, 420, 0.25, 0.05, 0.22); auWhoosh(0.7, 0.25); }
+function auFanfare() { [523, 659, 784, 1047, 1319].forEach((f, i) => auTone('triangle', f, f, 0.9, 0.06, i * 0.12)); setTimeout(() => auChime(0), 700); }
