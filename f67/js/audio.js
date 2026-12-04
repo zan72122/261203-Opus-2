@@ -144,6 +144,128 @@
   };
   A.boxRunning = function () { return boxOn; };
 
+  // ---- テンポ（ダンスの時は速く）
+  A.setTempo = function (beat) { BEAT = beat; };
+
+  // ---- 効果音（どれもやわらかく、小さめ）
+  var noiseBuf = null;
+  function noise() {
+    if (!noiseBuf) {
+      var len = Math.floor(ctx.sampleRate * 0.6);
+      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      var d = noiseBuf.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return noiseBuf;
+  }
+  function burst(t, freq, q, vel, dec, pan, type) {
+    var s = ctx.createBufferSource();
+    s.buffer = noise();
+    var f = ctx.createBiquadFilter();
+    f.type = type || 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vel, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dec);
+    s.connect(f); f.connect(g); out(g, pan);
+    s.start(t, Math.random() * 0.4); s.stop(t + dec + 0.05);
+  }
+  function glide(t, f0, f1, dur, vel, type, pan) {
+    var o = ctx.createOscillator(); o.type = type || 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vel, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur + 0.08);
+    o.connect(g); out(g, pan);
+    o.start(t); o.stop(t + dur + 0.12);
+  }
+  function ok() { return !!(ctx && A.ready); }
+  // 拍手（level 1..3）
+  A.applause = function (level) {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.05, n = [0, 10, 26, 52][level] || 8, len = [0, 1.0, 1.8, 2.8][level] || 1;
+    for (var i = 0; i < n; i++) {
+      var u = Math.random(), tt = t + u * u * len;
+      burst(tt, 1300 + Math.random() * 1400, 1.2, (0.05 + Math.random() * 0.05) * (1 - 0.5 * u), 0.05 + Math.random() * 0.04, (Math.random() - 0.5) * 1.2);
+    }
+  };
+  // ぼよん
+  A.boing = function (h) {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.01, f = 220 * (h || 1);
+    var o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * 1.9, t + 0.09);
+    o.frequency.exponentialRampToValueAtTime(f * 1.1, t + 0.32);
+    var v = ctx.createOscillator(); v.frequency.value = 18;
+    var vg = ctx.createGain(); vg.gain.value = f * 0.06; v.connect(vg); vg.connect(o.frequency);
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.07, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.4);
+    o.connect(g); out(g, 0);
+    o.start(t); v.start(t); o.stop(t + 0.45); v.stop(t + 0.45);
+  };
+  A.pop = function (h) { if (ok()) glide(ctx.currentTime + 0.005, 700 * (h || 1), 320 * (h || 1), 0.07, 0.06, 'sine', 0); };
+  A.hop = function (h) { if (ok()) glide(ctx.currentTime + 0.005, 330 * (h || 1), 760 * (h || 1), 0.12, 0.045, 'triangle', 0); };
+  A.thud = function () {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.005;
+    glide(t, 150, 60, 0.16, 0.1, 'sine', 0);
+    burst(t, 400, 0.8, 0.04, 0.08, 0, 'lowpass');
+  };
+  A.chime = function (i, vel) {
+    if (!ok()) return;
+    var m = SCALE[Math.max(0, Math.min(SCALE.length - 1, i | 0))] + 12;
+    tine(ctx.currentTime + 0.01, m, vel || 0.08, 0, 1.8);
+  };
+  // 「あれ？」：やさしく下がる2音
+  A.oops = function () {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.02;
+    glide(t, 660, 520, 0.22, 0.05, 'triangle', 0);
+    glide(t + 0.24, 560, 400, 0.34, 0.045, 'triangle', 0);
+  };
+  // くすくす（ころころ上がる音）
+  A.giggle = function () {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.02, seq = [72, 76, 79, 76, 81, 84];
+    for (var i = 0; i < seq.length; i++) pluck(t + i * 0.07, seq[i], 0.045, (i % 2 ? 0.3 : -0.3));
+  };
+  A.twist = function (k) {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.005;
+    burst(t, 3200, 2, 0.06, 0.03, 0);
+    burst(t + 0.05, 2400, 2, 0.04, 0.025, 0);
+    tine(t + 0.02, 79 + (k || 0) * 2, 0.04, 0, 0.6);
+  };
+  A.crackle = function () {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.005;
+    for (var i = 0; i < 3; i++) burst(t + Math.random() * 0.15, 2500 + Math.random() * 2000, 3, 0.02, 0.02, (Math.random() - 0.5));
+  };
+  A.swish = function () { if (ok()) burst(ctx.currentTime + 0.005, 900, 0.7, 0.05, 0.25, 0, 'bandpass'); };
+  A.whee = function (up) {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.01;
+    glide(t, up ? 330 : 990, up ? 990 : 330, 0.7, 0.05, 'sine', 0);
+  };
+  // ファンファーレ（kind: 0..3）
+  A.fanfare = function (kind) {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.05;
+    var sets = [[60, 64, 67, 72, 76, 79, 84], [62, 66, 69, 74, 78, 81, 86], [60, 67, 72, 76, 79, 84, 88], [65, 69, 72, 77, 81, 84, 89]];
+    var s = sets[(kind || 0) % sets.length];
+    for (var i = 0; i < s.length; i++) pluck(t + i * 0.09, s[i], 0.09, -0.5 + i * 0.16);
+    tine(t + 0.75, s[3], 0.1, 0, 3.5); tine(t + 0.75, s[4], 0.07, 0.2, 3.5); tine(t + 0.75, s[5], 0.06, -0.2, 3.5);
+  };
+  A.sparkle = function () {
+    if (!ok()) return;
+    var t = ctx.currentTime + 0.01;
+    for (var i = 0; i < 4; i++) tine(t + i * 0.06, 88 + i * 2 + (Math.random() * 3 | 0), 0.025, (Math.random() - 0.5), 0.8);
+  };
+  A.pon = function () { if (ok()) burst(ctx.currentTime + 0.005, 260, 1.5, 0.08, 0.12, (Math.random() - 0.5) * 0.6, 'lowpass'); };
+
   // さわった時の小さな音（ペンタトニック）
   var SCALE = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
   A.touch = function (u) {
