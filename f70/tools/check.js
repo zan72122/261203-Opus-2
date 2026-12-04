@@ -1,7 +1,7 @@
-/* f70 ヘッドレス確認スクリプト
-   使い方: (リポジトリのルートで) python3 -m http.server 8765 &
-           OUT=/tmp/shots node f70/tools/check.js [land11|port129|land129] [seed]
-   各場面のスクリーンショットと、フレーム処理時間・事前描画時間を出力する。 */
+/* f70 ヘッドレス確認スクリプト（画面ごとのスクリーンショットと処理時間）
+   使い方: OUT=/tmp/shots BASE=file:///…/f70/index.html node f70/tools/check.js [land11|port11|land129|port129] [seed] [pal]
+   流れ: かけらを合わせる → 漆でなぞる → 少し待つ → 金粉 → 布で磨く → 稲妻 → 棚 → もう一回
+   CPU=4 を付けると CPU を 4 倍遅くして測る（iPad の余裕の目安）。 */
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -24,88 +24,87 @@ const PRESETS = {
   const browser = await chromium.launch();
   const ctx = await browser.newContext(Object.assign({ hasTouch: true }, PRESETS[preset]));
   const page = await ctx.newPage();
+  if (process.env.CPU) {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: +process.env.CPU });
+  }
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   const t0 = Date.now();
   await page.goto(`${base}?seed=${seed}&pal=${pal}`);
   const wait = (ms) => page.waitForTimeout(ms);
-  const info = () => page.evaluate(() => window.F70.debug.info());
+  const dbg = (fn, arg) => page.evaluate(([f, a]) => window.F70.debug[f](a), [fn, arg]);
   const shot = async (name) => {
     await page.screenshot({ path: path.join(out, `${preset}-${name}.png`), scale: shotScale });
-    const i = await info();
+    const i = await dbg('info');
     console.log(name.padEnd(14), JSON.stringify(i));
+    await dbg('resetPerf');
   };
+  async function drag(pts, ms) {
+    await page.mouse.move(pts[0].x, pts[0].y);
+    await page.mouse.down();
+    for (const p of pts.slice(1)) { await page.mouse.move(p.x, p.y); await wait(ms); }
+    await page.mouse.up();
+  }
+  async function traceAll(ms) {
+    const paths = await dbg('crackPaths', 4);
+    for (const p of paths) if (p.length > 1) await drag(p, ms);
+  }
+  async function tool(id) { const s = await dbg('slot', id); await page.mouse.click(s.x, s.y); await wait(150); }
+
   await page.waitForFunction(() => window.F70 && window.F70.debug && window.F70.debug.phase() === 'assemble', null, { timeout: 15000 });
   await wait(300);
   await shot('01-start');
 
-  // かけらを合わせる
-  let pieces = await page.evaluate(() => window.F70.debug.piecesScreen());
-  const total = pieces.length;
-  for (let i = 0; i < Math.min(2, total); i++) {
-    await page.mouse.click(pieces[i].x, pieces[i].y);
-    await wait(250);
+  // かけらを合わせる（器の外の適当な場所をタップしても一番近いかけらが飛ぶ）
+  for (let i = 0; i < 30; i++) {
+    const ps = await dbg('piecesScreen');
+    if (!ps.length) break;
+    await page.mouse.click(ps[0].x + 30, ps[0].y - 20);
+    await wait(i === 1 ? 450 : 750);
+    if (i === 1) await shot('02-mid');
   }
-  await wait(200);
-  await shot('02-mid');
-  await wait(800);
-  for (;;) {
-    pieces = await page.evaluate(() => window.F70.debug.piecesScreen());
-    if (!pieces.length) break;
-    // 器の外の適当な場所をタップしても一番近いかけらが飛ぶ
-    await page.mouse.click(pieces[0].x + 30, pieces[0].y - 20);
-    await wait(380);
-  }
-  await page.waitForFunction(() => window.F70.debug.phase() === 'lacquer', null, { timeout: 10000 });
-  await wait(700);
-  await shot('03-lacquer');
-  await page.waitForFunction(() => window.F70.debug.phase() === 'brush', null, { timeout: 10000 });
+  await page.waitForFunction(() => window.F70.debug.phase() === 'work', null, { timeout: 40000 });
   await wait(900);
-  await shot('04-brush');
+  await shot('03-work');
 
-  // 金粉を掃く（なぞる）
-  const b = await page.evaluate(() => window.F70.debug.bowlScreen());
-  await page.mouse.move(b.x - b.r * 0.8, b.y - b.r * 0.3);
-  await page.mouse.down();
-  const steps = 26;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    await page.mouse.move(b.x - b.r * 0.8 + t * b.r * 1.5, b.y - b.r * 0.3 + Math.sin(t * 6) * b.r * 0.25);
-    await wait(16);
+  // 漆でなぞる
+  await traceAll(18);
+  await shot('04-lacquer');
+  await wait(3600);
+  await shot('05-dry');
+  // 金粉
+  await tool('gold');
+  await traceAll(24);
+  await shot('06-gold');
+  await traceAll(24);
+  await wait(1900);
+  // 布で磨く
+  await tool('cloth');
+  // 磨いている途中で稲妻になったら、そこで手を止めて撮る
+  for (const p of await dbg('crackPaths', 4)) {
+    if (p.length > 1) await drag(p, 22);
+    if ((await dbg('phase')) !== 'work') break;
   }
-  await shot('05-gilding');
-  await page.mouse.up();
-  await wait(500);
-  await shot('06-gilded-part');
-  // もう何回か掃く
-  const sweeps = [[-0.6, 0.5, 0.7, 0.4], [0.1, -0.85, 0.2, 0.85], [-0.85, -0.1, 0.85, 0.1], [0.6, -0.6, -0.4, 0.7], [-0.5, -0.7, 0.6, -0.2]];
-  for (const s of sweeps) {
-    const ph = await page.evaluate(() => window.F70.debug.phase());
-    if (ph !== 'brush') break;
-    await page.mouse.move(b.x + s[0] * b.r, b.y + s[1] * b.r);
-    await page.mouse.down();
-    for (let i = 0; i <= 18; i++) {
-      const t = i / 18;
-      await page.mouse.move(b.x + (s[0] + (s[2] - s[0]) * t) * b.r, b.y + (s[1] + (s[3] - s[1]) * t) * b.r);
-      await wait(16);
-    }
-    await page.mouse.up();
-    await wait(450);
-  }
-  await page.waitForFunction(() => window.F70.debug.phase() === 'flash', null, { timeout: 30000 });
-  await wait(450);
+  console.log('stats', JSON.stringify(await dbg('stats')));
+  await page.waitForFunction(() => /flash|after/.test(window.F70.debug.phase()), null, { timeout: 30000 });
+  await wait(250);
   await shot('07-flash');
-  await page.waitForFunction(() => window.F70.debug.phase() === 'after', null, { timeout: 10000 });
-  await page.evaluate(() => window.F70.debug.resetPerf());
+  await page.waitForFunction(() => window.F70.debug.phase() === 'after', null, { timeout: 15000 });
   await wait(2500);
   await shot('08-after');
   await wait(3200);
   await shot('09-after-late');
   const elapsed = (Date.now() - t0) / 1000;
+  console.log('result', JSON.stringify(await dbg('result')));
   // 次の器へ
   const vp = PRESETS[preset].viewport;
-  await page.mouse.click(vp.width - 70, vp.height - 70);
+  // もう一回ボタンは少し経ってから効く
+  for (let i = 0; i < 40 && (await dbg('phase')) === 'after'; i++) {
+    await page.mouse.click(vp.width - 70, vp.height - 70);
+    await wait(500);
+  }
   await page.waitForFunction(() => window.F70.debug.phase() === 'assemble', null, { timeout: 15000 });
   await wait(400);
   await shot('10-replay');
