@@ -405,6 +405,32 @@
     noiseFill(ctx, la, A.noise, 3000, 0.18, 'soft-light', sc);
   }
 
+  LF.drawTable = drawTable;
+  // the table as seen at zoom 0 (full screen, device pixels), for the other specimens
+  LF.tableCanvas = function (V) {
+    const w = Math.ceil(V.W * V.rs), h = Math.ceil(V.H * V.rs);
+    if (LF._tc && LF._tc.width === w && LF._tc.height === h) return LF._tc;
+    const c = LF._tc || N.mkCanvas(w, h);
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const sc = V.rs * V.k0;
+    g.setTransform(sc, 0, 0, sc, V.rs * V.cx - V.C0[0] * sc, V.rs * V.cy - V.C0[1] * sc);
+    const wr = { x0: V.C0[0] - V.cx / V.k0, y0: V.C0[1] - V.cy / V.k0, x1: V.C0[0] + V.cx / V.k0, y1: V.C0[1] + V.cy / V.k0 };
+    drawTable(g, wr, sc);
+    LF._tc = c;
+    return c;
+  };
+  // screen point -> leaf-local coordinates (for taps on the epidermis)
+  LF.toLocal = function (V, wx, wy) {
+    const c = Math.cos(-V.theta), s = Math.sin(-V.theta);
+    return [c * wx - s * wy + LF.target[0], s * wx + c * wy + LF.target[1]];
+  };
+  LF.toWorld = function (V, lx, ly) {
+    const x = lx - LF.target[0], y = ly - LF.target[1], c = Math.cos(V.theta), s = Math.sin(V.theta);
+    return [c * x - s * y, s * x + c * y];
+  };
+  LF.isStoma = (i, j) => isStoma(i, j);
+
   function coveredByBlade(la) {
     if (la.x1 - la.x0 > 4000 || la.y1 - la.y0 > 4000) return false;
     const t0 = la.x0 / L, t1 = la.x1 / L;
