@@ -15,8 +15,11 @@
     t: 0, phase: 'intro', exploreT: 0, revealT: -1, tp: -1, closeT: 0, house: 1, lampI: 0,
     doorWant: false, idleT: 0, everTouched: false, releasedT: 99, fade: 1
   };
-  var lamp = { x: C.START.x, z: C.START.z, vx: 0, vz: 0, tx: C.START.x, tz: C.START.z };
-  var pointer = { active: false, id: -1, px: 0, py: 0 };
+  var lamp = { x: C.START.x, z: C.START.z, vx: 0, vz: 0, tx: C.START.x, tz: C.START.z, bx: C.START.x, wa: 0, wv: 0, loose: 0, flick: 1 };
+  var pointer = { active: false, id: -1, px: 0, py: 0, rel: null };
+  var P = F.play;
+  // 人形は奥行き（z）を動かせる。動かした時は st.z を使う
+  function zOf(o) { return o.st.z || o.z; }
   var ripples = [], motes = [];
   var KEXP = 6.2, WARM = [1.0, 0.87, 0.68];
   var STOPS = [0, 0.15, 0.3, 0.45, 0.6, 0.8, 1.0, 1.3, 1.7, 2.2, 3.0, 4.2, 6.0];
@@ -50,6 +53,7 @@
     view.cx = W / 2 - (f * (rx0 + rx1)) / 2;
     view.cy = H / 2 - (f * (ry0 + ry1)) / 2;
     F.free(albedo); F.free(light); F.free(pingA); F.free(pingB);
+    if (P.layout && coreReady) P.layout();
     albedo = F.canvas(W, H);
     F.drawStage(albedo.getContext('2d'), view, W, H);
     LW = Math.ceil(W * LBS);
@@ -139,9 +143,9 @@
 
   // 切り絵1枚ぶんの影を、ボケ量に応じた低解像度で描いて光バッファに乗算する
   function shadowObj(o) {
-    var L = lamp.z, Mc = L / Math.max(0.012, L - o.z), k = Mc / o.Ms;
-    var Ssh = [k, 0, 0, k, lamp.x * (1 - Mc), C.LY * (1 - k)];
-    var base = M.mul(vMat(0, LBS), Ssh);
+    var L = lamp.z, Mc = L / Math.max(0.012, L - zOf(o)), k = Mc / o.Ms;
+    var Ssh = [k, 0, 0, k, lamp.bx * (1 - Mc), C.LY * (1 - k)];
+    var base = M.mul(vMat(0, LBS), WROT ? M.mul(WROT, Ssh) : Ssh);
     var T = M.mul(base, o.st.m);
     var bb = o.bb, minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
     for (var i = 0; i < 4; i++) {
@@ -149,7 +153,7 @@
       if (q[0] < minx) minx = q[0]; if (q[0] > maxx) maxx = q[0];
       if (q[1] < miny) miny = q[1]; if (q[1] > maxy) maxy = q[1];
     }
-    var blur = 2 * C.R_SRC * (Mc - 1) * vA(0) * LBS;
+    var blur = 2 * (C.R_SRC + (o.pup ? P.extraR(o) : 0)) * (Mc - 1) * vA(0) * LBS;
     var pad = blur + 2, ytb = Ytb * LBS;
     var x0 = Math.max(0, Math.floor(minx - pad)), x1 = Math.min(LW, Math.ceil(maxx + pad));
     var y0 = Math.max(0, Math.floor(miny - pad)), y1 = Math.min(ytb, Math.ceil(maxy + pad));
@@ -171,7 +175,7 @@
       g.drawImage(lv[li].c, 0, 0);
       drawParts(g, o, Tl, 0, null, null, 2);
     } else drawParts(g, o, Tl, 0);
-    if (o.sticks) {
+    if (o.sticks && !WROT && !(o.pup && (Math.abs(Math.sin(o.st.rot)) > 0.75 || o.st.ctl === 'link'))) {
       M.set(g, M.mul(toS, base));
       g.fillStyle = '#000';
       for (var k2 = 0; k2 < o.sticks.length; k2++) {
@@ -200,12 +204,17 @@
     lctx.drawImage(cur, 1, 1, bw / d, bh / d, x0, y0, bw, bh);
   }
   function stickShow(o, k) {
-    var p = M.ap(o.st.m, o.sticks[k][0], o.sticks[k][1]);
+    var sp = o.sticks[k];
+    if (o.pup && Math.cos(o.st.rot) < 0) sp = o.pup.stickAlt;
+    var p = M.ap(o.st.m, sp[0], sp[1]);
     return [p[0], p[1], C.LY + (C.TABLE_Y + (o.blocks ? 0.02 : 0.012) - C.LY) * o.Ms, (o.blocks ? 0.005 : 0.0034) * o.Ms];
   }
 
+  // さかさま世界：幕に写る影の世界ぜんぶを、幕の中ほどを軸にくるりと半回転
+  var WROT = null;
   function renderLight(I) {
-    var g = lctx, L = lamp.z, lx = lamp.x, ytb = Ytb * LBS, i;
+    var g = lctx, L = lamp.z, lx = lamp.bx, ytb = Ytb * LBS, i;
+    WROT = S.worldRot > 0.002 ? M.piv(0, 1.44, S.worldRot, 1) : null;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
@@ -226,7 +235,7 @@
       g.rect(0, 0, LW, ytb);
       g.clip();
       g.globalCompositeOperation = 'multiply';
-      if (!DBG.noShadow) for (i = 0; i < scene.length; i++) if (scene[i].st.vis !== false) shadowObj(scene[i]);
+      if (!DBG.noShadow) for (i = 0; i < scene.length; i++) if (scene[i].st.vis !== false && (!DBG.only || DBG.only === scene[i].id)) shadowObj(scene[i]);
       g.restore();
       // 机の上の光
       g.save();
@@ -271,7 +280,7 @@
   // ------------------------------------------------------------ 手前の物（切り絵の実物・台・ランプ）
   function woodCss(lit) { return F.rgb(0.42 * lit, 0.27 * lit, 0.15 * lit); }
   function litAt(I, x, y, z) {
-    var dx = x - lamp.x, dy = y - C.LY, dz = lamp.z - z, r2 = dx * dx + dy * dy + dz * dz;
+    var dx = x - lamp.bx, dy = y - C.LY, dz = Math.max(0.02, lamp.z - z), r2 = dx * dx + dy * dy + dz * dz;
     var E = (I * Math.max(0.15, dz / Math.sqrt(r2))) / r2;
     var t = tone(E * 0.6), amb = 0.05 + 0.3 * S.house;
     return Math.min(1.15, t[0] + amb);
@@ -288,9 +297,10 @@
 
   // 切り絵の実物（机の上）を描く。pre: 画面座標への前置行列（スプライト作成時のずらし）
   function drawObjView(g, o, I, pre, which, litFix) {
-    var st = o.st, Ph = physOf(o), base = M.mul(pre, M.mul(vMat(o.z, 1), Ph));
+    var st = o.st, Ph = physOf(o), oz = zOf(o), base = M.mul(pre, M.mul(vMat(oz, 1), Ph));
     var cx = (o.bb[0] + o.bb[2]) / 2 / o.Ms, cy = C.LY + ((o.bb[1] + o.bb[3]) / 2 - C.LY) / o.Ms;
-    var lit = litFix || litAt(I, cx, cy, o.z), a = vA(o.z);
+    if (o.pup) { cx = st.m[4] / o.Ms; cy = C.LY + (st.m[5] - C.LY) / o.Ms; }
+    var lit = litFix || litAt(I, cx, cy, oz), a = vA(oz);
     if (which !== 2) {
       M.set(g, pre);
       if (o.rail) drawBox(g, 0, 3.5 / o.Ms + 0.04, o.z, 0.03, 0.018, lit);
@@ -301,7 +311,7 @@
         g.lineWidth = Math.max(0.6, 0.0012 * a);
         g.beginPath(); g.moveTo(tp[0], tp[1]); g.lineTo(tp[0], -10); g.stroke();
       }
-      if (o.sticks) {
+      if (o.sticks && !(o.pup && (Math.abs(Math.sin(st.rot)) > 0.75 || st.ctl === 'link'))) {
         for (var k = 0; k < o.sticks.length; k++) {
           var s2 = stickShow(o, k), top = M.ap(base, s2[0], s2[1]), bot = M.ap(base, s2[0], s2[2]);
           M.set(g, pre);
@@ -318,10 +328,12 @@
     drawParts(g, o, M.mul(base, st.m), 1, paper, trace, which);
   }
 
+  var order = scene.slice();
   function drawDiorama(I) {
     var g = ctx, I3 = [1, 0, 0, 1, 0, 0];
-    for (var i = 0; i < scene.length; i++) {
-      var o = scene[i];
+    order.sort(function (a, b) { return zOf(a) - zOf(b); });
+    for (var i = 0; i < order.length; i++) {
+      var o = order[i];
       if (o.st.vis === false) continue;
       if (o.vsprite) {
         g.setTransform(1, 0, 0, 1, 0, 0);
@@ -333,8 +345,8 @@
   }
 
   function drawLamp(I) {
-    var g = ctx, lx = lamp.x, lz = lamp.z, a = vA(lz), TY = C.TABLE_Y;
-    var base = vPt(lx, TY, lz), bulb = vPt(lx, C.LY, lz);
+    var g = ctx, lx = lamp.x, lz = lamp.z, a = vA(lz), TY = C.TABLE_Y, bx = lamp.bx;
+    var base = vPt(lx, TY, lz), bulb = vPt(bx, C.LY, lz);
     var elev = (C.CAM.y - TY) / (C.CAM.z - lz), fs = elev / Math.sqrt(1 + elev * elev);
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
@@ -357,14 +369,20 @@
     tg.addColorStop(1, woodCss(litB * 0.7));
     g.fillStyle = tg;
     g.beginPath(); g.ellipse(base[0], base[1] - 0.016 * a, br, br * fs, 0, 0, Math.PI * 2); g.fill();
-    // 真鍮の柱
-    var top = vPt(lx, 0.8, lz), rw = 0.0075 * a;
+    // 真鍮の柱（揺れると傾く）
+    var top = vPt(lx + (bx - lx) * 0.55, 0.8, lz), rw = 0.0075 * a;
     var bg = g.createLinearGradient(base[0] - rw, 0, base[0] + rw, 0);
     bg.addColorStop(0, 'rgb(90,62,25)'); bg.addColorStop(0.4, F.rgb(0.75 * litB, 0.58 * litB, 0.28 * litB)); bg.addColorStop(1, 'rgb(70,48,20)');
-    g.fillStyle = bg;
-    g.fillRect(base[0] - rw / 2, top[1], rw, base[1] - 0.016 * a - top[1]);
-    // ソケット
-    var s0 = vPt(lx, 0.798, lz), s1 = vPt(lx, 0.838, lz), sw = 0.036 * a;
+    g.strokeStyle = bg;
+    g.lineWidth = rw;
+    g.lineCap = 'butt';
+    g.beginPath(); g.moveTo(base[0], base[1] - 0.016 * a); g.lineTo(top[0], top[1]); g.stroke();
+    // ソケット（ゆるむと電球ごと少し傾く）
+    var s0 = vPt(lx + (bx - lx) * 0.55, 0.798, lz), s1 = vPt(bx, 0.838, lz), sw = 0.036 * a;
+    var tilt = (lamp.wa || 0) * 0.6 + (lamp.loose ? 0.32 : 0);
+    g.save();
+    g.translate(s0[0], s0[1]); g.rotate(tilt); g.translate(-s0[0], -s0[1]);
+    s1 = [s0[0], s1[1]]; bulb = [s0[0], bulb[1]];
     var sg = g.createLinearGradient(s0[0] - sw / 2, 0, s0[0] + sw / 2, 0);
     sg.addColorStop(0, '#0d0a08'); sg.addColorStop(0.35, '#3a2e26'); sg.addColorStop(1, '#0d0a08');
     g.fillStyle = sg;
@@ -398,6 +416,7 @@
       if (k === 0) g.moveTo(fx, fy); else g.lineTo(fx, fy);
     }
     g.stroke();
+    g.restore();
     // にじみ（ブルーム）
     if (on > 0.01) {
       g.globalCompositeOperation = 'lighter';
@@ -417,7 +436,7 @@
   }
 
   function drawScreenGlow(I) {
-    var g = ctx, c = vPt(lamp.x, C.LY, 0), a0 = vA(0), E0 = I / (lamp.z * lamp.z);
+    var g = ctx, c = vPt(lamp.bx, C.LY, 0), a0 = vA(0), E0 = I / (lamp.z * lamp.z);
     var s = Math.max(0, 1 - Math.exp(-KEXP * E0) - 0.8) * 0.45;
     if (s < 0.004) return;
     var R = lamp.z * 0.7 * a0;
@@ -450,7 +469,7 @@
     for (var i = 0; i < motes.length; i++) {
       var m = motes[i];
       if (m.z > C.CAM.z - 0.4) continue;
-      var dx = m.x - lamp.x, dy = m.y - C.LY, dz = m.z - lamp.z, r2 = dx * dx + dy * dy + dz * dz;
+      var dx = m.x - lamp.bx, dy = m.y - C.LY, dz = m.z - lamp.z, r2 = dx * dx + dy * dy + dz * dz;
       var b = (I * 0.0016 * m.s) / (r2 + 0.003) * (0.55 + 0.45 * Math.sin(S.t * 0.7 + m.p));
       if (b < 0.012) continue;
       var p = vPt(m.x, m.y, m.z), sz = Math.max(0.9, 0.0016 * vA(m.z));
@@ -528,7 +547,7 @@
   var padTick = 0;
   function update(dt) {
     S.t += dt;
-    if (!pointer.active) { S.idleT += dt; S.releasedT += dt; }
+    if (!pointer.active) { S.releasedT += dt; if (!P.grabbing()) S.idleT += dt; }
     if (S.phase === 'intro') {
       var u = S.t - 1.0;
       S.lampI = u < 0 ? 0 : u < 0.07 ? 0.9 : u < 0.15 ? 0.1 : u < 0.24 ? 0.8 : u < 0.3 ? 0.35 : Math.min(1, 0.75 + u);
@@ -554,7 +573,15 @@
       w = 5.5;
     } else if (S.phase === 'reveal') { tx = 0; tz = C.L_SHOW + 0.008; w = 2.2; }
     else {
-      if (pointer.active) { var q = mapPointer(pointer.px, pointer.py, true); tx = q[0]; tz = q[1]; w = 3.2; }
+      if (pointer.active && pointer.rel) {
+        if (pointer.rel.moved) {
+          var q = mapPointer(pointer.px, pointer.py, true);
+          tx = F.clamp(pointer.rel.tx + q[0] - pointer.rel.mx, -0.16, 0.16);
+          tz = F.clamp(pointer.rel.tz + q[1] - pointer.rel.mz, C.ZMIN + 0.005, C.ZMIN + 0.555);
+          w = 3.2;
+        }
+      } else if (pointer.active) { var q2 = mapPointer(pointer.px, pointer.py, true); tx = q2[0]; tz = q2[1]; w = 3.2; }
+      else if (S.releasedT < 6 || P.busy()) { w = 2.0; }
       else {
         tx = 0.012 * Math.sin(S.tp * 0.23) + 0.006 * Math.sin(S.tp * 0.61 + 1);
         tz = C.L_SHOW + 0.022 + 0.02 * Math.sin(S.tp * 0.17);
@@ -571,7 +598,9 @@
     }
     if (lamp.z < C.ZMIN) { lamp.z = C.ZMIN; lamp.vz = Math.max(0, lamp.vz); }
 
+    P.pre(dt);
     for (var j = 0; j < scene.length; j++) if (scene[j].update) scene[j].update(scene[j].st, S, dt);
+    P.post(dt);
     updateMotes(dt);
 
     padTick -= dt;
@@ -584,7 +613,8 @@
 
   var lastDt = 0.016, DBG = {};
   function render(dt) {
-    var I = S.lampI * (1 + 0.007 * F.wob(S.t * 7.3, 0.4));
+    var I = S.lampI * (1 + 0.007 * F.wob(S.t * 7.3, 0.4)) * (lamp.flick || 1);
+    if (P.covered()) { P.drawCurtain(ctx); return; }
     if (!DBG.noLight) renderLight(I);
     var g = ctx;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -598,11 +628,16 @@
     g.globalCompositeOperation = 'source-over';
     if (DBG.noComposite) { g.globalCompositeOperation = 'source-over'; }
     drawScreenGlow(I);
+    P.drawScreen(g);
     if (!DBG.noDiorama) drawDiorama(I);
+    P.drawTable(g);
     drawLamp(I);
     drawDust(I);
     drawHints();
+    P.drawOverlay(g);
     drawRipples(dt);
+    P.drawBook(g, dt);
+    P.drawCurtain(g);
     if (S.fade > 0) {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.fillStyle = 'rgba(0,0,0,' + S.fade.toFixed(3) + ')';
@@ -632,26 +667,52 @@
     var r = canvas.getBoundingClientRect();
     return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
   }
+  function down(id, px, py) {
+    F.audio.unlock();
+    S.everTouched = true; S.idleT = 0;
+    if (S.phase === 'play') {
+      // 余韻：人形・ランプ・月・星・パンフレットなど、触った物によって変わる
+      var r = P.down(id, px, py);
+      if (r !== 'lamp') return;
+      if (pointer.active && pointer.id !== id) return;
+      var q = mapPointer(px, py, true);
+      pointer.active = true; pointer.id = id; pointer.px = px; pointer.py = py;
+      pointer.rel = { mx: q[0], mz: q[1], tx: lamp.tx, tz: lamp.tz, x0: px, y0: py, moved: false };
+      ripples.push({ x: px, y: py, t: 0 });
+      return;
+    }
+    if (pointer.active) return;
+    pointer.active = true; pointer.id = id; pointer.px = px; pointer.py = py; pointer.rel = null;
+    ripples.push({ x: px, y: py, t: 0 });
+    F.audio.touch(px / W);
+  }
+  function move(id, px, py) {
+    if (S.phase === 'play') { P.move(id, px, py); if (P.grabbing()) S.idleT = 0; }
+    if (!pointer.active || id !== pointer.id) return;
+    pointer.px = px; pointer.py = py;
+    if (pointer.rel && !pointer.rel.moved && Math.hypot(px - pointer.rel.x0, py - pointer.rel.y0) > 12 * pxScale) pointer.rel.moved = true;
+    S.idleT = 0;
+  }
+  function release(id, px, py) {
+    if (S.phase === 'play') P.up(id, px, py);
+    if (id !== pointer.id || !pointer.active) return;
+    pointer.active = false;
+    pointer.rel = null;
+    S.releasedT = 0;
+  }
   canvas.addEventListener('pointerdown', function (e) {
     e.preventDefault();
-    F.audio.unlock();
     var p = toCanvas(e);
-    pointer.active = true; pointer.id = e.pointerId; pointer.px = p[0]; pointer.py = p[1];
-    S.everTouched = true; S.idleT = 0;
-    ripples.push({ x: p[0], y: p[1], t: 0 });
-    F.audio.touch(p[0] / W);
+    down(e.pointerId, p[0], p[1]);
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
   });
   canvas.addEventListener('pointermove', function (e) {
-    if (!pointer.active || e.pointerId !== pointer.id) return;
     var p = toCanvas(e);
-    pointer.px = p[0]; pointer.py = p[1];
-    S.idleT = 0;
+    move(e.pointerId, p[0], p[1]);
   });
   function up(e) {
-    if (e.pointerId !== pointer.id) return;
-    pointer.active = false;
-    S.releasedT = 0;
+    var p = toCanvas(e);
+    release(e.pointerId, p[0], p[1]);
     F.audio.unlock();
   }
   canvas.addEventListener('pointerup', up);
@@ -683,7 +744,14 @@
     requestAnimationFrame(frame);
   }
 
+  var coreReady = false;
   for (var j = 0; j < scene.length; j++) if (scene[j].update) scene[j].update(scene[j].st, S, 0);
+  P.init({
+    S: S, lamp: lamp, scene: scene, view: view, vPt: vPt, vA: vA, physOf: physOf,
+    W: function () { return W; }, H: function () { return H; }, Ytb: function () { return Ytb; },
+    pxScale: function () { return pxScale; }, dt: function () { return lastDt; }
+  });
+  coreReady = true;
   layout();
   initMotes();
 
@@ -697,14 +765,19 @@
       render(h);
     },
     setLamp: function (x, z) { lamp.x = lamp.tx = x; lamp.z = lamp.tz = z; lamp.vx = lamp.vz = 0; },
-    press: function (px, py) { pointer.active = true; pointer.id = 1; pointer.px = px; pointer.py = py; S.everTouched = true; S.idleT = 0; },
-    release: function () { pointer.active = false; S.releasedT = 0; },
+    press: function (px, py, id) { down(id || 1, px, py); },
+    drag: function (px, py, id) { move(id || 1, px, py); },
+    release: function (px, py, id) { release(id || 1, px === undefined ? pointer.px : px, py === undefined ? pointer.py : py); },
+    play: P,
     bench: function (n) {
       var t0 = performance.now();
       for (var i = 0; i < n; i++) { update(1 / 60); render(1 / 60); }
       ctx.getImageData(0, 0, 1, 1);
       return (performance.now() - t0) / n;
     },
+    scrURL: function () { return scr.toDataURL(); },
+    lightURL: function () { return light.toDataURL(); },
+    lightAt: function (px, py) { var d = lctx.getImageData(Math.round(px * LBS), Math.round(py * LBS), 1, 1).data; return [d[0], d[1], d[2]]; },
     info: function () { return { W: W, H: H, LW: LW, LH: LH, q: qLevel, pxScale: pxScale }; },
     quality: function (q) { qLevel = q; layout(); }
   };
